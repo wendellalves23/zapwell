@@ -653,6 +653,49 @@ pub struct App {
     next_pending_id: AttachmentId,
     /// Whether the composer plus menu is open or closing.
     pub composer_tools_open: bool,
+    /// The AI panel's providers and models, once loaded.
+    pub ai_models: Vec<crate::ai::ProviderModels>,
+    /// The models request the app is waiting for.
+    pub ai_models_request: Option<u64>,
+    /// Why the last models request failed.
+    pub ai_models_error: Option<String>,
+    /// Whether the last models request succeeded, even with no models.
+    pub ai_models_loaded: bool,
+    /// The composer request the app is waiting for.
+    pub ai_pending: Option<crate::ui::ai::AiPending>,
+    /// The reply draft shown in its preview.
+    pub ai_reply_preview: Option<crate::ai::ReplyDraft>,
+    /// The chat a reply draft belongs to, for its name.
+    pub ai_reply_chat: Option<ChatId>,
+    /// Whether "Use in composer" must be confirmed first.
+    pub ai_replace_confirm: bool,
+    /// Why the last AI action failed, shown in the popup.
+    pub ai_error: Option<String>,
+    /// The next request id, so a late answer can be told apart.
+    next_ai_request: u64,
+    /// Whether the composer's AI popup is open.
+    pub ai_popup_open: bool,
+    /// The chat whose composer the popup belongs to.
+    pub ai_popup_chat: Option<ChatId>,
+    /// The panel token read from the system keyring.
+    pub ai_token: Option<crate::ai::PanelToken>,
+    /// Whether the keyring has been read once.
+    pub ai_token_loaded: bool,
+    /// Whether a keyring read or write is under way.
+    pub ai_token_loading: bool,
+    /// The write-only panel token field.
+    pub ai_token_draft: String,
+    /// The last token save or removal, `true` when it worked.
+    pub ai_token_status: Option<(bool, String)>,
+    /// Whether removing the token waits for the keyring job in flight.
+    pub(crate) ai_token_remove_after: bool,
+    /// Whether the panel account help is open.
+    pub ai_slug_hint: bool,
+    /// A revision or completion to put in the composer once a frame has a
+    /// context to move its cursor in.
+    ai_assist_apply: Option<(crate::ai::AssistMode, String)>,
+    /// The keyring job's answer.
+    ai_token_rx: Option<std::sync::mpsc::Receiver<crate::ui::ai::TokenOutcome>>,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -1675,6 +1718,27 @@ impl App {
             pending_view_once: false,
             next_pending_id: 0,
             composer_tools_open: false,
+            ai_models: Vec::new(),
+            ai_models_request: None,
+            ai_models_error: None,
+            ai_models_loaded: false,
+            ai_pending: None,
+            ai_reply_preview: None,
+            ai_reply_chat: None,
+            ai_replace_confirm: false,
+            ai_error: None,
+            next_ai_request: 0,
+            ai_popup_open: false,
+            ai_popup_chat: None,
+            ai_token: None,
+            ai_token_loaded: false,
+            ai_token_loading: false,
+            ai_token_draft: String::new(),
+            ai_token_status: None,
+            ai_token_remove_after: false,
+            ai_slug_hint: false,
+            ai_assist_apply: None,
+            ai_token_rx: None,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -1973,6 +2037,10 @@ impl App {
         let abandoned =
             (self.adding_account && !self.is_linked()).then(|| self.account().id.clone());
         self.park_composer();
+        self.cancel_ai();
+        self.dismiss_ai_reply();
+        self.ai_popup_open = false;
+        self.ai_popup_chat = None;
         self.clear_account_ui();
         self.active = index;
         self.adding_account = false;
@@ -3749,6 +3817,77 @@ impl App {
                     // A failed measurement leaves the last numbers in place.
                     if stats.is_some() {
                         self.storage_stats = stats;
+                    }
+                }
+            }
+            Event::AiModels { request_id, result } => {
+                if self.ai_models_request == Some(request_id) {
+                    self.ai_models_request = None;
+                    match result {
+                        Ok(models) => {
+                            self.ai_models = models;
+                            self.ai_models_error = None;
+                            self.ai_models_loaded = true;
+                        }
+                        Err(error) => {
+                            self.ai_models_error = Some(error.to_string());
+                            self.ai_models_loaded = false;
+                        }
+                    }
+                }
+            }
+            Event::AiAssistResult { request_id, result } => {
+                let matches = self.ai_pending.as_ref().is_some_and(|pending| {
+                    pending.request_id == request_id
+                        && pending.account == self.account().id
+                        && self.open_chat.as_ref() == Some(&pending.chat)
+                });
+                if !matches {
+                    return;
+                }
+                let pending = self.ai_pending.take().expect("checked above");
+                if self.app_lock.is_locked() {
+                    return;
+                }
+                match result {
+                    Ok(reply) => {
+                        self.ai_popup_open = false;
+                        if let crate::ui::ai::AiRequestKind::Assist(mode) = pending.mode {
+                            self.ai_assist_apply = Some((mode, reply.text));
+                        }
+                    }
+                    Err(error) => {
+                        self.ai_error = Some(error.to_string());
+                        self.ai_popup_open = self.open_chat.is_some();
+                        self.ai_popup_chat = self.open_chat.clone();
+                    }
+                }
+            }
+            Event::AiReplyDraft { request_id, result } => {
+                let matches = self.ai_pending.as_ref().is_some_and(|pending| {
+                    pending.request_id == request_id
+                        && pending.account == self.account().id
+                        && self.open_chat.as_ref() == Some(&pending.chat)
+                });
+                if !matches {
+                    return;
+                }
+                let pending = self.ai_pending.take().expect("checked above");
+                if self.app_lock.is_locked() {
+                    return;
+                }
+                match result {
+                    Ok(draft) => {
+                        self.ai_popup_open = false;
+                        self.ai_reply_chat = Some(pending.chat);
+                        self.ai_reply_preview = Some(draft);
+                        self.ai_replace_confirm = false;
+                        self.ai_error = None;
+                    }
+                    Err(error) => {
+                        self.ai_error = Some(error.to_string());
+                        self.ai_popup_open = self.open_chat.is_some();
+                        self.ai_popup_chat = self.open_chat.clone();
                     }
                 }
             }
@@ -6286,6 +6425,10 @@ impl App {
             // A menu asked for in the chat being left is not opened later.
             self.open_message_menu = None;
             self.composer_tools_open = false;
+            self.cancel_ai();
+            self.dismiss_ai_reply();
+            self.ai_popup_open = false;
+            self.ai_popup_chat = None;
             self.emoji_jump = None;
             self.jump_highlight = None;
             if let Some(previous) = self.open_chat.take() {
@@ -7668,6 +7811,10 @@ impl App {
                 self.open_message_menu = None;
                 if let Some(chat) = self.open_chat.take() {
                     self.invalidate_composer_undo();
+                    self.cancel_ai();
+                    self.dismiss_ai_reply();
+                    self.ai_popup_open = false;
+                    self.ai_popup_chat = None;
                     self.save_attachment_draft(&chat);
                     self.stop_composing(&chat);
                     let draft = std::mem::take(&mut self.composer);
@@ -10517,6 +10664,14 @@ impl App {
         // Before this frame's pages: a reader who moved on ends the wait.
         self.end_pending_follow(ctx);
         self.handle_events();
+        self.poll_ai_token();
+        if self.open_chat.is_none() || !self.chat_view() || self.editing.is_some() {
+            self.ai_popup_open = false;
+            self.ai_popup_chat = None;
+        }
+        if let Some((mode, text)) = self.ai_assist_apply.take() {
+            self.apply_ai_assist(ctx, mode, &text);
+        }
         self.forget_vanished_pictures(Instant::now());
         for uri in std::mem::take(&mut self.stale_images) {
             crate::image_cache::forget(ctx, &uri);
@@ -10673,6 +10828,12 @@ impl App {
         self.window_focused = false;
         self.flush_open_draft();
         self.recording = None;
+        self.ai_popup_open = false;
+        self.cancel_ai();
+        self.dismiss_ai_reply();
+        self.ai_token_draft.clear();
+        self.ai_token_status = None;
+        self.ai_slug_hint = false;
         self.player.stop();
         self.video.stop();
         self.voice_chat = None;
@@ -11643,6 +11804,344 @@ impl App {
         self.set_composer_cursor(ctx, at + text.chars().count());
     }
 
+    /// The panel connection, once its token and account are known.
+    pub fn ai_config(&self) -> Option<crate::ai::AiConfig> {
+        let token = self.ai_token.clone()?;
+        if token.is_empty() {
+            return None;
+        }
+        let account_slug = self.settings.ai.account_slug.as_deref()?.trim().to_owned();
+        if account_slug.is_empty() {
+            return None;
+        }
+        Some(crate::ai::AiConfig {
+            base_url: self.settings.ai.base_url.trim().to_owned(),
+            panel_token: token,
+            account_slug,
+            model: self
+                .settings
+                .ai
+                .model
+                .clone()
+                .filter(|model| !model.trim().is_empty()),
+            context_limit: self.settings.ai.context_limit.clamp(5, 100),
+            timeout_secs: self.settings.ai.timeout_secs,
+        })
+    }
+
+    fn take_ai_request(&mut self) -> u64 {
+        let request_id = self.next_ai_request;
+        self.next_ai_request = self.next_ai_request.wrapping_add(1);
+        request_id
+    }
+
+    /// Reads the panel token from the keyring, once.
+    pub fn ensure_ai_token(&mut self) {
+        if self.ai_token_loaded || self.ai_token_loading {
+            return;
+        }
+        self.ai_token_loading = true;
+        self.ai_token_rx = Some(crate::ui::ai::spawn_token_load(self.waker.clone()));
+    }
+
+    fn poll_ai_token(&mut self) {
+        let Some(receiver) = self.ai_token_rx.as_ref() else {
+            return;
+        };
+        let outcome = match receiver.try_recv() {
+            Ok(outcome) => outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                crate::ui::ai::TokenOutcome::Failed(
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Não foi possível concluir a tarefa do chaveiro.",
+                    )
+                    .into_owned(),
+                )
+            }
+        };
+        self.ai_token_rx = None;
+        self.ai_token_loading = false;
+        match outcome {
+            crate::ui::ai::TokenOutcome::Loaded(token) => {
+                self.ai_token = token;
+                self.ai_token_loaded = true;
+            }
+            crate::ui::ai::TokenOutcome::Saved(token) => {
+                self.ai_token = Some(token);
+                self.ai_token_loaded = true;
+                self.ai_token_draft.clear();
+                self.ai_models.clear();
+                self.ai_models_loaded = false;
+                self.ai_models_error = None;
+                self.ai_token_status = Some((
+                    true,
+                    crate::i18n::gettext(self.locale, "Token salvo.").into_owned(),
+                ));
+            }
+            crate::ui::ai::TokenOutcome::Removed => {
+                self.ai_token = None;
+                self.ai_token_loaded = true;
+                self.ai_token_draft.clear();
+                self.ai_models.clear();
+                self.ai_models_loaded = false;
+                self.ai_models_error = None;
+                self.ai_token_status = Some((
+                    true,
+                    crate::i18n::gettext(self.locale, "Token removido.").into_owned(),
+                ));
+            }
+            crate::ui::ai::TokenOutcome::Failed(error) => {
+                // Do not retry the keyring on every frame; the status says
+                // what happened, and a save or removal can try again.
+                self.ai_token_loaded = true;
+                self.ai_token_status = Some((false, error));
+            }
+        }
+        if self.ai_token_remove_after {
+            self.ai_token_remove_after = false;
+            self.remove_ai_token();
+        }
+    }
+
+    /// Saves the token typed in Settings without keeping it in the clear.
+    pub fn save_ai_token(&mut self) {
+        if self.ai_token_loading {
+            return;
+        }
+        self.ai_token_remove_after = false;
+        let token = self.ai_token_draft.trim().to_owned();
+        if token.is_empty() {
+            self.ai_token_status = Some((
+                false,
+                crate::i18n::gettext(self.locale, "Digite o token do painel primeiro.")
+                    .into_owned(),
+            ));
+            return;
+        }
+        self.ai_token_loading = true;
+        self.ai_token_status = None;
+        self.ai_token_rx = Some(crate::ui::ai::spawn_token_save(token, self.waker.clone()));
+    }
+
+    /// Forgets the panel token, in the keyring and here.
+    pub fn remove_ai_token(&mut self) {
+        if self.ai_token_loading {
+            self.ai_token_remove_after = true;
+            return;
+        }
+        self.ai_token_remove_after = false;
+        self.ai_token_loading = true;
+        self.ai_token_status = None;
+        self.ai_token_rx = Some(crate::ui::ai::spawn_token_remove(self.waker.clone()));
+    }
+
+    /// Asks the panel for its providers and models.
+    pub fn request_ai_models(&mut self) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        let Some(config) = self.ai_config() else {
+            self.ai_models_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Adicione o token e a conta do painel em Configurações > IA.",
+                )
+                .into_owned(),
+            );
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.ai_models_request = Some(request_id);
+        self.ai_models_error = None;
+        self.ai_models_loaded = false;
+        self.backend.send(Command::AiModels { request_id, config });
+    }
+
+    /// Asks for a revision or completion of the composer text.
+    pub fn start_ai_assist(&mut self, mode: crate::ai::AssistMode, text: String) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        let Some(chat) = self.open_chat.clone() else {
+            self.ai_error = Some(
+                crate::i18n::gettext(self.locale, "Abra uma conversa antes de usar o assistente.")
+                    .into_owned(),
+            );
+            return;
+        };
+        let Some(config) = self.ai_config() else {
+            self.ai_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Adicione o token e a conta do painel em Configurações > IA.",
+                )
+                .into_owned(),
+            );
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.ai_error = None;
+        self.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id,
+            mode: crate::ui::ai::AiRequestKind::Assist(mode),
+            chat: chat.clone(),
+            account: self.account().id.clone(),
+        });
+        self.backend.send(Command::AiAssist {
+            request_id,
+            mode,
+            text,
+            chat,
+            config,
+        });
+    }
+
+    /// Asks for a draft answer to the open conversation. Nothing is sent.
+    pub fn start_ai_reply(&mut self) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        let Some(chat) = self.open_chat.clone() else {
+            self.ai_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Abra uma conversa antes de pedir uma resposta.",
+                )
+                .into_owned(),
+            );
+            return;
+        };
+        let Some(config) = self.ai_config() else {
+            self.ai_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Adicione o token e a conta do painel em Configurações > IA.",
+                )
+                .into_owned(),
+            );
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.ai_error = None;
+        self.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id,
+            mode: crate::ui::ai::AiRequestKind::Reply,
+            chat: chat.clone(),
+            account: self.account().id.clone(),
+        });
+        self.backend.send(Command::AiReply {
+            request_id,
+            chat,
+            config,
+        });
+    }
+
+    /// Stops waiting for the panel. Its answer is discarded by request id.
+    pub fn cancel_ai(&mut self) {
+        self.ai_pending = None;
+        self.ai_error = None;
+    }
+
+    pub fn dismiss_ai_reply(&mut self) {
+        self.ai_reply_preview = None;
+        self.ai_reply_chat = None;
+        self.ai_replace_confirm = false;
+    }
+
+    /// Puts a reply draft in the composer, with an undo step.
+    pub fn apply_ai_draft(&mut self, ctx: &egui::Context, text: &str) {
+        if self.ai_reply_chat.as_ref() != self.open_chat.as_ref() {
+            self.dismiss_ai_reply();
+            return;
+        }
+        self.replace_composer_with_undo(ctx, text);
+        self.dismiss_ai_reply();
+    }
+
+    fn apply_ai_assist(&mut self, ctx: &egui::Context, mode: crate::ai::AssistMode, text: &str) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        match mode {
+            crate::ai::AssistMode::Revise => self.replace_composer_with_undo(ctx, text),
+            crate::ai::AssistMode::Complete => self.complete_composer_with_undo(ctx, text),
+        }
+    }
+
+    fn complete_composer_with_undo(&mut self, ctx: &egui::Context, text: &str) {
+        let starts_whitespace = text.chars().next().is_some_and(char::is_whitespace);
+        let ends_whitespace = self
+            .composer
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+        let mut insertion = String::new();
+        if !text.is_empty() && !starts_whitespace && !self.composer.is_empty() && !ends_whitespace {
+            insertion.push(' ');
+        }
+        insertion.push_str(text);
+        if insertion.is_empty() {
+            return;
+        }
+        self.insert_composer_with_undo(ctx, &insertion);
+    }
+
+    fn insert_composer_with_undo(&mut self, ctx: &egui::Context, text: &str) {
+        let id = egui::Id::unique("composer-text");
+        let before = self.composer.clone();
+        let at = egui::TextEdit::load_state(ctx, id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| range.primary.index.0)
+            .unwrap_or_else(|| self.composer.chars().count());
+        self.insert_in_composer(ctx, text);
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let range = state.cursor.char_range().unwrap_or_else(|| {
+            egui::text::CCursorRange::one(egui::text::CCursor::new(self.composer.chars().count()))
+        });
+        let mut undo = state.undoer();
+        undo.add_undo(&(
+            egui::text::CCursorRange::one(egui::text::CCursor::new(at)),
+            before,
+        ));
+        undo.feed_state(
+            ctx.input(|input| input.time),
+            &(range, self.composer.clone()),
+        );
+        state.set_undoer(undo);
+        egui::TextEdit::store_state(ctx, id, state);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        self.emoji_start = None;
+        self.mention_start = None;
+        self.focus_composer = true;
+    }
+
+    fn replace_composer_with_undo(&mut self, ctx: &egui::Context, text: &str) {
+        let id = egui::Id::unique("composer-text");
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let old = state.cursor.char_range().unwrap_or_else(|| {
+            egui::text::CCursorRange::one(egui::text::CCursor::new(self.composer.chars().count()))
+        });
+        let before = self.composer.clone();
+        let mut undo = state.undoer();
+        undo.add_undo(&(old, before));
+        self.composer = text.to_owned();
+        let range =
+            egui::text::CCursorRange::one(egui::text::CCursor::new(self.composer.chars().count()));
+        undo.feed_state(
+            ctx.input(|input| input.time),
+            &(range, self.composer.clone()),
+        );
+        state.set_undoer(undo);
+        state.cursor.set_char_range(Some(range));
+        egui::TextEdit::store_state(ctx, id, state);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        self.emoji_start = None;
+        self.mention_start = None;
+        self.focus_composer = true;
+    }
+
     fn invalidate_composer_undo(&mut self) {
         self.composer_undo_epoch = self.composer_undo_epoch.wrapping_add(1);
     }
@@ -12581,6 +13080,209 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::COMMAND,
         }
+    }
+
+    #[test]
+    fn an_ai_revision_replaces_the_composer_and_completion_joins_words() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let ctx = egui::Context::default();
+        app.open_chat = Some("ai-test@s.whatsapp.net".into());
+
+        app.composer = "Olá".into();
+        app.apply_ai_assist(&ctx, crate::ai::AssistMode::Revise, "Olá, mundo.");
+        assert_eq!(app.composer, "Olá, mundo.");
+
+        app.composer = "Olá".into();
+        app.apply_ai_assist(&ctx, crate::ai::AssistMode::Complete, "mundo");
+        assert_eq!(app.composer, "Olá mundo");
+
+        app.composer = "Olá ".into();
+        app.apply_ai_assist(&ctx, crate::ai::AssistMode::Complete, "mundo");
+        assert_eq!(app.composer, "Olá mundo", "no second space after one");
+
+        app.composer = "Olá".into();
+        app.apply_ai_assist(&ctx, crate::ai::AssistMode::Complete, " mundo");
+        assert_eq!(app.composer, "Olá mundo", "the answer's own space stays");
+    }
+
+    #[test]
+    fn ai_results_are_discarded_when_stale_or_for_another_chat() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "ai-test@s.whatsapp.net".to_owned();
+        app.open_chat = Some(chat.clone());
+        app.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id: 7,
+            mode: crate::ui::ai::AiRequestKind::Assist(crate::ai::AssistMode::Revise),
+            chat: chat.clone(),
+            account: app.account().id.clone(),
+        });
+        let reply = crate::ai::AssistReply {
+            text: "revisado".into(),
+            mode: crate::ai::AssistMode::Revise,
+            model: "test".into(),
+            latency_ms: 1,
+        };
+
+        app.apply_backend_event(
+            Event::AiAssistResult {
+                request_id: 8,
+                result: Ok(reply.clone()),
+            },
+            true,
+        );
+        assert!(app.ai_assist_apply.is_none());
+        assert!(app.ai_pending.is_some(), "a late answer keeps the wait");
+
+        app.apply_backend_event(
+            Event::AiAssistResult {
+                request_id: 7,
+                result: Ok(reply),
+            },
+            true,
+        );
+        assert!(app.ai_pending.is_none());
+        assert_eq!(
+            app.ai_assist_apply,
+            Some((crate::ai::AssistMode::Revise, "revisado".into()))
+        );
+        app.ai_assist_apply = None;
+
+        app.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id: 9,
+            mode: crate::ui::ai::AiRequestKind::Assist(crate::ai::AssistMode::Complete),
+            chat: chat.clone(),
+            account: app.account().id.clone(),
+        });
+        app.open_chat = Some("another@s.whatsapp.net".into());
+        app.apply_backend_event(
+            Event::AiAssistResult {
+                request_id: 9,
+                result: Ok(crate::ai::AssistReply {
+                    text: "outro".into(),
+                    mode: crate::ai::AssistMode::Complete,
+                    model: "test".into(),
+                    latency_ms: 1,
+                }),
+            },
+            true,
+        );
+        assert!(app.ai_assist_apply.is_none());
+        assert!(
+            app.ai_pending.is_some(),
+            "an answer for another chat is not applied"
+        );
+
+        app.cancel_ai();
+        app.apply_backend_event(
+            Event::AiAssistResult {
+                request_id: 9,
+                result: Ok(crate::ai::AssistReply {
+                    text: "outro".into(),
+                    mode: crate::ai::AssistMode::Complete,
+                    model: "test".into(),
+                    latency_ms: 1,
+                }),
+            },
+            true,
+        );
+        assert!(app.ai_assist_apply.is_none());
+    }
+
+    #[test]
+    fn an_ai_reply_draft_opens_only_for_its_own_chat() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let ctx = egui::Context::default();
+        let chat = "ai-test@s.whatsapp.net".to_owned();
+        app.open_chat = Some(chat.clone());
+        app.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id: 11,
+            mode: crate::ui::ai::AiRequestKind::Reply,
+            chat: chat.clone(),
+            account: app.account().id.clone(),
+        });
+        let draft = crate::ai::ReplyDraft {
+            draft: "Olá!".into(),
+            analysis: "um cumprimento".into(),
+            size: "curta".into(),
+            chat_name: "Fulano".into(),
+        };
+        app.apply_backend_event(
+            Event::AiReplyDraft {
+                request_id: 11,
+                result: Ok(draft.clone()),
+            },
+            true,
+        );
+        assert_eq!(app.ai_reply_preview, Some(draft));
+        assert_eq!(app.ai_reply_chat.as_deref(), Some(chat.as_str()));
+        assert!(app.ai_pending.is_none());
+
+        app.composer = "texto antigo".into();
+        app.open_chat = Some("another@s.whatsapp.net".into());
+        app.apply_ai_draft(&ctx, "outro texto");
+        assert_eq!(app.composer, "texto antigo");
+        assert!(app.ai_reply_preview.is_none(), "the wrong chat drops it");
+    }
+
+    #[test]
+    fn ai_config_waits_for_a_token_and_an_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        assert!(app.ai_config().is_none());
+
+        app.settings.ai.account_slug = Some("casa".into());
+        app.settings.ai.model = Some("modelo-a".into());
+        app.ai_token = Some(crate::ai::PanelToken::new("segredo"));
+        let config = app.ai_config().expect("token and account are set");
+        assert_eq!(config.base_url, crate::ai::DEFAULT_BASE_URL);
+        assert_eq!(config.account_slug, "casa");
+        assert_eq!(config.model.as_deref(), Some("modelo-a"));
+        assert_eq!(config.context_limit, 40);
+        assert_eq!(config.timeout_secs, 180);
+
+        app.settings.ai.account_slug = Some("  ".into());
+        assert!(app.ai_config().is_none());
+        app.settings.ai.account_slug = Some("casa".into());
+        app.ai_token = Some(crate::ai::PanelToken::new(""));
+        assert!(app.ai_config().is_none());
+    }
+
+    #[test]
+    fn ai_models_events_replace_the_catalog_only_for_their_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let provider = crate::ai::ProviderModels {
+            id: "openai".into(),
+            models: vec!["gpt-a".into()],
+        };
+        app.ai_models_request = Some(3);
+        app.apply_backend_event(
+            Event::AiModels {
+                request_id: 4,
+                result: Ok(vec![crate::ai::ProviderModels {
+                    id: "stale".into(),
+                    models: Vec::new(),
+                }]),
+            },
+            true,
+        );
+        assert!(app.ai_models.is_empty(), "an overtaken answer is ignored");
+        assert_eq!(app.ai_models_request, Some(3));
+
+        app.apply_backend_event(
+            Event::AiModels {
+                request_id: 3,
+                result: Ok(vec![provider.clone()]),
+            },
+            true,
+        );
+        assert_eq!(app.ai_models, vec![provider]);
+        assert!(app.ai_models_request.is_none());
+        assert!(app.ai_models_error.is_none());
+        assert!(app.ai_models_loaded);
     }
 
     /// Real keyboard undo cannot restore a previous chat/account's text

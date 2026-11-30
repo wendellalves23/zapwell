@@ -790,6 +790,22 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
+    let mut ai_section = Section::new(translated(locale, "Assistente de IA"));
+    ai_section.block(
+        vec![
+            translated(locale, "Ativar assistente de IA"),
+            translated(locale, "Token do painel"),
+            translated(locale, "Conta no painel"),
+            translated(locale, "Limite de contexto"),
+            translated(locale, "Modelo padrão"),
+            translated(locale, "Testar conexão"),
+            translated(locale, "OpenCode"),
+            translated(locale, "AI"),
+            translated(locale, "O envio continua manual."),
+        ],
+        super::ai::settings_section,
+    );
+
     let mut account_section = Section::new(translated(locale, "Account"));
     account_section.block(
         vec![
@@ -910,6 +926,7 @@ fn sections(app: &App) -> Vec<Section> {
         notifications,
         privacy,
         system,
+        ai_section,
         account_section,
         files,
         about_section,

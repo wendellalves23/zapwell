@@ -1816,6 +1816,24 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         }
                         app.actions.push(Action::TogglePicker(PickerTab::Emoji));
                     }
+                    if app.settings.ai.enabled {
+                        ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
+                        let sparkles = last_line(ui, line, |ui| {
+                            theme::icon_button(
+                                ui,
+                                Icon::Sparkles,
+                                22.0,
+                                if app.ai_popup_open || app.ai_pending.is_some() {
+                                    palette.accent
+                                } else {
+                                    palette.secondary
+                                },
+                                palette.text,
+                                &crate::i18n::gettext(app.locale, "Assistente de IA"),
+                            )
+                        });
+                        super::ai::composer_button(app, chat, &sparkles);
+                    }
                     // The text follows the pair as closely as the emoji
                     // follows the plus (the field's own left margin included).
                     ui.add_space(COMPOSER_TEXT_GAP - ui.spacing().item_spacing.x - 8.0);

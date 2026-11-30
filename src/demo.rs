@@ -2010,6 +2010,29 @@ fn starred_sample(app: &mut App, menu: Option<&str>) {
     app.open_list_menu = menu.map(|id| (chat, id.to_owned()));
 }
 
+/// Enables the synthetic local AI panel used by the composer popup and settings.
+fn ai_demo(app: &mut App) {
+    app.settings.ai.enabled = true;
+    app.settings.ai.account_slug = Some("pessoal".into());
+    app.settings.ai.context_limit = 40;
+    app.settings.ai.model = None;
+    app.ai_token = Some(crate::ai::PanelToken::new("demo-panel-token"));
+    app.ai_token_loaded = true;
+    app.ai_token_status = None;
+    app.ai_models = vec![
+        crate::ai::ProviderModels {
+            id: "opencode".into(),
+            models: vec!["opencode/modelo-a".into(), "opencode/modelo-b".into()],
+        },
+        crate::ai::ProviderModels {
+            id: "opencode-go".into(),
+            models: vec!["opencode-go/modelo-c".into()],
+        },
+    ];
+    app.ai_models_loaded = true;
+    app.ai_models_error = None;
+}
+
 /// Configures synthetic offline demo states and appearance for tests and screenshots.
 /// Audio fixtures vary voice-note and forwarding metadata independently without playback.
 pub fn apply_flags(app: &mut App, page: Option<&str>) {
@@ -2243,6 +2266,28 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.open_chat = Some(id.into());
             }
             "meta-ai" => meta_ai_sample(app),
+            "ai" => {
+                ai_demo(app);
+                app.composer = "Amanhã eu confirmo o horário".into();
+                app.ai_popup_open = true;
+                app.ai_popup_chat = app.open_chat.clone();
+            }
+            "ai-reply" => {
+                ai_demo(app);
+                app.ai_reply_chat = app.open_chat.clone();
+                app.ai_reply_preview = Some(crate::ai::ReplyDraft {
+                    draft: "Combinado, amanhã eu confirmo o horário e te aviso assim que sair."
+                        .into(),
+                    analysis: "A pessoa pediu confirmação; a resposta fecha o combinado e promete o aviso.".into(),
+                    size: "curta".into(),
+                    chat_name: "Ada Lovelace".into(),
+                });
+            }
+            "settings-ai" => {
+                ai_demo(app);
+                app.page = Page::Settings;
+                app.settings_search = "Assistente de IA".into();
+            }
             "locked" => {
                 app.chats[0].locked = true;
                 app.open_chat = None;
@@ -9641,6 +9686,11 @@ mod tests {
             "chat-header-menu",
             "channel",
             "meta-ai",
+            "ai",
+            "ai,light",
+            "ai-reply",
+            "ai-reply,light",
+            "settings-ai",
             "locked",
             "locked-open",
             "locked-prompt",

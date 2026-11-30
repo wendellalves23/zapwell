@@ -1097,6 +1097,28 @@ pub enum Command {
     ClearMediaCache {
         token: u64,
     },
+    /// Lists the providers and models the local AI panel offers this account.
+    AiModels {
+        request_id: u64,
+        config: crate::ai::AiConfig,
+    },
+    /// Revises or completes composer text through the local AI panel. The
+    /// panel receives the composer text and, when `chat` gives one, the chat
+    /// id; it never reads the archive here.
+    AiAssist {
+        request_id: u64,
+        mode: crate::ai::AssistMode,
+        text: String,
+        chat: ChatId,
+        config: crate::ai::AiConfig,
+    },
+    /// Asks the local AI panel for a draft answer to the chat's conversation.
+    /// Nothing is sent to WhatsApp.
+    AiReply {
+        request_id: u64,
+        chat: ChatId,
+        config: crate::ai::AiConfig,
+    },
     /// Internal: a measurement made off the runtime, after a clear when
     /// `cleared`.
     StorageMeasured {
@@ -1364,6 +1386,21 @@ pub enum Event {
         stats: Option<StorageStats>,
         token: u64,
         cleared: bool,
+    },
+    /// The AI panel's providers and models, answering `Command::AiModels`.
+    AiModels {
+        request_id: u64,
+        result: Result<Vec<crate::ai::ProviderModels>, crate::ai::AiError>,
+    },
+    /// A revised or completed composer text, answering `Command::AiAssist`.
+    AiAssistResult {
+        request_id: u64,
+        result: Result<crate::ai::AssistReply, crate::ai::AiError>,
+    },
+    /// A draft answer for a chat, answering `Command::AiReply`.
+    AiReplyDraft {
+        request_id: u64,
+        result: Result<crate::ai::ReplyDraft, crate::ai::AiError>,
     },
     /// Files selected for the composer, to go as documents when `documents`.
     Picked {

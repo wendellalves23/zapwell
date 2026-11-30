@@ -2699,6 +2699,18 @@ impl Worker {
         });
     }
 
+    /// Runs one local AI request beside the link, never on the command loop,
+    /// and wakes the window with its answer. The panel does not depend on the
+    /// WhatsApp connection, so an unlinked account may still ask.
+    fn spawn_ai(&self, answer: impl std::future::Future<Output = Event> + Send + 'static) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let _ = events.send(answer.await);
+            waker.wake();
+        });
+    }
+
     /// The file of this name in the media cache, if the attachment has one.
     fn cached_copy(&self, path: &Path) -> Option<PathBuf> {
         let name = path.file_name()?;
@@ -7799,6 +7811,46 @@ impl Worker {
             }
             Command::LoadStorageStats { token } => self.measure_storage(token, false),
             Command::ClearMediaCache { token } => self.measure_storage(token, true),
+            Command::AiModels { request_id, config } => {
+                log::debug!("ai models request {request_id}");
+                self.spawn_ai(async move {
+                    let result = match crate::ai::AiClient::new(config) {
+                        Ok(client) => client.models().await,
+                        Err(error) => Err(error),
+                    };
+                    Event::AiModels { request_id, result }
+                });
+            }
+            Command::AiAssist {
+                request_id,
+                mode,
+                text,
+                chat,
+                config,
+            } => {
+                log::debug!("ai assist request {request_id} ({mode})");
+                self.spawn_ai(async move {
+                    let result = match crate::ai::AiClient::new(config) {
+                        Ok(client) => client.assist(mode, &text, Some(chat.as_str())).await,
+                        Err(error) => Err(error),
+                    };
+                    Event::AiAssistResult { request_id, result }
+                });
+            }
+            Command::AiReply {
+                request_id,
+                chat,
+                config,
+            } => {
+                log::debug!("ai reply request {request_id}");
+                self.spawn_ai(async move {
+                    let result = match crate::ai::AiClient::new(config) {
+                        Ok(client) => client.reply(chat.as_str()).await,
+                        Err(error) => Err(error),
+                    };
+                    Event::AiReplyDraft { request_id, result }
+                });
+            }
             Command::StorageMeasured {
                 stats,
                 token,

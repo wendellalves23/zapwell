@@ -972,6 +972,7 @@ fastframe_icons::icons! {
         ShieldOff => "shield-off",
         Smartphone => lucide "smartphone",
         Smile => "smile",
+        Sparkles => "sparkles",
         SquarePen => lucide "square-pen",
         Star => "star",
         StarFill => "star-fill",

@@ -1,6 +1,7 @@
 //! Window layout: panels, overlays, keyboard shortcuts.
 
 pub mod accounts;
+pub mod ai;
 mod attachment_preview;
 mod blocking;
 pub mod call;
@@ -57,7 +58,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         window_chrome(app, ui);
         return;
     }
-    keys::handle(app, ctx);
+    // A reply draft is a modal: the keys that reach chats and pages wait
+    // until it is used, copied, or discarded.
+    if !ai::reply_preview_visible(app) {
+        keys::handle(app, ctx);
+    }
     history_buttons(app, ctx);
     let main_navigation = app.is_linked()
         && app.chat_view()
@@ -71,6 +76,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.sticker_view.is_none()
         && app.emoji_start.is_none()
         && app.mention_start.is_none()
+        // A reply draft is a modal of its own.
+        && !ai::reply_preview_visible(app)
         // Selection keeps egui's order so Tab can reach message checkboxes.
         && app.selection.is_none()
         // The day filter keeps egui's own order among its days.
@@ -118,6 +125,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     update::show(app, ctx);
     picker::show(app, ctx);
     dialogs::show(app, ctx);
+    ai::show_reply_preview(app, ctx);
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::show(app, ctx);
@@ -374,6 +382,7 @@ fn central_frame(app: &App) -> Frame {
 /// a menu.
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.image_preview.is_some()
+        || ai::reply_preview_visible(app)
         || app.dialog.is_some()
         || app.show_update
         || app.picker.is_some()

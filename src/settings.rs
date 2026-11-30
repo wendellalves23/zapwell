@@ -404,6 +404,38 @@ pub enum NotificationSound {
     Custom(std::path::PathBuf),
 }
 
+/// The personal AI assist's connection to the local persona panel. The panel
+/// token is not here: it lives in the OS keyring ([`crate::ai`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    /// Whether the assist's buttons and settings are offered.
+    pub enabled: bool,
+    /// The loopback address the panel listens on.
+    pub base_url: String,
+    /// The panel account whose conversations and models are used.
+    pub account_slug: Option<String>,
+    /// The model the panel should use; `None` leaves the panel's choice.
+    pub model: Option<String>,
+    /// How many messages of the conversation a reply draft may read.
+    pub context_limit: u16,
+    /// How long one panel request may take.
+    pub timeout_secs: u16,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            base_url: crate::ai::DEFAULT_BASE_URL.to_owned(),
+            account_slug: None,
+            model: None,
+            context_limit: 40,
+            timeout_secs: 180,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -503,6 +535,9 @@ pub struct Settings {
     /// Proxy for WhatsApp, media, and updates, such as
     /// `socks5h://127.0.0.1:9050`. Empty follows `ALL_PROXY` / `HTTPS_PROXY`.
     pub proxy: String,
+    /// The personal AI assist through the local persona panel.
+    #[serde(default)]
+    pub ai: AiSettings,
     /// Ask GitHub once a day whether a newer release exists. Off by default in
     /// this fork, whose releases are not signed with the updater's publisher
     /// key.
@@ -590,6 +625,7 @@ impl Default for Settings {
             download_folder: None,
             keep_chats_archived: true,
             proxy: String::new(),
+            ai: AiSettings::default(),
             check_for_updates: false,
             download_updates_automatically: false,
             save_contacts_to_phone: true,
@@ -1094,6 +1130,27 @@ mod tests {
         assert_eq!(parsed.window_x, None);
         assert_eq!(parsed.window_y, None);
         assert!(!parsed.window_maximized);
+    }
+
+    #[test]
+    fn the_ai_assist_defaults_to_off_and_a_missing_block_fills_in() {
+        let settings: Settings = serde_json::from_str(r#"{"zoom":1.25}"#).unwrap();
+        assert_eq!(settings.ai, AiSettings::default());
+        assert!(!settings.ai.enabled);
+        assert_eq!(settings.ai.base_url, "http://127.0.0.1:8787");
+        assert_eq!(settings.ai.account_slug, None);
+        assert_eq!(settings.ai.model, None);
+        assert_eq!(settings.ai.context_limit, 40);
+        assert_eq!(settings.ai.timeout_secs, 180);
+
+        // A block written by an older or partial version keeps its values and
+        // takes the defaults for the rest.
+        let partial: Settings =
+            serde_json::from_str(r#"{"ai":{"enabled":true,"account_slug":"casa"}}"#).unwrap();
+        assert!(partial.ai.enabled);
+        assert_eq!(partial.ai.account_slug.as_deref(), Some("casa"));
+        assert_eq!(partial.ai.base_url, "http://127.0.0.1:8787");
+        assert_eq!(partial.ai.context_limit, 40);
     }
 
     #[test]
