@@ -1,0 +1,16 @@
+cask "zapwell" do
+  version "@VERSION@"
+  sha256 "@MACOS_SHA256@"
+
+  url "https://github.com/wendellalves23/zapwell/releases/download/v#{version}/zapwell-v#{version}-macos-universal.dmg"
+  name "ZapWell"
+  desc "Native WhatsApp client"
+  homepage "https://zapwell.app"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  app "ZapWell.app"
+end

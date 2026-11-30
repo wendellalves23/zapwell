@@ -1,4 +1,4 @@
-//! Starting ZapFast in the tray when the person logs in, through
+//! Starting ZapWell in the tray when the person logs in, through
 //! fastframe-autostart.
 //!
 //! The platform's own login-item record is the only state: Settings reads it
@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use fastframe_autostart::{Autostart, Start, State};
 
 fn autostart() -> Autostart {
-    Autostart::new("zapfast", "ZapFast")
+    Autostart::new("zapwell", "ZapWell")
 }
 
 /// What a finished read or change found.
@@ -46,7 +46,7 @@ impl LoginItem {
         );
     }
 
-    /// Starts ZapFast in the tray at login, or not at all.
+    /// Starts ZapWell in the tray at login, or not at all.
     pub fn set(&mut self, enabled: bool, wake: impl Fn() + Send + 'static) {
         self.spawn(
             move || Outcome {
@@ -130,7 +130,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_switch_shows_only_where_zapfast_can_start_at_login() {
+    fn the_switch_shows_only_where_zapwell_can_start_at_login() {
         assert_eq!(switch(State::Unsupported), None);
         assert_eq!(switch(State::Off), Some(false));
         assert_eq!(switch(State::On(Start::Hidden)), Some(true));

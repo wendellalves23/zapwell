@@ -2,7 +2,7 @@
 
 ## Users and purpose
 
-ZapFast serves people reading and sending WhatsApp messages on Linux, macOS,
+ZapWell serves people reading and sending WhatsApp messages on Linux, macOS,
 and Windows. It is a small native companion client built with Rust and egui.
 The conversation is the primary workspace, with chats beside it and a composer
 below it.
@@ -29,7 +29,7 @@ separated action rows.
 
 ## Boundaries and accessibility
 
-No browser engine, hosted backend, telemetry, or ZapFast-operated account system.
+No browser engine, hosted backend, telemetry, or ZapWell-operated account system.
 WhatsApp only: no other networks or protocols (Matrix, Signal, Telegram) and no bridges to them.
 No automation: no bots, MCP server, or interface for other programs to read or
 send messages, and no scheduled, bulk or automatic replies.

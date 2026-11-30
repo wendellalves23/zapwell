@@ -1,4 +1,4 @@
-//! Where ZapFast keeps its files.
+//! Where ZapWell keeps its files.
 //!
 //! Configuration, session state, and caches use separate standard platform
 //! directories. Clearing a cache does not remove device keys.
@@ -13,10 +13,10 @@ use crate::model::AccountId;
 /// Environment variables that replace one standard directory each, for setups
 /// that keep data outside the home directory (#1147). They hold absolute
 /// paths; a relative or empty value is ignored with a warning.
-const ENV_CONFIG: &str = "ZAPFAST_CONFIG_DIR";
-const ENV_STATE: &str = "ZAPFAST_STATE_DIR";
-const ENV_CACHE: &str = "ZAPFAST_CACHE_DIR";
-const ENV_RUNTIME: &str = "ZAPFAST_RUNTIME_DIR";
+const ENV_CONFIG: &str = "ZAPWELL_CONFIG_DIR";
+const ENV_STATE: &str = "ZAPWELL_STATE_DIR";
+const ENV_CACHE: &str = "ZAPWELL_CACHE_DIR";
+const ENV_RUNTIME: &str = "ZAPWELL_RUNTIME_DIR";
 
 #[derive(Clone, Debug)]
 pub struct AppDirs {
@@ -27,7 +27,7 @@ pub struct AppDirs {
     pub runtime: PathBuf,
 }
 
-/// The `ZAPFAST_*_DIR` replacements that were usable.
+/// The `ZAPWELL_*_DIR` replacements that were usable.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Overrides {
     config: Option<PathBuf>,
@@ -66,23 +66,28 @@ impl AppDirs {
 
     fn discover_with(lookup: impl FnMut(&str) -> Option<OsString>) -> Self {
         let overrides = Overrides::from_lookup(lookup);
-        let platform = Self::of("zapfast");
+        let platform = Self::of("zapwell");
         let fallback = std::env::current_dir().unwrap_or_default();
         let pick = |over: Option<PathBuf>, from: fn(&Self) -> &PathBuf, name: &str| {
             over.or_else(|| platform.as_ref().map(|dirs| from(dirs).clone()))
                 .unwrap_or_else(|| fallback.join(name))
         };
         Self {
-            config: pick(overrides.config, |dirs| &dirs.config, "zapfast-config"),
-            state: pick(overrides.state, |dirs| &dirs.state, "zapfast-state"),
-            cache: pick(overrides.cache, |dirs| &dirs.cache, "zapfast-cache"),
-            runtime: pick(overrides.runtime, |dirs| &dirs.runtime, "zapfast-run"),
+            config: pick(overrides.config, |dirs| &dirs.config, "zapwell-config"),
+            state: pick(overrides.state, |dirs| &dirs.state, "zapwell-state"),
+            cache: pick(overrides.cache, |dirs| &dirs.cache, "zapwell-cache"),
+            runtime: pick(overrides.runtime, |dirs| &dirs.runtime, "zapwell-run"),
         }
     }
 
     /// Standard platform directories for the app.
     fn of(name: &str) -> Option<Self> {
-        let project = ProjectDirs::from("me", "paolino", name)?;
+        Self::of_with("app", "zapwell", name)
+    }
+
+    /// Standard platform directories for one name under a given identifier.
+    fn of_with(qualifier: &str, organization: &str, name: &str) -> Option<Self> {
+        let project = ProjectDirs::from(qualifier, organization, name)?;
         let state = project
             .state_dir()
             .map(|path| path.to_path_buf())
@@ -98,12 +103,13 @@ impl AppDirs {
     /// Adopts earlier names, newest first, without replacing existing data.
     /// Call only after acquiring the instance guard, and never for demo runs.
     pub fn adopt_previous_names(&self) -> std::io::Result<()> {
-        for name in ["fastsapp", "fastwhatsapp"] {
-            if let Some(old) = Self::of(name) {
+        // Every earlier name kept its files under the same author identifier.
+        for name in ["zapfast", "fastsapp", "fastwhatsapp"] {
+            if let Some(old) = Self::of_with("me", "paolino", name) {
                 self.adopt(&old)?;
             }
             if let (Some(from), Some(to)) =
-                (eframe::storage_dir(name), eframe::storage_dir("zapfast"))
+                (eframe::storage_dir(name), eframe::storage_dir("zapwell"))
             {
                 adopt_directory(&from, &to)?;
             }
@@ -208,7 +214,7 @@ impl AppDirs {
         if !pending.is_empty() && dest.session_db().exists() {
             log::warn!(
                 "single-account files beside a linked account folder are left alone: an older \
-                 ZapFast may still be installed"
+                 ZapWell may still be installed"
             );
             return Ok(());
         }
@@ -250,7 +256,7 @@ impl AppDirs {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} holds a single-account setup, but {} already exists. Nothing was moved; move one of them away and start ZapFast again",
+                    "{} holds a single-account setup, but {} already exists. Nothing was moved; move one of them away and start ZapWell again",
                     self.state.display(),
                     blocked[0].display()
                 ),
@@ -288,7 +294,7 @@ impl AppDirs {
 
     /// Current-run log, replaced at startup.
     pub fn log_file(&self) -> PathBuf {
-        self.state.join("zapfast.log")
+        self.state.join("zapwell.log")
     }
 
     /// Panic log written before process exit.
@@ -316,7 +322,7 @@ impl AppDirs {
         self.state.join("stickers")
     }
 
-    /// ZapFast's copy of the chosen chat wallpaper image. User data, so it
+    /// ZapWell's copy of the chosen chat wallpaper image. User data, so it
     /// sits beside saved stickers rather than in the cache.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))
@@ -402,7 +408,7 @@ impl AccountDirs {
         self.state.join("stickers")
     }
 
-    /// ZapFast's copy of the chosen chat wallpaper image for this account.
+    /// ZapWell's copy of the chosen chat wallpaper image for this account.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))
     }
@@ -479,7 +485,7 @@ mod tests {
 
     fn root(name: &str) -> PathBuf {
         let root =
-            std::env::temp_dir().join(format!("zapfast-paths-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("zapwell-paths-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -501,22 +507,22 @@ mod tests {
     #[test]
     fn environment_overrides_replace_each_directory() {
         let dirs = AppDirs::discover_with(lookup(&[
-            (ENV_CONFIG, "/data/zapfast/config"),
-            (ENV_STATE, "/data/zapfast/state"),
-            (ENV_CACHE, "/data/zapfast/cache"),
-            (ENV_RUNTIME, "/run/user/1000/zapfast"),
+            (ENV_CONFIG, "/data/zapwell/config"),
+            (ENV_STATE, "/data/zapwell/state"),
+            (ENV_CACHE, "/data/zapwell/cache"),
+            (ENV_RUNTIME, "/run/user/1000/zapwell"),
         ]));
-        assert_eq!(dirs.config, PathBuf::from("/data/zapfast/config"));
-        assert_eq!(dirs.state, PathBuf::from("/data/zapfast/state"));
-        assert_eq!(dirs.cache, PathBuf::from("/data/zapfast/cache"));
-        assert_eq!(dirs.runtime, PathBuf::from("/run/user/1000/zapfast"));
+        assert_eq!(dirs.config, PathBuf::from("/data/zapwell/config"));
+        assert_eq!(dirs.state, PathBuf::from("/data/zapwell/state"));
+        assert_eq!(dirs.cache, PathBuf::from("/data/zapwell/cache"));
+        assert_eq!(dirs.runtime, PathBuf::from("/run/user/1000/zapwell"));
     }
 
     #[test]
     fn only_the_overridden_directory_moves() {
-        let platform = AppDirs::of("zapfast").expect("the test platform has data directories");
-        let dirs = AppDirs::discover_with(lookup(&[(ENV_STATE, "/data/zapfast/state")]));
-        assert_eq!(dirs.state, PathBuf::from("/data/zapfast/state"));
+        let platform = AppDirs::of("zapwell").expect("the test platform has data directories");
+        let dirs = AppDirs::discover_with(lookup(&[(ENV_STATE, "/data/zapwell/state")]));
+        assert_eq!(dirs.state, PathBuf::from("/data/zapwell/state"));
         assert_eq!(dirs.config, platform.config);
         assert_eq!(dirs.cache, platform.cache);
         assert_eq!(dirs.runtime, platform.runtime);
@@ -524,15 +530,15 @@ mod tests {
 
     #[test]
     fn a_relative_or_empty_override_is_ignored() {
-        let platform = AppDirs::of("zapfast").expect("the test platform has data directories");
+        let platform = AppDirs::of("zapwell").expect("the test platform has data directories");
         let dirs = AppDirs::discover_with(lookup(&[
             (ENV_CONFIG, "relative/config"),
             (ENV_STATE, ""),
-            (ENV_CACHE, "/data/zapfast/cache"),
+            (ENV_CACHE, "/data/zapwell/cache"),
         ]));
         assert_eq!(dirs.config, platform.config);
         assert_eq!(dirs.state, platform.state);
-        assert_eq!(dirs.cache, PathBuf::from("/data/zapfast/cache"));
+        assert_eq!(dirs.cache, PathBuf::from("/data/zapwell/cache"));
     }
 
     #[cfg(unix)]
@@ -591,7 +597,7 @@ mod tests {
         for name in ["fastsapp", "fastwhatsapp"] {
             let root = root(name);
             let old = AppDirs::under(&root.join(name));
-            let new = AppDirs::under(&root.join("zapfast"));
+            let new = AppDirs::under(&root.join("zapwell"));
             old.ensure().unwrap();
             for path in [
                 old.settings_file(),
@@ -628,7 +634,7 @@ mod tests {
     #[test]
     fn newest_data_wins_without_merging_archives() {
         let root = root("precedence");
-        let new = AppDirs::under(&root.join("zapfast"));
+        let new = AppDirs::under(&root.join("zapwell"));
         let recent = AppDirs::under(&root.join("fastsapp"));
         let oldest = AppDirs::under(&root.join("fastwhatsapp"));
         recent.ensure().unwrap();

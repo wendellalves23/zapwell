@@ -2435,7 +2435,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 if let Some(conversation) = app.conversations.get_mut(&chat) {
                     conversation.messages.push(message(
                         &chat,
-                        "zapfast-timer-demo",
+                        "zapwell-timer-demo",
                         false,
                         now - 30,
                         Content::DisappearingTimer { seconds: 604_800 },
@@ -2460,7 +2460,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                             Content::text("Let's keep new messages for a day."),
                         ),
                         (
-                            "zapfast-timer-demo-group",
+                            "zapwell-timer-demo-group",
                             now - 30,
                             Content::DisappearingTimer { seconds: 86_400 },
                         ),
@@ -2891,12 +2891,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 use crate::updates::{DownloadState, Installation, Kind, Prepared};
                 app.update = Some(crate::updates::Release {
                     version: "99.0.0".to_owned(),
-                    url: "https://github.com/crmne/zapfast/releases/latest".to_owned(),
+                    url: "https://github.com/wendellalves23/zapwell/releases/latest".to_owned(),
                     published_at: None,
                 });
                 app.show_update = true;
                 let installation = Installation {
-                    executable: "/demo/zapfast".into(),
+                    executable: "/demo/zapwell".into(),
                     kind: Kind::Portable,
                 };
                 app.update_support = Some(Ok(installation.clone()));
@@ -4497,7 +4497,7 @@ mod tests {
 
     pub(super) fn app() -> App {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("zapwell-demo-")
             .tempdir()
             .unwrap();
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -6222,7 +6222,7 @@ mod tests {
             .filter_map(|(_, node)| node.label().or_else(|| node.value()))
             .collect();
         assert!(
-            !labels.contains(&"Locked chats are read-only in ZapFast"),
+            !labels.contains(&"Locked chats are read-only in ZapWell"),
             "{labels:?}"
         );
         assert!(!labels.contains(&"admins"));
@@ -7934,7 +7934,7 @@ mod tests {
 
     fn app_on_attachment(content: Content) -> OnAttachment {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("zapwell-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -9436,7 +9436,7 @@ mod tests {
     #[test]
     fn enter_in_the_croppers_first_frame_keeps_the_crop() {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("zapwell-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -9966,7 +9966,7 @@ mod tests {
         }
     }
 
-    /// With the title bar ZapFast draws on Windows and Linux, no header
+    /// With the title bar ZapWell draws on Windows and Linux, no header
     /// control lies under the caption buttons, at either end of the top edge
     /// and in each layout: GNOME's buttons at the right or the left, and
     /// Windows' taller row. Headers that reach a corner leave the buttons
@@ -11812,7 +11812,7 @@ mod tests {
         apply_flags(&mut app, Some("disappearing-notice-group"));
         render(&mut app, &ctx);
         let chat = app.open_chat.clone().unwrap();
-        let notice = "zapfast-timer-demo-group";
+        let notice = "zapwell-timer-demo-group";
         app.message_cursor.insert(chat.clone(), notice.into());
         app.reveal_cursor = true;
         press_key(&mut app, &ctx, egui::Key::Num2, messages_shortcut());
@@ -14352,7 +14352,7 @@ mod tests {
         std::path::PathBuf,
     ) {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("zapwell-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -19571,7 +19571,7 @@ mod tests {
     #[test]
     fn older_history_keeps_the_readers_place() {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("zapwell-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -19654,7 +19654,7 @@ mod tests {
         std::sync::mpsc::Sender<crate::backend::Event>,
     ) {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("zapwell-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -22934,7 +22934,7 @@ mod tests {
                     }),
             );
         }
-        assert_eq!(opened, ["https://zapfast.rocks/themes/"]);
+        assert_eq!(opened, ["https://zapwell.app/themes/"]);
     }
 
     /// The chat list is one clickable surface: each row starts where the one
@@ -23932,7 +23932,7 @@ mod tests {
         render(&mut app, &ctx);
         let texture = ctx
             .data_mut(|data| {
-                data.get_temp::<egui::TextureHandle>(egui::Id::unique(("zapfast-mark", 44_usize)))
+                data.get_temp::<egui::TextureHandle>(egui::Id::unique(("zapwell-mark", 44_usize)))
             })
             .expect("the mark was drawn at 44 pixels");
         assert_eq!(texture.size(), [44, 44]);
@@ -24130,7 +24130,7 @@ mod tests {
 
     impl egui::load::ImageLoader for CountingImages {
         fn id(&self) -> &str {
-            "zapfast::demo::tests::CountingImages"
+            "zapwell::demo::tests::CountingImages"
         }
 
         fn load(
@@ -24258,7 +24258,7 @@ mod tests {
         );
     }
 
-    /// A video sent before ZapFast made thumbnails has none. With its file
+    /// A video sent before ZapWell made thumbnails has none. With its file
     /// here it still shows as a video; only without either is it a file card.
     #[test]
     fn a_video_without_a_thumbnail_shows_from_its_file() {
@@ -25335,7 +25335,7 @@ mod bubble_detail_tests {
 
     /// The `bubbles` page in both Messages palettes: every message of the
     /// sample is drawn, and only each run's last balloon curls a tail out of
-    /// its side, as far as Apple's reaches at ZapFast's text size; a lone
+    /// its side, as far as Apple's reaches at ZapWell's text size; a lone
     /// photo leaves the tail to the balloon after it. All of it fits a 1280
     /// by 800 window.
     #[test]

@@ -1,14 +1,14 @@
-# ZapFast built from its release source, for Fedora COPR (paolino/zapfast) and
+# ZapWell built from its release source, for Fedora COPR (paolino/zapwell) and
 # openSUSE OBS. Cargo fetches the locked dependencies while building, so the
 # COPR project and the OBS package need network access during builds.
 
-Name:           zapfast
+Name:           zapwell
 Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        Fast native WhatsApp client
 License:        MIT
-URL:            https://zapfast.rocks
-Source0:        https://github.com/crmne/zapfast/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
+URL:            https://zapwell.app
+Source0:        https://github.com/wendellalves23/zapwell/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 
 # ring compiles its own C, and LTO objects in its archive leave the link
 # without ring_core_* symbols, as on Arch.
@@ -27,7 +27,7 @@ BuildRequires:  gcc-c++
 BuildRequires:  perl
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  pkgconfig(libpipewire-0.3)
-# ZapFast opens these libraries while running (OpenGL, the window system and
+# ZapWell opens these libraries while running (OpenGL, the window system and
 # the keyboard), so rpmbuild cannot see them. They are required by library
 # name, which Fedora and openSUSE share, not by package name, which they do
 # not (libX11 and libX11-6). rpmbuild adds the linked ones (sound, the C++
@@ -50,7 +50,7 @@ Provides:       fastsapp = %{version}-%{release}
 Obsoletes:      fastsapp < %{version}-%{release}
 
 %description
-ZapFast is a native WhatsApp client for the desktop, written in Rust with
+ZapWell is a native WhatsApp client for the desktop, written in Rust with
 egui: no browser engine, about 200 MB of memory when idle. It links as a
 companion device of your phone and keeps your chats in an encrypted local
 archive.
@@ -64,20 +64,20 @@ export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=%{_builddir}=/"
 cargo build --locked --release
 
 %install
-install -Dm755 target/release/zapfast %{buildroot}%{_bindir}/zapfast
-install -Dm644 packaging/applications/zapfast.desktop %{buildroot}%{_datadir}/applications/zapfast.desktop
-install -Dm644 packaging/icons/zapfast.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/zapfast.svg
-install -Dm644 contrib/omarchy/zapfast.json.tpl %{buildroot}%{_datadir}/zapfast/omarchy/zapfast.json.tpl
-install -Dm755 contrib/omarchy/zapfast-theme %{buildroot}%{_datadir}/zapfast/omarchy/zapfast-theme
+install -Dm755 target/release/zapwell %{buildroot}%{_bindir}/zapwell
+install -Dm644 packaging/applications/zapwell.desktop %{buildroot}%{_datadir}/applications/zapwell.desktop
+install -Dm644 packaging/icons/zapwell.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/zapwell.svg
+install -Dm644 contrib/omarchy/zapwell.json.tpl %{buildroot}%{_datadir}/zapwell/omarchy/zapwell.json.tpl
+install -Dm755 contrib/omarchy/zapwell-theme %{buildroot}%{_datadir}/zapwell/omarchy/zapwell-theme
 
 %files
 %license LICENSE THIRD-PARTY-NOTICES.md
 %doc README.md
-%{_bindir}/zapfast
-%{_datadir}/applications/zapfast.desktop
-%{_datadir}/icons/hicolor/scalable/apps/zapfast.svg
-%{_datadir}/zapfast/
+%{_bindir}/zapwell
+%{_datadir}/applications/zapwell.desktop
+%{_datadir}/icons/hicolor/scalable/apps/zapwell.svg
+%{_datadir}/zapwell/
 
 %changelog
-* @DATE@ Carmine Paolino <carmine@paolino.me> - @VERSION@-1
-- ZapFast @VERSION@: https://github.com/crmne/zapfast/releases/tag/v@VERSION@
+* @DATE@ Wendell Alves <72266731+wendellalves23@users.noreply.github.com> - @VERSION@-1
+- ZapWell @VERSION@: https://github.com/wendellalves23/zapwell/releases/tag/v@VERSION@

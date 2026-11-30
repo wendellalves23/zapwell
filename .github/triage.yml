@@ -30,8 +30,8 @@ sources:
 - src/*.rs
 - src/backend/*.rs
 documentation:
-  docs/_guide/*.md: https://zapfast.rocks/%{name}/
-  docs/_reference/*.md: https://zapfast.rocks/%{name}/
+  docs/_guide/*.md: https://zapwell.app/%{name}/
+  docs/_reference/*.md: https://zapwell.app/%{name}/
 replies:
   version: Which version are you using?
   reproduction: What are the shortest steps that reproduce this?
@@ -66,9 +66,9 @@ instructions: |
   Keep replies short, direct, and free of status chatter, implementation
   plans, headings, and em dashes.
 
-  ZapFast is a native WhatsApp client using whatsapp-rust. A protobuf field
+  ZapWell is a native WhatsApp client using whatsapp-rust. A protobuf field
   alone does not prove a supported capability. No browser engine, telemetry,
-  hosted backend, ZapFast-operated account, or feature that sends message
+  hosted backend, ZapWell-operated account, or feature that sends message
   content to a third party. No automation, ever: bots, MCP servers, APIs or
   scripting interfaces that read or send messages, and scheduled, bulk or
   automatic replies are out of scope (AGENTS.md, Product boundaries), since
@@ -98,7 +98,7 @@ instructions: |
   A Windows "unknown publisher", "Windows protected your PC", or "couldn't
   confirm the creator" prompt, or a macOS Gatekeeper prompt, is the operating
   system's warning for an unsigned or newly downloaded app, not an antivirus
-  detection. Select docs/_guide/download.md (https://zapfast.rocks/download/),
+  detection. Select docs/_guide/download.md (https://zapwell.app/download/),
   which explains More info, then Run anyway, and do not ask for a SHA-256.
 
   When a report includes a screenshot that may show real conversations, contact

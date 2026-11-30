@@ -9,6 +9,11 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 const HEADER: &[u8; 16] = b"SQLite format 3\0";
+/// The keyring service this app's archive keys live under.
+const SERVICE: &str = "app.zapwell.ZapWell";
+/// The service ZapFast used. Read only while adopting its archive, whose key
+/// would otherwise be invisible under this app's service.
+const LEGACY_SERVICE: &str = "me.paolino.zapfast";
 
 fn plaintext(path: &Path) -> Result<bool> {
     let mut file = match fs::File::open(path) {
@@ -29,9 +34,9 @@ pub(super) fn key_for(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     fs::create_dir_all(parent)?;
     let store = platform_store()?;
     let entry = store
-        .build("rocks.zapfast.ZapFast", &identity_for(parent)?, None)
+        .build(SERVICE, &identity_for(parent)?, None)
         .map_err(keyring_error)
-        .context("The OS keyring could not open ZapFast's archive key")?;
+        .context("The OS keyring could not open ZapWell's archive key")?;
     key_from_entry(path, &entry)
 }
 
@@ -62,34 +67,29 @@ fn copy_archive_key_in(
         return Ok(());
     }
     let old_entry = store
-        .build("rocks.zapfast.ZapFast", &identity_for(old_parent)?, None)
+        .build(SERVICE, &identity_for(old_parent)?, None)
         .map_err(keyring_error)
-        .context("The OS keyring could not open ZapFast's archive key")?;
+        .context("The OS keyring could not open ZapWell's archive key")?;
     let key = match old_entry.get_secret() {
-        Ok(secret) => {
-            ensure!(
-                secret.len() == 32,
-                "The archive key in the OS keyring is invalid"
-            );
-            let mut key = Zeroizing::new([0; 32]);
-            key.copy_from_slice(&secret);
-            key
-        }
-        Err(keyring_core::Error::NoEntry) => {
-            ensure!(
-                plaintext(old_archive)?,
-                "The archive is encrypted but its OS keyring key is missing. Restore the original keyring; the archive has not been changed"
-            );
-            return Ok(());
-        }
+        Ok(secret) => key_from_secret(secret)?,
+        Err(keyring_core::Error::NoEntry) => match legacy_key(store, old_parent)? {
+            Some(key) => key,
+            None => {
+                ensure!(
+                    plaintext(old_archive)?,
+                    "The archive is encrypted but its OS keyring key is missing. Restore the original keyring; the archive has not been changed"
+                );
+                return Ok(());
+            }
+        },
         Err(error) => {
-            return Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapFast");
+            return Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapWell");
         }
     };
     let new_entry = store
-        .build("rocks.zapfast.ZapFast", &identity_for(new_parent)?, None)
+        .build(SERVICE, &identity_for(new_parent)?, None)
         .map_err(keyring_error)
-        .context("The OS keyring could not open ZapFast's archive key")?;
+        .context("The OS keyring could not open ZapWell's archive key")?;
     new_entry
         .set_secret(key.as_ref())
         .map_err(keyring_error)
@@ -108,11 +108,40 @@ fn copy_archive_key_in(
     Ok(())
 }
 
+fn key_from_secret(secret: Vec<u8>) -> Result<Zeroizing<[u8; 32]>> {
+    ensure!(
+        secret.len() == 32,
+        "The archive key in the OS keyring is invalid"
+    );
+    let mut key = Zeroizing::new([0; 32]);
+    key.copy_from_slice(&secret);
+    Ok(key)
+}
+
+/// ZapFast's key for the archive in `parent`, which lives under its own
+/// service. `None` when it never had one.
+fn legacy_key(
+    store: &dyn CredentialStoreApi,
+    parent: &Path,
+) -> Result<Option<Zeroizing<[u8; 32]>>> {
+    let entry = store
+        .build(LEGACY_SERVICE, &identity_for(parent)?, None)
+        .map_err(keyring_error)
+        .context("The OS keyring could not open ZapWell's archive key")?;
+    match entry.get_secret() {
+        Ok(secret) => Ok(Some(key_from_secret(secret)?)),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(error) => {
+            Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapWell")
+        }
+    }
+}
+
 /// Deletes the keyring entry of an archive folder that is gone for good,
 /// such as a removed account's. Never call it while the archive exists.
 pub fn forget_archive_key(identity: &str) -> Result<()> {
     let entry = platform_store()?
-        .build("rocks.zapfast.ZapFast", identity, None)
+        .build(SERVICE, identity, None)
         .map_err(keyring_error)?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
@@ -147,7 +176,7 @@ fn platform_store() -> Result<std::sync::Arc<dyn CredentialStoreApi>> {
     let store = windows_native_keyring_store::Store::new();
     Ok(store
         .map_err(keyring_error)
-        .context("Unlock your OS keyring and restart ZapFast")?
+        .context("Unlock your OS keyring and restart ZapWell")?
         as std::sync::Arc<dyn CredentialStoreApi>)
 }
 
@@ -177,7 +206,7 @@ fn key_from_entry(path: &Path, entry: &keyring_core::Entry) -> Result<Zeroizing<
             create_key(entry)
         }
         Err(error) => {
-            Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapFast")
+            Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapWell")
         }
     }
 }
@@ -367,7 +396,7 @@ mod tests {
         let directory = directory();
         let path = directory.path().join("archive.db");
         let store = keyring_core::mock::Store::new().unwrap();
-        let entry = store.build("zapfast-test", "archive", None).unwrap();
+        let entry = store.build("zapwell-test", "archive", None).unwrap();
         let key = key_from_entry(&path, &entry).unwrap();
         assert_eq!(*key, *key_from_entry(&path, &entry).unwrap());
         let connection = open(&path, &key).unwrap();
@@ -462,7 +491,7 @@ mod tests {
             let path = directory.path().join("archive.db");
             let kept = directory.path().join("archive-unreadable.db");
             let store = keyring_core::mock::Store::new().unwrap();
-            let entry = store.build("zapfast-test", "archive", None).unwrap();
+            let entry = store.build("zapwell-test", "archive", None).unwrap();
             let original_key = key_from_entry(&path, &entry).unwrap();
             let connection = open(&path, &original_key).unwrap();
             connection
@@ -493,7 +522,7 @@ mod tests {
         let directory = directory();
         let path = directory.path().join("archive.db");
         let store = keyring_core::mock::Store::new().unwrap();
-        let entry = store.build("zapfast-test", "archive", None).unwrap();
+        let entry = store.build("zapwell-test", "archive", None).unwrap();
         entry.set_secret(&[]).unwrap();
         for contents in [b"".as_slice(), HEADER.as_slice()] {
             fs::write(&path, contents).unwrap();
@@ -596,5 +625,27 @@ mod tests {
         assert_eq!(read_secret(&Connection::open(&path).unwrap()), "keep me");
         fs::remove_dir(path.with_extension("db.encrypting")).unwrap();
         assert_eq!(read_secret(&open(&path, &[9; 32]).unwrap()), "keep me");
+    }
+
+    #[test]
+    fn adopting_zapfasts_archive_copies_its_key_from_its_own_service() {
+        let old = directory();
+        let fresh = directory();
+        let old_archive = old.path().join("archive.db");
+        let new_archive = fresh.path().join("archive.db");
+        // An encrypted archive starts with SQLCipher's salt, not SQLite's
+        // header, so it is not mistaken for a plaintext one.
+        fs::write(&old_archive, [9; 64]).unwrap();
+        let store = keyring_core::mock::Store::new().unwrap();
+        store
+            .build(LEGACY_SERVICE, &identity_for(old.path()).unwrap(), None)
+            .unwrap()
+            .set_secret(&[3; 32])
+            .unwrap();
+        copy_archive_key_in(&old_archive, &new_archive, &*store).unwrap();
+        let copied = store
+            .build(SERVICE, &identity_for(fresh.path()).unwrap(), None)
+            .unwrap();
+        assert_eq!(copied.get_secret().unwrap(), vec![3; 32]);
     }
 }

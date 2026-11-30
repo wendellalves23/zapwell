@@ -26,7 +26,7 @@
 //! recognise at all (SVG), is deferred to egui_extras' own GifLoader,
 //! WebPLoader and SvgLoader, which keep rendering those unchanged.
 //! Those three stay as exposed to a pixel bomb of their own kind as before;
-//! ZapFast draws animated GIF/WebP through [`crate::animation`] (already
+//! ZapWell draws animated GIF/WebP through [`crate::animation`] (already
 //! bounded), so in practice only still JPEG/PNG reach this path.
 
 use std::collections::HashMap;
@@ -109,7 +109,7 @@ impl BoundedImageLoader {
         let cache = Arc::clone(&self.cache);
         let bytes = bytes.clone();
         std::thread::Builder::new()
-            .name(format!("zapfast::bounded_image::load({uri:?})"))
+            .name(format!("zapwell::bounded_image::load({uri:?})"))
             .spawn(move || {
                 let result = decode_bounded(&bytes, bound).map(Arc::new);
                 // The draw site may have forgotten the image while it decoded;

@@ -1,4 +1,4 @@
-//! The macOS bundle carries the launch agent that starts ZapFast in the tray
+//! The macOS bundle carries the launch agent that starts ZapWell in the tray
 //! at login, exactly as fastframe-autostart registers it.
 use std::fs;
 use std::path::PathBuf;
@@ -16,9 +16,9 @@ fn packaging(file: &str) -> String {
 
 #[test]
 fn the_bundle_carries_the_agent_that_starts_in_the_tray() {
-    // The identifier from before the rename, which the linked device and the
-    // keychain entries still go by.
-    let id = "me.paolino.fastsapp";
+    // ZapWell's own bundle identity, which the linked device and the keychain
+    // entries go by. ZapFast's archives read their key from its old service.
+    let id = "app.zapwell.ZapWell";
     assert!(packaging("Info.plist").contains(&format!("<string>{id}</string>")));
     assert_eq!(
         packaging("autostart.plist"),
@@ -38,7 +38,7 @@ fn the_bundle_carries_the_agent_that_starts_in_the_tray() {
 
 #[test]
 fn the_bundle_follows_the_gpu_that_drives_the_screen() {
-    // Without it, a dual-GPU Intel Mac keeps ZapFast's OpenGL context on the
+    // Without it, a dual-GPU Intel Mac keeps ZapWell's OpenGL context on the
     // discrete GPU, and a forced switch to the integrated one leaves every
     // window it opens blank until a relaunch.
     assert!(

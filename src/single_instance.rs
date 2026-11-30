@@ -1,8 +1,8 @@
-//! One running ZapFast per user, through fastframe-instance.
+//! One running ZapWell per user, through fastframe-instance.
 //!
 //! The crate holds the lock in the per-user runtime directory and serves the
 //! private channel a later launch hands its request over (a socket only the
-//! user can open, or a token-checked loopback port on Windows). ZapFast keeps
+//! user can open, or a token-checked loopback port on Windows). ZapWell keeps
 //! its verbs, its directory, and the `fastsapp:` prefix, so a new launch still
 //! reaches an older copy that is already running, and an older launch this
 //! one. Copies from before the lock (0.15 and earlier) only know a fixed
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// and reply starts with `fastsapp:`.
 const NAME: &str = "fastsapp";
 const PREFIX: &str = "fastsapp:";
-/// What ZapFast answers a request it takes: `fastsapp:ok` on the wire.
+/// What ZapWell answers a request it takes: `fastsapp:ok` on the wire.
 const OK: &str = "ok";
 
 /// Fixed port of copies that predate the lock. They never take it.
@@ -81,13 +81,13 @@ impl Guard {
     }
 
     /// Why launches from 0.15 and earlier cannot reach this copy, if they
-    /// cannot: the fixed port could not be bound. ZapFast runs regardless.
+    /// cannot: the fixed port could not be bound. ZapWell runs regardless.
     pub fn legacy_unavailable(&self) -> Option<&str> {
         self.legacy.as_deref()
     }
 }
 
-/// ZapFast's slot: its runtime directory, with the prefix older copies use.
+/// ZapWell's slot: its runtime directory, with the prefix older copies use.
 fn slot(dir: &Path) -> fastframe_instance::Slot {
     fastframe_instance::Slot::at(dir, NAME)
 }
@@ -110,7 +110,7 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
         }
     };
     // A copy from before the lock only knows `show` and `ping`. Anything else
-    // asked of one surfaces its window rather than running a second ZapFast
+    // asked of one surfaces its window rather than running a second ZapWell
     // beside it.
     let legacy = legacy_verb(verb);
     if legacy_instance_answers(legacy) {
@@ -190,7 +190,7 @@ pub enum Sent {
 }
 
 /// Sends one request to the running copy, without becoming it when there is
-/// none: for a command-line action that only makes sense while ZapFast runs.
+/// none: for a command-line action that only makes sense while ZapWell runs.
 pub fn send(dir: &Path, verb: &str) -> Sent {
     sent(slot(dir).send(verb).map(drop), legacy_instance_answers_ping)
 }
@@ -209,7 +209,7 @@ fn sent(result: std::io::Result<()>, legacy: impl FnOnce() -> bool) -> Sent {
                     Sent::NotRunning
                 }
             }
-            // Only ZapFast listens in the slot, so a refusal or a silent
+            // Only ZapWell listens in the slot, so a refusal or a silent
             // close comes from a copy older than the request.
             ErrorKind::PermissionDenied | ErrorKind::InvalidData | ErrorKind::UnexpectedEof => {
                 Sent::Older
@@ -221,7 +221,7 @@ fn sent(result: std::io::Result<()>, legacy: impl FnOnce() -> bool) -> Sent {
 
 /// Whether a copy from before the lock answers `ping` on its fixed port.
 /// Unlike [`legacy_instance_answers`], a port held by something that does
-/// not answer as ZapFast counts as no copy.
+/// not answer as ZapWell counts as no copy.
 fn legacy_instance_answers_ping() -> bool {
     if TcpListener::bind((Ipv4Addr::LOCALHOST, LEGACY_PORT)).is_ok() {
         return false;
@@ -270,7 +270,7 @@ fn legacy_instance_answers(verb: &str) -> bool {
 
 /// What a launch makes of the fixed port it could not bind, given whether a
 /// connection to it was accepted. A port nobody listens on holds no copy of
-/// ZapFast: Windows reserves whole ranges of ports (WSL2's mirrored
+/// ZapWell: Windows reserves whole ranges of ports (WSL2's mirrored
 /// networking, Hyper-V's excluded ranges) that no program can bind, and a
 /// hidden start that took one for a running copy quit at login (#1120).
 fn legacy_port_holds_a_copy(
@@ -281,7 +281,7 @@ fn legacy_port_holds_a_copy(
     let Ok(stream) = connected else {
         return false;
     };
-    // A background start never runs beside a copy that may be ZapFast,
+    // A background start never runs beside a copy that may be ZapWell,
     // including older ones that do not answer `ping`.
     ask(stream, verb).is_ok() || verb == "ping"
 }
@@ -301,7 +301,7 @@ fn legacy_request(mut stream: TcpStream, verb: &str) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "the port is held by something other than ZapFast",
+            "the port is held by something other than ZapWell",
         ))
     }
 }
@@ -316,7 +316,7 @@ fn listen_legacy(commands: Queue, waker: crate::backend::Waker) -> Result<(), St
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, LEGACY_PORT))
         .map_err(|error| format!("port {LEGACY_PORT}: {error}"))?;
     std::thread::Builder::new()
-        .name("zapfast-legacy-instance".to_owned())
+        .name("zapwell-legacy-instance".to_owned())
         .spawn(move || serve_legacy(listener, &commands, &waker))
         .map(drop)
         .map_err(|error| error.to_string())
@@ -526,7 +526,7 @@ mod tests {
         let silent = |_: TcpStream, _: &str| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "not ZapFast",
+                "not ZapWell",
             ))
         };
         assert!(legacy_port_holds_a_copy("ping", Ok(connect(port)), silent));
@@ -636,7 +636,7 @@ mod tests {
         drop(first);
     }
 
-    /// `zapfast quit` against a copy from before the verb: one that declines
+    /// `zapwell quit` against a copy from before the verb: one that declines
     /// it is left running and reported as older, and nothing new starts.
     #[test]
     fn a_copy_that_declines_quit_is_reported_as_older() {
