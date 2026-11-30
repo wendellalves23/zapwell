@@ -11867,6 +11867,15 @@ impl App {
             crate::ui::ai::TokenOutcome::Loaded(token) => {
                 self.ai_token = token;
                 self.ai_token_loaded = true;
+                if self.ai_popup_open
+                    && self.ai_models.is_empty()
+                    && !self.ai_models_loaded
+                    && self.ai_models_request.is_none()
+                    && self.ai_models_error.is_none()
+                    && self.ai_config().is_some()
+                {
+                    self.request_ai_models();
+                }
             }
             crate::ui::ai::TokenOutcome::Saved(token) => {
                 self.ai_token = Some(token);

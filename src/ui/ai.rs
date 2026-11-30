@@ -5,7 +5,7 @@
 
 use std::sync::mpsc::{self, Receiver};
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, vec2};
+use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::app::App;
 use crate::model::{AccountId, Action, Chat, ChatId, Page};
@@ -114,6 +114,14 @@ pub fn composer_button(app: &mut App, chat: &Chat, button: &egui::Response) {
                 app.actions.push(Action::SetComposerTools(false));
             }
             app.ensure_ai_token();
+            let can_load = app.ai_config().is_some()
+                && app.ai_models.is_empty()
+                && !app.ai_models_loaded
+                && app.ai_models_request.is_none()
+                && app.ai_models_error.is_none();
+            if can_load {
+                app.request_ai_models();
+            }
         }
     }
     if open && app.ai_popup_chat.as_ref() != Some(&chat.id) {
@@ -132,11 +140,14 @@ pub fn composer_button(app: &mut App, chat: &Chat, button: &egui::Response) {
     }
     let mut close = false;
     if open {
+        let width = 340.0_f32
+            .min(button.ctx.content_rect().width() - 24.0)
+            .max(260.0);
         egui::Popup::from_response(button)
             .id(button.id.with("ai-popup"))
             .open_bool(&mut open)
             .align(egui::RectAlign::TOP_START)
-            .width(360.0)
+            .width(width)
             .frame(popup_frame(&palette))
             .show(|ui| {
                 close = popup_contents(app, ui);
@@ -162,103 +173,153 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui) -> bool {
     let palette = app.palette;
     let locale = app.locale;
     let mut close = false;
+
     ui.horizontal(|ui| {
-        theme::icon(ui, Icon::Sparkles, 16.0, palette.accent);
-        theme::text(
-            ui,
-            crate::i18n::gettext(locale, "Assistente de IA").into_owned(),
-            theme::semibold(13.5),
-            palette.text,
-        );
+        theme::icon(ui, Icon::Sparkles, 18.0, palette.accent);
+        ui.add_space(2.0);
+        ui.vertical(|ui| {
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "Assistente de IA").into_owned(),
+                theme::semibold(14.5),
+                palette.text,
+            );
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "Revisar, completar ou sugerir").into_owned(),
+                theme::regular(11.5),
+                palette.secondary,
+            );
+        });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if theme::icon_button(
                 ui,
-                Icon::Refresh,
+                Icon::X,
                 14.0,
                 palette.secondary,
                 palette.text,
-                crate::i18n::gettext(locale, "Atualizar modelos").as_ref(),
+                crate::i18n::gettext(locale, "Fechar").as_ref(),
             )
             .clicked()
             {
-                app.request_ai_models();
+                close = true;
             }
         });
     });
-    ui.add_space(2.0);
-    theme::text(
-        ui,
-        crate::i18n::gettext(locale, "Modelo").into_owned(),
-        theme::medium(12.0),
-        palette.secondary,
-    );
-    let width = ui.available_width();
-    if let Some(choice) = model_list(app, ui, width, 150.0) {
-        app.settings.ai.model = choice;
-        app.mark_settings_dirty();
+
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Modelo").into_owned(),
+            theme::medium(12.0),
+            palette.secondary,
+        );
+        ui.add_space(4.0);
+        let combo_width = (ui.available_width() - 30.0).max(140.0);
+        model_combo(ui, app, combo_width, "ai-popup-model");
+        if app.ai_models_request.is_some() {
+            theme::spinner(ui, 12.0, palette.accent);
+        } else if theme::icon_button(
+            ui,
+            Icon::Refresh,
+            14.0,
+            palette.secondary,
+            palette.text,
+            crate::i18n::gettext(locale, "Atualizar modelos").as_ref(),
+        )
+        .clicked()
+        {
+            app.request_ai_models();
+        }
+    });
+    if let Some(error) = app.ai_models_error.as_deref() {
+        theme::paragraph(ui, error, theme::regular(11.0), palette.danger);
     }
-    ui.add_space(4.0);
+
+    ui.add_space(6.0);
     ui.separator();
+    ui.add_space(4.0);
 
     let ready = app.ai_config().is_some();
     let pending = app.ai_pending.is_some();
     let has_text = !app.composer.trim().is_empty();
-    if widgets::menu_item_enabled(
+    let has_chat = app.open_chat.is_some();
+
+    if action_row(
         ui,
         &palette,
-        Some(Icon::Pencil),
+        Icon::Pencil,
         crate::i18n::gettext(locale, "Revisar texto").as_ref(),
+        crate::i18n::gettext(locale, "Corrigir clareza, ortografia e pontuação").as_ref(),
         ready && !pending && has_text,
+        false,
     ) {
         let text = app.composer.clone();
         app.start_ai_assist(crate::ai::AssistMode::Revise, text);
     }
-    if widgets::menu_item_enabled(
+    if action_row(
         ui,
         &palette,
-        Some(Icon::Plus),
+        Icon::Plus,
         crate::i18n::gettext(locale, "Completar").as_ref(),
+        crate::i18n::gettext(locale, "Continuar o texto a partir do cursor").as_ref(),
         ready && !pending && has_text,
+        false,
     ) {
         let text = app.composer.clone();
         app.start_ai_assist(crate::ai::AssistMode::Complete, text);
     }
-    if widgets::menu_item_enabled(
+    ui.add_space(2.0);
+    if action_row(
         ui,
         &palette,
-        Some(Icon::Reply),
+        Icon::MessageCircle,
         crate::i18n::gettext(locale, "Sugerir resposta").as_ref(),
-        ready && !pending && app.open_chat.is_some(),
+        crate::i18n::gettext(locale, "Rascunho para a conversa aberta").as_ref(),
+        ready && !pending && has_chat,
+        true,
     ) {
         app.start_ai_reply();
     }
 
-    if app.ai_pending.is_some() {
-        ui.horizontal(|ui| {
-            theme::spinner(ui, 14.0, palette.accent);
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Aguardando o painel…").into_owned(),
-                theme::regular(12.0),
-                palette.secondary,
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::soft_button(
-                    ui,
-                    &palette,
-                    None,
-                    crate::i18n::gettext(locale, "Cancelar").as_ref(),
-                    false,
-                )
-                .clicked()
-                {
-                    app.cancel_ai();
-                }
+    if let Some(label) = app.ai_pending.as_ref().map(|pending| match pending.mode {
+        AiRequestKind::Assist(crate::ai::AssistMode::Revise) => {
+            crate::i18n::gettext(locale, "Revisando o texto…").into_owned()
+        }
+        AiRequestKind::Assist(crate::ai::AssistMode::Complete) => {
+            crate::i18n::gettext(locale, "Completando o texto…").into_owned()
+        }
+        AiRequestKind::Reply => crate::i18n::gettext(locale, "Gerando uma resposta…").into_owned(),
+    }) {
+        ui.add_space(4.0);
+        Frame::new()
+            .fill(palette.accent.gamma_multiply(0.10))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme::spinner(ui, 14.0, palette.accent);
+                    theme::text(ui, &label, theme::regular(12.0), palette.text);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            None,
+                            crate::i18n::gettext(locale, "Cancelar").as_ref(),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.cancel_ai();
+                        }
+                    });
+                });
             });
-        });
     }
 
     if app.ai_token_loading {
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             theme::spinner(ui, 12.0, palette.accent);
             theme::text(
@@ -272,11 +333,8 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui) -> bool {
         let missing = if let Some((false, error)) = &app.ai_token_status {
             error.clone()
         } else if app.ai_token_loaded && app.ai_token.is_none() {
-            crate::i18n::gettext(
-                locale,
-                "Nenhum token do painel salvo. Adicione um em Configurações > IA.",
-            )
-            .into_owned()
+            crate::i18n::gettext(locale, "Salve o token do painel para usar o assistente.")
+                .into_owned()
         } else if app
             .settings
             .ai
@@ -293,175 +351,190 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui) -> bool {
             )
             .into_owned()
         };
-        theme::paragraph(ui, &missing, theme::regular(11.5), palette.warning);
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::Settings),
-            crate::i18n::gettext(locale, "Abrir configurações").as_ref(),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::Open(Page::Settings));
-            close = true;
-        }
-    }
-
-    if let Some(error) = app.ai_error.clone() {
-        ui.horizontal(|ui| {
-            theme::icon(ui, Icon::CircleAlert, 13.0, palette.danger);
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Falha no assistente").into_owned(),
-                theme::medium(11.5),
-                palette.danger,
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
+        ui.add_space(4.0);
+        Frame::new()
+            .fill(palette.warning.gamma_multiply(0.10))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme::icon(ui, Icon::CircleAlert, 13.0, palette.warning);
+                    theme::paragraph(ui, &missing, theme::regular(11.5), palette.warning);
+                });
+                if theme::soft_button(
                     ui,
-                    Icon::X,
-                    12.0,
-                    palette.secondary,
-                    palette.text,
-                    crate::i18n::gettext(locale, "Dispensar").as_ref(),
+                    &palette,
+                    Some(Icon::Settings),
+                    crate::i18n::gettext(locale, "Abrir configurações").as_ref(),
+                    false,
                 )
                 .clicked()
                 {
-                    app.ai_error = None;
+                    app.actions.push(Action::Open(Page::Settings));
+                    close = true;
                 }
             });
-        });
-        theme::paragraph(ui, &error, theme::regular(11.5), palette.danger);
     }
 
-    ui.separator();
-    theme::text(
-        ui,
-        crate::i18n::gettext(locale, "O envio continua manual.").into_owned(),
-        theme::regular(11.5),
-        palette.secondary,
-    );
-    let slug = app
-        .settings
-        .ai
-        .account_slug
-        .as_deref()
-        .map(str::trim)
-        .filter(|slug| !slug.is_empty());
-    let model = app
-        .settings
-        .ai
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|model| !model.is_empty());
-    let default_model = crate::i18n::gettext(locale, "Padrão do OpenCode").into_owned();
-    let persona = match (slug, model) {
-        (Some(slug), Some(model)) => Some(format!("{slug} · {model}")),
-        (Some(slug), None) => Some(format!("{slug} · {default_model}")),
-        (None, Some(model)) => Some(model.to_owned()),
-        (None, None) => None,
-    };
-    if let Some(persona) = persona {
-        theme::text(ui, persona, theme::regular(11.0), palette.dim);
+    if let Some(error) = app.ai_error.clone() {
+        ui.add_space(4.0);
+        Frame::new()
+            .fill(palette.danger.gamma_multiply(0.10))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme::icon(ui, Icon::CircleAlert, 13.0, palette.danger);
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Falha no assistente").into_owned(),
+                        theme::medium(11.5),
+                        palette.danger,
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::icon_button(
+                            ui,
+                            Icon::X,
+                            12.0,
+                            palette.secondary,
+                            palette.text,
+                            crate::i18n::gettext(locale, "Dispensar").as_ref(),
+                        )
+                        .clicked()
+                        {
+                            app.ai_error = None;
+                        }
+                    });
+                });
+                theme::paragraph(ui, &error, theme::regular(11.5), palette.danger);
+            });
     }
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        theme::icon(ui, Icon::Lock, 11.0, palette.secondary);
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "O envio continua manual.").into_owned(),
+            theme::regular(11.5),
+            palette.secondary,
+        );
+        let slug = app
+            .settings
+            .ai
+            .account_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|slug| !slug.is_empty());
+        if let Some(slug) = slug {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                theme::text(ui, slug, theme::regular(10.5), palette.dim);
+            });
+        }
+    });
+
     close
 }
 
-/// The default model row and every provider's models, scrollable.
-fn model_list(app: &App, ui: &mut egui::Ui, width: f32, max_height: f32) -> Option<Option<String>> {
-    let palette = app.palette;
-    let locale = app.locale;
-    let mut picked = None;
-    let selected = app
-        .settings
-        .ai
-        .model
-        .clone()
-        .filter(|model| !model.trim().is_empty());
-    if model_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Padrão do OpenCode").as_ref(),
-        selected.is_none(),
-        width,
-    ) {
-        picked = Some(None);
-    }
-    if app.ai_models.is_empty() {
-        if app.ai_models_request.is_some() {
-            ui.horizontal(|ui| {
-                theme::spinner(ui, 12.0, palette.accent);
-                theme::text(
-                    ui,
-                    crate::i18n::gettext(locale, "Carregando modelos…").into_owned(),
-                    theme::regular(11.5),
-                    palette.secondary,
-                );
-            });
-        } else if app.ai_models_loaded {
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Nenhum modelo disponível.").into_owned(),
-                theme::regular(11.5),
-                palette.secondary,
-            );
-        } else {
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Nenhum modelo carregado.").into_owned(),
-                theme::regular(11.5),
-                palette.secondary,
-            );
-        }
-    } else {
-        egui::ScrollArea::vertical()
-            .id_salt("ai-models")
-            .max_height(max_height)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.set_width(width);
-                for provider in &app.ai_models {
-                    theme::text(ui, &provider.id, theme::semibold(11.0), palette.secondary);
-                    for model in &provider.models {
-                        let selected = selected.as_deref() == Some(model.as_str());
-                        if model_row(ui, &palette, model, selected, width) {
-                            picked = Some(Some(model.clone()));
-                        }
-                    }
-                }
-            });
-    }
-    if let Some(error) = app.ai_models_error.as_deref() {
-        theme::paragraph(ui, error, theme::regular(11.5), palette.danger);
-    }
-    picked
-}
-
-fn model_row(
+/// One action in the composer popup, with a title and a one-line explanation.
+fn action_row(
     ui: &mut egui::Ui,
     palette: &Palette,
-    label: &str,
-    selected: bool,
-    width: f32,
+    icon: Icon,
+    title: &str,
+    description: &str,
+    enabled: bool,
+    primary: bool,
 ) -> bool {
-    let color = if selected {
-        palette.accent
+    let width = ui.available_width();
+    let height = if primary { 56.0 } else { 46.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    theme::reveal_focus(&response);
+    let enabled = enabled && ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, title));
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        let radius = CornerRadius::same(theme::RADIUS + 2);
+        let fill = if primary {
+            palette
+                .accent
+                .gamma_multiply(if hovered { 0.24 } else { 0.16 })
+        } else if hovered {
+            palette.surface_hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        let stroke = if primary {
+            Stroke::new(1.0, palette.accent.gamma_multiply(0.35))
+        } else {
+            Stroke::NONE
+        };
+        ui.painter()
+            .rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+        let text_color = if enabled { palette.text } else { palette.dim };
+        let description_color = if enabled {
+            palette.secondary
+        } else {
+            palette.dim
+        };
+        let icon_color = if !enabled {
+            palette.dim
+        } else if primary {
+            palette.accent
+        } else {
+            palette.secondary
+        };
+        let icon_size = if primary { 18.0 } else { 16.0 };
+        let icon_rect = Rect::from_center_size(
+            pos2(rect.left() + 22.0, rect.center().y),
+            vec2(icon_size, icon_size),
+        );
+        icon.image(icon_color, icon_size).paint_at(ui, icon_rect);
+        let x = rect.left() + 40.0;
+        let max_width = (rect.right() - 12.0 - x).max(0.0);
+        let mut title_job = egui::text::LayoutJob::simple_singleline(
+            title.to_owned(),
+            theme::semibold(13.5),
+            text_color,
+        );
+        title_job.wrap = egui::text::TextWrapping {
+            max_width,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        };
+        let title_galley = crate::bidi::layout_job(ui, title_job);
+        let mut description_job = egui::text::LayoutJob::simple_singleline(
+            description.to_owned(),
+            theme::regular(11.5),
+            description_color,
+        );
+        description_job.wrap = egui::text::TextWrapping {
+            max_width,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        };
+        let description_galley = crate::bidi::layout_job(ui, description_job);
+        let title_height = title_galley.size().y;
+        let total = title_height + 2.0 + description_galley.size().y;
+        let top = rect.center().y - total / 2.0;
+        ui.painter().galley(pos2(x, top), title_galley, text_color);
+        ui.painter().galley(
+            pos2(x, top + title_height + 2.0),
+            description_galley,
+            description_color,
+        );
+    }
+    if enabled {
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
     } else {
-        palette.text
-    };
-    ui.add_sized(
-        [width, 24.0],
-        egui::Button::new(
-            egui::RichText::new(label)
-                .font(theme::regular(12.5))
-                .color(color),
-        )
-        .frame(false)
-        .selected(selected),
-    )
-    .clicked()
+        false
+    }
 }
 
 /// The settings page's AI card.
@@ -505,6 +578,34 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
         }
     }
     if !enabled {
+        // Turning the assist off keeps the saved token; leave a way to forget
+        // it without turning the assist back on.
+        app.ensure_ai_token();
+        if app.ai_token_loaded && app.ai_token.is_some() {
+            widgets::setting_row(
+                ui,
+                &palette,
+                crate::i18n::gettext(locale, "Token do painel").as_ref(),
+                crate::i18n::gettext(
+                    locale,
+                    "Guardado no chaveiro do sistema. O assistente está desligado.",
+                )
+                .as_ref(),
+                |ui| {
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        None,
+                        crate::i18n::gettext(locale, "Remover token").as_ref(),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.remove_ai_token();
+                    }
+                },
+            );
+        }
         return;
     }
     app.ensure_ai_token();
@@ -712,7 +813,7 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
         |ui| {
             ui.allocate_ui_with_layout(vec2(260.0, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.horizontal(|ui| {
-                    model_combo(ui, app, 190.0);
+                    model_combo(ui, app, 190.0, "ai-default-model");
                     if theme::icon_button(
                         ui,
                         Icon::Refresh,
@@ -819,7 +920,7 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(8.0);
 }
 
-fn model_combo(ui: &mut egui::Ui, app: &mut App, width: f32) {
+fn model_combo(ui: &mut egui::Ui, app: &mut App, width: f32, id_salt: &str) {
     let palette = app.palette;
     let locale = app.locale;
     let selected = app
@@ -832,7 +933,7 @@ fn model_combo(ui: &mut egui::Ui, app: &mut App, width: f32) {
         Some(model) => model.to_owned(),
         None => crate::i18n::gettext(locale, "Padrão do OpenCode").into_owned(),
     };
-    let response = egui::ComboBox::from_id_salt("ai-default-model")
+    let response = egui::ComboBox::from_id_salt(id_salt)
         .selected_text(label)
         .width(width)
         .height(320.0)
