@@ -231,7 +231,7 @@ fn action(id: &str) -> Option<Action> {
         "zoom-out" => Action::ZoomBy(-0.1),
         "zoom-reset" => Action::ResetZoom,
         "shortcuts" => Action::ShowDialog(Dialog::Shortcuts),
-        "help" => Action::OpenUrl("https://zapwell.app/using-zapwell/".into()),
+        "help" => Action::OpenUrl("https://zapwell.systo.com.br/using-zapwell/".into()),
         "show-window" => Action::ShowWindow,
         _ => return None,
     })

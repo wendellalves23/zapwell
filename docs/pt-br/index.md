@@ -42,9 +42,9 @@ Em resumo:
 
 | Distribuição | Como |
 | --- | --- |
-| Arch, Manjaro, CachyOS, Omarchy | `yay -S zapwell-bin`, pelo AUR |
-| Fedora | `sudo dnf copr enable wendellalves23/zapwell` e depois `sudo dnf install zapwell` |
-| Debian, Ubuntu, Linux Mint, Pop!_OS | o `.deb` da página de download: `sudo apt install ./zapwell_*_amd64.deb` |
+| Arch, Manjaro, CachyOS, Omarchy | o AppImage, ou compile do código-fonte (veja [Download](/download/#linux)) |
+| Fedora | `sudo dnf install ~/Downloads/zapwell-*-x86_64.rpm` |
+| Debian, Ubuntu, Linux Mint, Pop!_OS | `sudo apt install ~/Downloads/zapwell_*_amd64.deb` |
 | Outras distribuições com RPM | o `.rpm` da página de download |
 | NixOS e Nix | `nix profile install github:wendellalves23/zapwell`, ou o módulo do Home Manager |
 | Qualquer distribuição | o pacote Flatpak ou o AppImage |

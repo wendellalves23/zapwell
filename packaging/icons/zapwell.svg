@@ -1,32 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
 <defs>
 <linearGradient id="b" x1="0" y1="2" x2="0" y2="126" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#009676"/>
-<stop offset="1" stop-color="#006b55"/>
+<stop offset="0" stop-color="#0a8f6f"/>
+<stop offset="1" stop-color="#04503f"/>
 </linearGradient>
 <linearGradient id="f" x1="0" y1="8" x2="0" y2="120" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#3ed3b0"/>
+<stop offset="0" stop-color="#35d6b0"/>
 <stop offset="0.55" stop-color="#00a884"/>
-<stop offset="1" stop-color="#008e70"/>
+<stop offset="1" stop-color="#00806a"/>
 </linearGradient>
 <linearGradient id="r" x1="0" y1="8" x2="0" y2="120" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#d9fff5"/>
+<stop offset="0" stop-color="#dcfff6"/>
 <stop offset="0.5" stop-color="#6fe3c8" stop-opacity="0.35"/>
-<stop offset="1" stop-color="#00574a" stop-opacity="0.9"/>
+<stop offset="1" stop-color="#00483b" stop-opacity="0.9"/>
 </linearGradient>
 </defs>
 <circle cx="64" cy="64" r="62" fill="url(#b)"/>
 <circle cx="64" cy="64" r="54.4" fill="url(#f)"/>
 <circle cx="64" cy="64" r="55" fill="none" stroke="url(#r)" stroke-width="1.2"/>
-<g transform="translate(0 1.6)">
-<g transform="translate(23.35 21.13) scale(3.48)" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
-<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" stroke-width="2.25" stroke-opacity="0.131"/>
-<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" stroke-width="2.997" stroke-opacity="0.029"/>
-<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" stroke-width="3.457" stroke-opacity="0.047"/>
-<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" stroke-width="3.974" stroke-opacity="0.013"/>
+<g>
+<path d="M47 30H81A17 17 0 0 1 98 47V67A17 17 0 0 1 81 84H62L46 97V84H47A17 17 0 0 1 30 67V47A17 17 0 0 1 47 30Z" fill="#ffffff"/>
 </g>
-</g>
-<g transform="translate(23.35 21.13) scale(3.48)" fill="none" stroke="#0b0e0c" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
-<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>
-</g>
+<path d="M67 39 51 63H61L57 82 75 57H64Z" fill="#0a7259"/>
 </svg>

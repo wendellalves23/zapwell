@@ -4,7 +4,7 @@ pkgver=@VERSION@
 pkgrel=@PKGREL@
 pkgdesc="Fast native WhatsApp client built with Rust and egui"
 arch=('x86_64' 'aarch64')
-url="https://zapwell.app"
+url="https://zapwell.systo.com.br"
 license=('MIT' 'GPL-2.0-only')
 install="${pkgname}.install"
 # Nothing beyond libc is linked directly; winit and glutin dlopen these at

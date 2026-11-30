@@ -37,7 +37,7 @@
 
     <Icon Id="ZapWellIcon" SourceFile="$(sys.SOURCEFILEDIR)zapwell.ico" />
     <Property Id="ARPPRODUCTICON" Value="ZapWellIcon" />
-    <Property Id="ARPURLINFOABOUT" Value="https://zapwell.app" />
+    <Property Id="ARPURLINFOABOUT" Value="https://zapwell.systo.com.br" />
     <Property Id="ARPHELPLINK" Value="https://github.com/wendellalves23/zapwell/issues" />
     <Property Id="ARPURLUPDATEINFO" Value="https://github.com/wendellalves23/zapwell/releases" />
     <Property Id="ARPCOMMENTS" Value="© 2026 Wendell Alves, based on ZapFast by Carmine Paolino. MIT License. Not affiliated with WhatsApp or Meta." />

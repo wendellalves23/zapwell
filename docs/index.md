@@ -61,7 +61,7 @@ features:
 ---
 
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ZapWell","url":"https://zapwell.app/","downloadUrl":"https://zapwell.app/download/","softwareVersion":"{{ site.zapwell_version }}","operatingSystem":"Linux, macOS, Windows","applicationCategory":"CommunicationApplication","license":"https://github.com/wendellalves23/zapwell/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://zapwell.app/screenshot.png","author":{"@type":"Person","name":"Wendell Alves","url":"https://github.com/wendellalves23"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ZapWell","url":"https://zapwell.systo.com.br/","downloadUrl":"https://zapwell.systo.com.br/download/","softwareVersion":"{{ site.zapwell_version }}","operatingSystem":"Linux, macOS, Windows","applicationCategory":"CommunicationApplication","license":"https://github.com/wendellalves23/zapwell/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://zapwell.systo.com.br/screenshot.png","author":{"@type":"Person","name":"Wendell Alves","url":"https://github.com/wendellalves23"}}
 </script>
 
 <p class="sibling"><strong>Want Spotify just as fast and native?</strong> <a href="https://spotifast.rocks">Spotifast</a> is ZapWell's sibling: the same native interface, for Spotify. Both are built on <a href="https://fastframe.dev">fastframe</a>, the shared foundation for native Rust apps built with <a href="https://www.egui.rs">egui</a>.</p>

@@ -1181,7 +1181,7 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
 }
 
 /// The website's page on writing a theme.
-const THEMES_GUIDE: &str = "https://zapwell.app/themes/";
+const THEMES_GUIDE: &str = "https://zapwell.systo.com.br/themes/";
 
 /// The interface language menu.
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {

@@ -8,7 +8,7 @@ PublisherUrl: https://paolino.me/
 PublisherSupportUrl: https://github.com/wendellalves23/zapwell/issues
 Author: Wendell Alves
 PackageName: ZapWell
-PackageUrl: https://zapwell.app/
+PackageUrl: https://zapwell.systo.com.br/
 License: MIT
 LicenseUrl: https://github.com/wendellalves23/zapwell/blob/v@VERSION@/LICENSE
 Copyright: Copyright (c) 2026 Wendell Alves
@@ -27,8 +27,8 @@ Tags:
 ReleaseNotesUrl: https://github.com/wendellalves23/zapwell/releases/tag/v@VERSION@
 Documentations:
 - DocumentLabel: Getting Started
-  DocumentUrl: https://zapwell.app/getting-started/
+  DocumentUrl: https://zapwell.systo.com.br/getting-started/
 - DocumentLabel: Settings and Files
-  DocumentUrl: https://zapwell.app/settings-and-files/
+  DocumentUrl: https://zapwell.systo.com.br/settings-and-files/
 ManifestType: defaultLocale
 ManifestVersion: 1.12.0

@@ -5,7 +5,7 @@ cask "zapwell" do
   url "https://github.com/wendellalves23/zapwell/releases/download/v#{version}/zapwell-v#{version}-macos-universal.dmg"
   name "ZapWell"
   desc "Native WhatsApp client"
-  homepage "https://zapwell.app"
+  homepage "https://zapwell.systo.com.br"
 
   livecheck do
     url :url

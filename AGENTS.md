@@ -802,7 +802,7 @@ A release is not finished when the tag is pushed. Do these in order:
 3. Upload the screenshots to the release as assets with the names the notes
    link, then open the published release and check the text, every image,
    and every download link. Never leave generated placeholder notes.
-4. Once the release is published, open zapwell.app and check that the
+4. Once the release is published, open zapwell.systo.com.br and check that the
    download page offers the new version and every download link loads. Set
    `release_asset_prefix` to `zapwell` and `release_app_name` to `ZapWell`
    only once those assets exist.

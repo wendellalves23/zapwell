@@ -40,24 +40,24 @@
 <g transform="translate(239.81 239.81) scale(4.2529)">
 <defs>
 <linearGradient id="m_b" x1="0" y1="2" x2="0" y2="126" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#009676"/>
-<stop offset="1" stop-color="#006b55"/>
+<stop offset="0" stop-color="#0a8f6f"/>
+<stop offset="1" stop-color="#04503f"/>
 </linearGradient>
 <linearGradient id="m_f" x1="0" y1="8" x2="0" y2="120" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#3ed3b0"/>
+<stop offset="0" stop-color="#35d6b0"/>
 <stop offset="0.55" stop-color="#00a884"/>
-<stop offset="1" stop-color="#008e70"/>
+<stop offset="1" stop-color="#00806a"/>
 </linearGradient>
 <linearGradient id="m_r" x1="0" y1="8" x2="0" y2="120" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#d9fff5"/>
+<stop offset="0" stop-color="#dcfff6"/>
 <stop offset="0.5" stop-color="#6fe3c8" stop-opacity="0.35"/>
-<stop offset="1" stop-color="#00574a" stop-opacity="0.9"/>
+<stop offset="1" stop-color="#00483b" stop-opacity="0.9"/>
 </linearGradient>
 <filter id="m_s" color-interpolation-filters="sRGB" x="-30%" y="-30%" width="160%" height="160%">
-<feGaussianBlur in="SourceAlpha" stdDeviation="1.6"/>
-<feOffset dy="1.6"/>
+<feGaussianBlur in="SourceAlpha" stdDeviation="1.8"/>
+<feOffset dy="1.8"/>
 <feComponentTransfer>
-<feFuncA type="linear" slope="0.3"/>
+<feFuncA type="linear" slope="0.34"/>
 </feComponentTransfer>
 <feMerge>
 <feMergeNode/>
@@ -69,10 +69,9 @@
 <circle cx="64" cy="64" r="54.4" fill="url(#m_f)"/>
 <circle cx="64" cy="64" r="55" fill="none" stroke="url(#m_r)" stroke-width="1.2"/>
 <g filter="url(#m_s)">
-<g transform="translate(23.35 21.13) scale(3.48)" fill="none" stroke="#0b0e0c" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
-<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>
+<path d="M47 30H81A17 17 0 0 1 98 47V67A17 17 0 0 1 81 84H62L46 97V84H47A17 17 0 0 1 30 67V47A17 17 0 0 1 47 30Z" fill="#ffffff"/>
 </g>
-</g>
+<path d="M67 39 51 63H61L57 82 75 57H64Z" fill="#0a7259"/>
 </g>
 </g>
 </svg>

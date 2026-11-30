@@ -7,7 +7,7 @@ Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        Fast native WhatsApp client
 License:        MIT
-URL:            https://zapwell.app
+URL:            https://zapwell.systo.com.br
 Source0:        https://github.com/wendellalves23/zapwell/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 
 # ring compiles its own C, and LTO objects in its archive leave the link

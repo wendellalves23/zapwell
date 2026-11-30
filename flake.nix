@@ -214,7 +214,7 @@
 
             meta = {
               description = "Fast native WhatsApp client";
-              homepage = "https://zapwell.app";
+              homepage = "https://zapwell.systo.com.br";
               license = with pkgs.lib.licenses; [ mit gpl2Only ];
               mainProgram = "zapwell";
               # The flake publishes only aarch64-darwin. Older nixpkgs, for

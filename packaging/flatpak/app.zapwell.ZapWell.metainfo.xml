@@ -17,9 +17,9 @@
     with WhatsApp or Meta.</p>
   </description>
   <launchable type="desktop-id">app.zapwell.ZapWell.desktop</launchable>
-  <url type="homepage">https://zapwell.app/</url>
+  <url type="homepage">https://zapwell.systo.com.br/</url>
   <url type="bugtracker">https://github.com/wendellalves23/zapwell/issues</url>
-  <url type="help">https://zapwell.app/getting-started/</url>
+  <url type="help">https://zapwell.systo.com.br/getting-started/</url>
   <url type="vcs-browser">https://github.com/wendellalves23/zapwell</url>
   <screenshots>
     <screenshot type="default">

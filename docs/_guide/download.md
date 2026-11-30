@@ -20,125 +20,105 @@ The current version is **v{{ v }}**. SHA-256 checksums are in
 [checksums.txt]({{ base }}/checksums.txt). Older versions are on the
 [releases page](https://github.com/wendellalves23/zapwell/releases).
 
+ZapWell's releases live in a **private** GitHub repository, so the commands
+below need the [GitHub CLI](https://cli.github.com) signed in once with an
+account that can read it:
+
+```sh
+gh auth login
+```
+
+Until a release is published, build from source (below); the same commands
+work unchanged after the first tag.
+
 ## Linux
 
-On Arch Linux and derivatives, install from the
-[AUR](https://aur.archlinux.org/packages/{{ name }}-bin):
+### Packages from a release
+
+Download every asset, or only the one you need with `--pattern`:
 
 ```sh
-yay -S {{ name }}-bin    # prebuilt
-yay -S {{ name }}        # builds from the release source
-yay -S {{ name }}-git    # builds from the latest commit
+gh release download --repo wendellalves23/zapwell --dir ~/Downloads
 ```
 
-With [Nix](https://nixos.org), install from the flake:
+On Debian, Ubuntu and their derivatives, install the `.deb`; apt fetches the
+libraries it needs:
 
 ```sh
-nix profile install github:wendellalves23/zapwell
-```
-
-NixOS configurations can add the repository as a flake input and include
-`inputs.zapwell.packages.${pkgs.system}.default` in
-`environment.systemPackages`.
-
-With [Home Manager](https://github.com/nix-community/home-manager), the
-flake's module installs ZapWell and declares its settings:
-
-```nix
-imports = [ inputs.zapwell.homeManagerModules.default ];
-
-programs.zapwell = {
-  enable = true;
-  settings = {
-    check_for_updates = false;
-    message_sound = "none";
-  };
-};
-```
-
-`settings` takes the keys of `settings.json` (see
-[Settings & Files](/settings-and-files/)). They are merged into the file on
-every activation, so the window size, recent emoji, and lock verifiers the app
-keeps there are left alone. A declared key that is changed in the app is reset
-on the next activation. Per-account preferences such as read receipts and
-notifications live in each account's own file and cannot be declared here.
-Restart ZapWell after activating: it reads the file at
-start, and its next save writes back the values it already had.
-
-Values in `settings` are copied to the Nix store, which every user on the
-computer can read, so keep secrets such as proxy credentials or a GIPHY key
-out of it. Either set them in the app and leave them undeclared, or name a
-file for each key in `secretFiles`, for example one that sops-nix or agenix
-decrypts. The module reads those files when it activates:
-
-```nix
-programs.zapwell.secretFiles.proxy = config.sops.secrets.zapwell-proxy.path;
-```
-
-On Debian, Ubuntu and their derivatives, install the `.deb`; apt fetches
-the libraries it needs:
-
-```sh
-sudo apt install ./{{ name }}_{{ v }}_amd64.deb    # or _arm64.deb
+sudo apt install ~/Downloads/{{ name }}_{{ v }}_amd64.deb    # or _arm64.deb
 ```
 
 - [{{ name }}_{{ v }}_amd64.deb]({{ base }}/{{ name }}_{{ v }}_amd64.deb)
 - [{{ name }}_{{ v }}_arm64.deb]({{ base }}/{{ name }}_{{ v }}_arm64.deb)
 
-On Debian and Ubuntu, [deb-get](https://github.com/wimpysworld/deb-get)
-installs the `.deb` and updates it with `deb-get upgrade` or `topgrade`:
+On Fedora, openSUSE and other RPM distributions, take the `.rpm`:
 
 ```sh
-deb-get install {{ name }}
-```
-
-On Fedora 44 and newer, install from the
-[COPR repository](https://copr.fedorainfracloud.org/coprs/wendellalves23/zapwell/),
-so dnf updates {{ app }} with the rest of your system:
-
-```sh
-sudo dnf copr enable wendellalves23/zapwell
-sudo dnf install zapwell
-```
-
-On openSUSE and other RPM distributions, or to install one release by hand,
-take the `.rpm`:
-
-```sh
-sudo dnf install ./{{ name }}-{{ v }}-1.x86_64.rpm    # or .aarch64.rpm
-sudo zypper install ./{{ name }}-{{ v }}-1.x86_64.rpm # on openSUSE
+sudo dnf install ~/Downloads/{{ name }}-{{ v }}-1.x86_64.rpm    # or .aarch64.rpm
+sudo zypper install ~/Downloads/{{ name }}-{{ v }}-1.x86_64.rpm # on openSUSE
 ```
 
 - [{{ name }}-{{ v }}-1.x86_64.rpm]({{ base }}/{{ name }}-{{ v }}-1.x86_64.rpm)
 - [{{ name }}-{{ v }}-1.aarch64.rpm]({{ base }}/{{ name }}-{{ v }}-1.aarch64.rpm)
 
-These packages do not add a repository yet, so {{ app }} tells you when a
-release is out and you install the new package the same way.
-
-On any distribution with [Flatpak](https://flatpak.org), install the bundle.
-It runs in Flatpak's sandbox: it reaches the network, sound, your devices
-(the camera and microphone for calls), the keyring and notifications, but not
-your files, which you attach through the system's file picker:
+The AppImage is one file to make executable and run, with no installation. It
+needs FUSE, or `--appimage-extract-and-run` without it:
 
 ```sh
-flatpak install --user ./{{ name }}-v{{ v }}-x86_64.flatpak
+chmod +x ~/Downloads/{{ name }}-{{ v }}-x86_64.AppImage
+~/Downloads/{{ name }}-{{ v }}-x86_64.AppImage
 ```
 
-- [{{ name }}-v{{ v }}-x86_64.flatpak]({{ base }}/{{ name }}-v{{ v }}-x86_64.flatpak)
+- [{{ name }}-{{ v }}-x86_64.AppImage]({{ base }}/{{ name }}-{{ v }}-x86_64.AppImage)
+- [{{ name }}-{{ v }}-aarch64.AppImage]({{ base }}/{{ name }}-{{ v }}-aarch64.AppImage)
 
-For other distributions, download a tarball with the binary, desktop file,
-and icon:
+The tarball holds the binary, the desktop entry and the icon. This installs it
+for the current user:
+
+```sh
+tar xzf ~/Downloads/{{ name }}-{{ v }}-x86_64-unknown-linux-gnu.tar.gz -C ~/Downloads
+cd ~/Downloads/{{ name }}-{{ v }}-x86_64-unknown-linux-gnu
+install -Dm755 {{ name }} ~/.local/bin/{{ name }}
+install -Dm644 packaging/icons/{{ name }}.svg ~/.local/share/icons/hicolor/scalable/apps/{{ name }}.svg
+install -Dm644 packaging/applications/{{ name }}.desktop ~/.local/share/applications/{{ name }}.desktop
+sed -i "s|^Exec={{ name }}|Exec=$HOME/.local/bin/{{ name }}|" ~/.local/share/applications/{{ name }}.desktop
+```
 
 - [{{ name }}-v{{ v }}-x86_64-unknown-linux-gnu.tar.gz]({{ base }}/{{ name }}-v{{ v }}-x86_64-unknown-linux-gnu.tar.gz)
 - [{{ name }}-v{{ v }}-aarch64-unknown-linux-gnu.tar.gz]({{ base }}/{{ name }}-v{{ v }}-aarch64-unknown-linux-gnu.tar.gz)
 
-Or take the AppImage: one file to make executable and run, with no
-installation. It uses the same libraries as the tarball and needs FUSE (or
-run it with `--appimage-extract-and-run`). It does not update itself; download
-the new file when {{ app }} says a release is out.
+With [Flatpak](https://flatpak.org), install the bundle. It runs in Flatpak's
+sandbox: it reaches the network, sound, your devices (the camera and
+microphone for calls), the keyring and notifications, but not your files,
+which you attach through the system's file picker:
 
-- [{{ name }}-{{ v }}-x86_64.AppImage]({{ base }}/{{ name }}-{{ v }}-x86_64.AppImage)
-- [{{ name }}-{{ v }}-aarch64.AppImage]({{ base }}/{{ name }}-{{ v }}-aarch64.AppImage)
+```sh
+gh release download --repo wendellalves23/zapwell --pattern '*.flatpak' --dir ~/Downloads
+flatpak install --user ~/Downloads/{{ name }}-v{{ v }}-x86_64.flatpak
+```
+
+- [{{ name }}-v{{ v }}-x86_64.flatpak]({{ base }}/{{ name }}-v{{ v }}-x86_64.flatpak)
+
+These packages do not add a repository, so {{ app }} tells you when a release
+is out and you install the new package the same way. {{ app }} is not on
+Flathub.
+
+### Build from source
+
+The [Getting Started](/getting-started/) guide lists the toolchain and the
+native libraries for Arch, Debian and Ubuntu, and the commands:
+
+```sh
+git clone https://github.com/wendellalves23/zapwell
+cd zapwell
+cargo build --release --locked
+packaging/install-user.sh    # binary, icon and desktop entry under ~/.local
+```
+
+With Nix, `nix develop` provides the toolchain and every native dependency,
+and `nix run .#zapwell` builds and runs it.
+
+### Runtime libraries
 
 {{ app }} needs glibc 2.36 or newer (Debian 12, Ubuntu 22.10, Fedora 37 and
 newer), the standard egui libraries, ALSA and libpipewire 0.3.53 or newer:
@@ -150,26 +130,32 @@ Emoji come from the desktop's colour emoji font when one is installed
 (`noto-fonts-emoji`, `fonts-noto-color-emoji` on Debian), else from the copy
 {{ app }} bundles. The file picker uses `xdg-desktop-portal`.
 
-{{ app }} is not on Flathub yet.
-
 ## macOS
 
 One download for both Apple Silicon and Intel:
 
-- [{{ name }}-v{{ v }}-macos-universal.dmg]({{ base }}/{{ name }}-v{{ v }}-macos-universal.dmg)
-
-Open it and drag **{{ app }}** to Applications.
-
-If you use [Homebrew](https://brew.sh), you can install it with:
-
 ```sh
-brew install --cask wendellalves23/tap/zapwell
+gh release download --repo wendellalves23/zapwell --pattern '*.dmg' --dir ~/Downloads
+open ~/Downloads/{{ name }}-v{{ v }}-macos-universal.dmg
 ```
 
-The app is signed with Developer ID and notarized by Apple. The DMG includes
-a validated notarization ticket.
+- [{{ name }}-v{{ v }}-macos-universal.dmg]({{ base }}/{{ name }}-v{{ v }}-macos-universal.dmg)
 
-When upgrading from FastsApp, remove the old FastsApp application bundle
+Open it and drag **{{ app }}** to Applications. The app is signed with
+Developer ID and notarized by Apple; the DMG includes a validated
+notarization ticket.
+
+To build it from source on a Mac, install the toolchain from
+[rustup](https://rustup.rs), then:
+
+```sh
+git clone https://github.com/wendellalves23/zapwell
+cd zapwell
+cargo build --release --locked
+packaging/macos/bundle.sh target/release/zapwell /Applications/ZapWell.app {{ v }}
+```
+
+When upgrading from FastsApp or ZapFast, remove the old application bundle
 after installing ZapWell.
 
 ## Windows
@@ -177,6 +163,11 @@ after installing ZapWell.
 The installer is a Windows Installer package (`.msi`). It adds {{ app }} to
 the Start menu and needs no administrator rights. Choose x86_64 for most PCs
 or aarch64 for Windows on ARM:
+
+```powershell
+gh release download --repo wendellalves23/zapwell --pattern '*.msi' --dir $HOME\Downloads
+Start-Process msiexec.exe -ArgumentList '/i', (Get-ChildItem $HOME\Downloads\zapwell-*-x86_64-pc-windows-msvc.msi).FullName
+```
 
 - [{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.msi]({{ base }}/{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.msi)
 - [{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.msi]({{ base }}/{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.msi)
@@ -190,11 +181,15 @@ and later move to the package through their own updates. On 0.19.0 or earlier,
 run the `.msi` once: it installs into the same folder and replaces the old
 installer's entry in Settings > Apps. Your session, chats and settings stay.
 
-To run {{ app }} without installing it, download a zip, extract it, and run
-`{{ name }}.exe`.
+To run {{ app }} without installing it, download the zip, extract it, and run
+`{{ name }}.exe`:
 
 - [{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.zip]({{ base }}/{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.zip)
 - [{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.zip]({{ base }}/{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.zip)
+
+To build it from source, install [Rust](https://rustup.rs) with the MSVC
+toolchain and run `cargo build --release --locked`; the binary is
+`target\release\zapwell.exe`.
 
 {{ app }} draws with OpenGL and needs a graphics driver with OpenGL 2.1 or
 newer. Install the driver from the maker of your graphics chip: the Microsoft

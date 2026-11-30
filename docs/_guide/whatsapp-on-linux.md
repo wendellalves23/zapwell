@@ -36,12 +36,12 @@ Every Linux package is on the [download page](/download/#linux). In short:
 
 | Distribution | How |
 | --- | --- |
-| Arch, Manjaro, CachyOS, Omarchy | `yay -S zapwell-bin` from the AUR |
-| Fedora | `sudo dnf copr enable wendellalves23/zapwell`, then `sudo dnf install zapwell` |
-| Debian, Ubuntu, Linux Mint, Pop!_OS | the `.deb` from the download page: `sudo apt install ./zapwell_*_amd64.deb` |
+| Arch, Manjaro, CachyOS, Omarchy | the AppImage, or build from source (see [Download](/download/#linux)) |
+| Fedora | `sudo dnf install ~/Downloads/zapwell-*-x86_64.rpm` |
+| Debian, Ubuntu, Linux Mint, Pop!_OS | `sudo apt install ~/Downloads/zapwell_*_amd64.deb` |
 | Other RPM distributions | the `.rpm` from the download page |
 | NixOS and Nix | `nix profile install github:wendellalves23/zapwell`, or the Home Manager module |
-| Any distribution | the Flatpak bundle, or the AppImage |
+| Any distribution | the Flatpak bundle, the tarball, or the AppImage |
 
 Then open ZapWell and link it from your phone, under **Linked devices**,
 with the QR code or a code sent to your number. [Getting started](/getting-started/)

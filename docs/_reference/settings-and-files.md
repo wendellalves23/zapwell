@@ -337,8 +337,8 @@ Release builds also carry GitHub provenance attestations
 
 The in-app updater handles portable downloads (keep `zapwell-portable.txt`
 beside the executable), the Windows installer, and the macOS app in
-Applications. AUR, DEB, RPM, Flatpak, Nix, Cargo, and Homebrew installations
-update through their package manager; an AppImage is replaced by downloading
+Applications. DEB, RPM, Flatpak, Nix and Cargo installations update through their package
+manager; an AppImage is replaced by downloading
 the new one.
 
 ## The log

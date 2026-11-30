@@ -104,10 +104,11 @@ of private chats.
 ## Try it
 
 ZapWell is a native WhatsApp client written in Rust for Linux, macOS, and
-Windows. On Arch Linux:
+Windows. Install it from the [download page](/download/), or build it from source:
 
 ```sh
-yay -S zapwell-bin
+git clone https://github.com/wendellalves23/zapwell
+cd zapwell
+cargo build --release --locked
+packaging/install-user.sh
 ```
-
-[Download ZapWell](/download/).

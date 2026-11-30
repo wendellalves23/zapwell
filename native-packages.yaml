@@ -26,7 +26,7 @@ libraries:
 nfpm:
   name: zapwell
   maintainer: Wendell Alves <72266731+wendellalves23@users.noreply.github.com>
-  homepage: https://zapwell.app
+  homepage: https://zapwell.systo.com.br
   description: Fast native WhatsApp client
   license: MIT
   provides: [fastsapp, zapfast]
