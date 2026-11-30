@@ -24,6 +24,16 @@ On Linux:
 | The run before's log | `~/.local/state/zapfast/zapfast.previous.log` | Kept for one more start |
 | Crash log | `~/.local/state/zapfast/panic.log` | Safe to delete |
 
+### Another location
+
+`ZAPFAST_CONFIG_DIR`, `ZAPFAST_STATE_DIR`, `ZAPFAST_CACHE_DIR` and
+`ZAPFAST_RUNTIME_DIR` replace the configuration, state, cache and runtime
+folders above, one each. They take absolute paths; a relative or empty value is
+ignored and the standard folder is used. Set them before ZapFast starts, as for
+any program, for example in a systemd unit or a NixOS module. Moving an
+existing installation means moving the folders and the variables together,
+while ZapFast is quit.
+
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although ZapFast can request some older messages from
 the phone. Clearing the media cache makes ZapFast download attachments again.

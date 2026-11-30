@@ -84,6 +84,13 @@ sudo apt install ./{{ name }}_{{ v }}_amd64.deb    # or _arm64.deb
 - [{{ name }}_{{ v }}_amd64.deb]({{ base }}/{{ name }}_{{ v }}_amd64.deb)
 - [{{ name }}_{{ v }}_arm64.deb]({{ base }}/{{ name }}_{{ v }}_arm64.deb)
 
+On Debian and Ubuntu, [deb-get](https://github.com/wimpysworld/deb-get)
+installs the `.deb` and updates it with `deb-get upgrade` or `topgrade`:
+
+```sh
+deb-get install {{ name }}
+```
+
 On Fedora 44 and newer, install from the
 [COPR repository](https://copr.fedorainfracloud.org/coprs/paolino/zapfast/),
 so dnf updates {{ app }} with the rest of your system:
@@ -172,6 +179,10 @@ or aarch64 for Windows on ARM:
 
 - [{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.msi]({{ base }}/{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.msi)
 - [{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.msi]({{ base }}/{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.msi)
+
+Double-click the downloaded `.msi`. The installation may finish without a
+setup wizard or a completion message. To start {{ app }}, open the Start menu,
+search for {{ app }}, and select it.
 
 If you installed {{ app }} with the older setup program (`-setup.exe`), 0.20.0
 and later move to the package through their own updates. On 0.19.0 or earlier,
