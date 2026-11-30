@@ -3,11 +3,20 @@
 //! Configuration, session state, and caches use separate standard platform
 //! directories. Clearing a cache does not remove device keys.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 
 use crate::model::AccountId;
+
+/// Environment variables that replace one standard directory each, for setups
+/// that keep data outside the home directory (#1147). They hold absolute
+/// paths; a relative or empty value is ignored with a warning.
+const ENV_CONFIG: &str = "ZAPFAST_CONFIG_DIR";
+const ENV_STATE: &str = "ZAPFAST_STATE_DIR";
+const ENV_CACHE: &str = "ZAPFAST_CACHE_DIR";
+const ENV_RUNTIME: &str = "ZAPFAST_RUNTIME_DIR";
 
 #[derive(Clone, Debug)]
 pub struct AppDirs {
@@ -18,19 +27,56 @@ pub struct AppDirs {
     pub runtime: PathBuf,
 }
 
+/// The `ZAPFAST_*_DIR` replacements that were usable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Overrides {
+    config: Option<PathBuf>,
+    state: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    runtime: Option<PathBuf>,
+}
+
+impl Overrides {
+    fn from_lookup(mut lookup: impl FnMut(&str) -> Option<OsString>) -> Self {
+        let mut absolute = |key: &str| -> Option<PathBuf> {
+            let value = lookup(key).filter(|value| !value.is_empty())?;
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                Some(path)
+            } else {
+                log::warn!("ignoring {key}={path:?}: the path must be absolute");
+                None
+            }
+        };
+        Self {
+            config: absolute(ENV_CONFIG),
+            state: absolute(ENV_STATE),
+            cache: absolute(ENV_CACHE),
+            runtime: absolute(ENV_RUNTIME),
+        }
+    }
+}
+
 impl AppDirs {
     pub fn discover() -> Self {
-        match Self::of("zapfast") {
-            Some(dirs) => dirs,
-            None => {
-                let fallback = std::env::current_dir().unwrap_or_default();
-                Self {
-                    config: fallback.join("zapfast-config"),
-                    state: fallback.join("zapfast-state"),
-                    cache: fallback.join("zapfast-cache"),
-                    runtime: fallback.join("zapfast-run"),
-                }
-            }
+        // Read once: a variable set or cleared later must not move files an
+        // already running copy has open.
+        Self::discover_with(|key| std::env::var_os(key))
+    }
+
+    fn discover_with(lookup: impl FnMut(&str) -> Option<OsString>) -> Self {
+        let overrides = Overrides::from_lookup(lookup);
+        let platform = Self::of("zapfast");
+        let fallback = std::env::current_dir().unwrap_or_default();
+        let pick = |over: Option<PathBuf>, from: fn(&Self) -> &PathBuf, name: &str| {
+            over.or_else(|| platform.as_ref().map(|dirs| from(dirs).clone()))
+                .unwrap_or_else(|| fallback.join(name))
+        };
+        Self {
+            config: pick(overrides.config, |dirs| &dirs.config, "zapfast-config"),
+            state: pick(overrides.state, |dirs| &dirs.state, "zapfast-state"),
+            cache: pick(overrides.cache, |dirs| &dirs.cache, "zapfast-cache"),
+            runtime: pick(overrides.runtime, |dirs| &dirs.runtime, "zapfast-run"),
         }
     }
 
@@ -437,6 +483,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// A lookup over a fixed set of variables, as the process environment
+    /// would answer.
+    fn lookup(
+        variables: &'static [(&'static str, &'static str)],
+    ) -> impl FnMut(&str) -> Option<OsString> {
+        move |key| {
+            variables
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn environment_overrides_replace_each_directory() {
+        let dirs = AppDirs::discover_with(lookup(&[
+            (ENV_CONFIG, "/data/zapfast/config"),
+            (ENV_STATE, "/data/zapfast/state"),
+            (ENV_CACHE, "/data/zapfast/cache"),
+            (ENV_RUNTIME, "/run/user/1000/zapfast"),
+        ]));
+        assert_eq!(dirs.config, PathBuf::from("/data/zapfast/config"));
+        assert_eq!(dirs.state, PathBuf::from("/data/zapfast/state"));
+        assert_eq!(dirs.cache, PathBuf::from("/data/zapfast/cache"));
+        assert_eq!(dirs.runtime, PathBuf::from("/run/user/1000/zapfast"));
+    }
+
+    #[test]
+    fn only_the_overridden_directory_moves() {
+        let platform = AppDirs::of("zapfast").expect("the test platform has data directories");
+        let dirs = AppDirs::discover_with(lookup(&[(ENV_STATE, "/data/zapfast/state")]));
+        assert_eq!(dirs.state, PathBuf::from("/data/zapfast/state"));
+        assert_eq!(dirs.config, platform.config);
+        assert_eq!(dirs.cache, platform.cache);
+        assert_eq!(dirs.runtime, platform.runtime);
+    }
+
+    #[test]
+    fn a_relative_or_empty_override_is_ignored() {
+        let platform = AppDirs::of("zapfast").expect("the test platform has data directories");
+        let dirs = AppDirs::discover_with(lookup(&[
+            (ENV_CONFIG, "relative/config"),
+            (ENV_STATE, ""),
+            (ENV_CACHE, "/data/zapfast/cache"),
+        ]));
+        assert_eq!(dirs.config, platform.config);
+        assert_eq!(dirs.state, platform.state);
+        assert_eq!(dirs.cache, PathBuf::from("/data/zapfast/cache"));
     }
 
     #[cfg(unix)]
