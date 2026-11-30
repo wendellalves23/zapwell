@@ -144,6 +144,8 @@ pub enum AiError {
     Connection,
     /// 401: the panel token was refused.
     Unauthorized,
+    /// 403: the panel's CSRF or origin check refused the request.
+    Forbidden,
     /// 404: the panel does not know this account.
     AccountNotFound,
     /// 400: the panel rejected the request.
@@ -175,6 +177,9 @@ impl fmt::Display for AiError {
             ),
             Self::Unauthorized => f.write_str(
                 "O token do painel de IA foi recusado. Gere um novo token e salve-o nas configurações.",
+            ),
+            Self::Forbidden => f.write_str(
+                "O painel de IA recusou a requisição. Confira o token e reinicie o painel.",
             ),
             Self::AccountNotFound => f.write_str(
                 "A conta não existe no painel de IA. Confira o identificador da conta nas configurações.",
@@ -210,6 +215,7 @@ impl AiError {
         match status.as_u16() {
             400 => Self::Validation,
             401 => Self::Unauthorized,
+            403 => Self::Forbidden,
             404 => Self::AccountNotFound,
             502 | 504 => Self::ModelFailed(status.as_u16()),
             other => Self::UnexpectedStatus(other),
@@ -240,7 +246,13 @@ impl AiClient {
             .map(|model| model.trim().to_owned())
             .filter(|model| !model.is_empty());
         crate::proxy::https_ready();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::HeaderName::from_static("x-requested-with"),
+            reqwest::header::HeaderValue::from_static("persona-panel"),
+        );
         let http = reqwest::Client::builder()
+            .default_headers(headers)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(u64::from(config.timeout_secs.max(1))))
@@ -313,6 +325,7 @@ impl AiClient {
             .bearer_auth(self.token.expose())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header(reqwest::header::ACCEPT, "application/json")
+            .header("X-Requested-With", "persona-panel")
             .body(payload)
             .send()
             .await
@@ -323,8 +336,12 @@ impl AiClient {
         let body = read_ok(response).await?;
         let answer: AssistAnswer =
             serde_json::from_str(&body).map_err(|_| AiError::InvalidResponse)?;
+        let text = answer.text.trim().to_owned();
+        if text.is_empty() && mode == AssistMode::Revise {
+            return Err(AiError::InvalidResponse);
+        }
         let reply = AssistReply {
-            text: answer.text,
+            text,
             mode: answer
                 .mode
                 .as_deref()
@@ -377,6 +394,7 @@ impl AiClient {
             .bearer_auth(self.token.expose())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header(reqwest::header::ACCEPT, "application/json")
+            .header("X-Requested-With", "persona-panel")
             .body(payload)
             .send()
             .await
@@ -387,12 +405,16 @@ impl AiClient {
         let body = read_ok(response).await?;
         let answer: ReplyAnswer =
             serde_json::from_str(&body).map_err(|_| AiError::InvalidResponse)?;
+        let draft = answer.draft.trim().to_owned();
+        if draft.is_empty() {
+            return Err(AiError::InvalidResponse);
+        }
         log::debug!(
             "ai reply: model {} in {latency} ms",
             answer.model.as_deref().unwrap_or_default()
         );
         Ok(ReplyDraft {
-            draft: answer.draft,
+            draft,
             analysis: answer.analysis.unwrap_or_default(),
             size: answer.size.unwrap_or_default(),
             chat_name: answer.chat_name.unwrap_or_default(),
@@ -825,6 +847,7 @@ mod tests {
             request.header("authorization"),
             Some("Bearer token-secreto")
         );
+        assert_eq!(request.header("x-requested-with"), Some("persona-panel"));
         let body = request.json();
         assert_eq!(body["mode"], "revise");
         assert_eq!(body["text"], "texto original");
@@ -877,6 +900,7 @@ mod tests {
             request.target,
             "/api/panel/accounts/minha-conta/conversations/generate"
         );
+        assert_eq!(request.header("x-requested-with"), Some("persona-panel"));
         let body = request.json();
         assert_eq!(body["jid"], "5511999999999@s.whatsapp.net");
         assert_eq!(body["model"], "modelo-a");
@@ -884,10 +908,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_empty_revision_is_invalid() {
+        let (base, requests, server) = serve(200, r#"{"text":""}"#);
+        let client = AiClient::new(config(base)).unwrap();
+        let error = client
+            .assist(AssistMode::Revise, "texto", None)
+            .await
+            .unwrap_err();
+        assert_eq!(error, AiError::InvalidResponse);
+        let _ = requests.recv().unwrap();
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_empty_reply_draft_is_invalid() {
+        let (base, requests, server) = serve(200, r#"{"draft":""}"#);
+        let client = AiClient::new(config(base)).unwrap();
+        let error = client
+            .reply("5511999999999@s.whatsapp.net")
+            .await
+            .unwrap_err();
+        assert_eq!(error, AiError::InvalidResponse);
+        let _ = requests.recv().unwrap();
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn panel_statuses_map_to_the_person_facing_errors() {
         for (status, expected) in [
             (400, AiError::Validation),
             (401, AiError::Unauthorized),
+            (403, AiError::Forbidden),
             (404, AiError::AccountNotFound),
             (502, AiError::ModelFailed(502)),
             (504, AiError::ModelFailed(504)),

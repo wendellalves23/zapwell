@@ -29,6 +29,9 @@ pub struct AiPending {
     pub mode: AiRequestKind,
     pub chat: ChatId,
     pub account: AccountId,
+    /// The composer text the answer was based on, so an edit made while the
+    /// panel answered is never overwritten.
+    pub text: String,
 }
 
 /// What a keyring job found or saved.
@@ -263,7 +266,7 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui) -> bool {
         &palette,
         Icon::Plus,
         crate::i18n::gettext(locale, "Completar").as_ref(),
-        crate::i18n::gettext(locale, "Continuar o texto a partir do cursor").as_ref(),
+        crate::i18n::gettext(locale, "Continuar o texto a partir do fim").as_ref(),
         ready && !pending && has_text,
         false,
     ) {
@@ -575,24 +578,26 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
             app.dismiss_ai_reply();
             app.ai_models_error = None;
             app.ai_models_loaded = false;
+            app.ai_models_request = None;
         }
     }
     if !enabled {
-        // Turning the assist off keeps the saved token; leave a way to forget
-        // it without turning the assist back on.
-        app.ensure_ai_token();
-        if app.ai_token_loaded && app.ai_token.is_some() {
-            widgets::setting_row(
-                ui,
-                &palette,
-                crate::i18n::gettext(locale, "Token do painel").as_ref(),
-                crate::i18n::gettext(
-                    locale,
-                    "Guardado no chaveiro do sistema. O assistente está desligado.",
-                )
-                .as_ref(),
-                |ui| {
-                    if theme::soft_button(
+        // The saved token stays in the keyring, but drawing this row must not
+        // read or prompt for it; only the explicit button does.
+        widgets::setting_row(
+            ui,
+            &palette,
+            crate::i18n::gettext(locale, "Token do painel").as_ref(),
+            crate::i18n::gettext(
+                locale,
+                "O assistente está desligado. O token salvo pode ser removido.",
+            )
+            .as_ref(),
+            |ui| {
+                ui.horizontal(|ui| {
+                    if app.ai_token_loading {
+                        theme::spinner(ui, 12.0, palette.accent);
+                    } else if theme::soft_button(
                         ui,
                         &palette,
                         None,
@@ -603,9 +608,17 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
                     {
                         app.remove_ai_token();
                     }
-                },
-            );
-        }
+                    if let Some((ok, message)) = &app.ai_token_status {
+                        theme::paragraph(
+                            ui,
+                            message.as_str(),
+                            theme::regular(11.5),
+                            if *ok { palette.accent } else { palette.danger },
+                        );
+                    }
+                });
+            },
+        );
         return;
     }
     app.ensure_ai_token();
@@ -632,6 +645,7 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
                 app.ai_models.clear();
                 app.ai_models_loaded = false;
                 app.ai_models_error = None;
+                app.ai_models_request = None;
             }
         },
     );
@@ -756,6 +770,7 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
                             app.ai_models.clear();
                             app.ai_models_loaded = false;
                             app.ai_models_error = None;
+                            app.ai_models_request = None;
                         }
                         if theme::soft_button(
                             ui,
@@ -994,6 +1009,7 @@ fn combo_row(
 /// Whether the reply draft's modal is the screen's top layer this frame.
 pub(crate) fn reply_preview_visible(app: &App) -> bool {
     app.ai_reply_preview.is_some()
+        && app.chat_view()
         && !app.app_lock.is_locked()
         && app.dialog.is_none()
         && app.image_preview.is_none()

@@ -3851,8 +3851,20 @@ impl App {
                 }
                 match result {
                     Ok(reply) => {
-                        self.ai_popup_open = false;
                         if let crate::ui::ai::AiRequestKind::Assist(mode) = pending.mode {
+                            if self.composer != pending.text {
+                                self.ai_error = Some(
+                                    crate::i18n::gettext(
+                                        self.locale,
+                                        "O texto mudou enquanto o assistente respondia. Tente de novo.",
+                                    )
+                                    .into_owned(),
+                                );
+                                self.ai_popup_open = self.open_chat.is_some();
+                                self.ai_popup_chat = self.open_chat.clone();
+                                return;
+                            }
+                            self.ai_popup_open = false;
                             self.ai_assist_apply = Some((mode, reply.text));
                         }
                     }
@@ -11884,6 +11896,7 @@ impl App {
                 self.ai_models.clear();
                 self.ai_models_loaded = false;
                 self.ai_models_error = None;
+                self.ai_models_request = None;
                 self.ai_token_status = Some((
                     true,
                     crate::i18n::gettext(self.locale, "Token salvo.").into_owned(),
@@ -11896,6 +11909,7 @@ impl App {
                 self.ai_models.clear();
                 self.ai_models_loaded = false;
                 self.ai_models_error = None;
+                self.ai_models_request = None;
                 self.ai_token_status = Some((
                     true,
                     crate::i18n::gettext(self.locale, "Token removido.").into_owned(),
@@ -11990,6 +12004,18 @@ impl App {
             );
             return;
         };
+        if text.chars().count() > 4000 {
+            self.ai_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "O texto é longo demais para o assistente (máximo 4000 caracteres).",
+                )
+                .into_owned(),
+            );
+            self.ai_popup_open = self.open_chat.is_some();
+            self.ai_popup_chat = self.open_chat.clone();
+            return;
+        }
         let request_id = self.take_ai_request();
         self.ai_error = None;
         self.ai_pending = Some(crate::ui::ai::AiPending {
@@ -11997,6 +12023,7 @@ impl App {
             mode: crate::ui::ai::AiRequestKind::Assist(mode),
             chat: chat.clone(),
             account: self.account().id.clone(),
+            text: self.composer.clone(),
         });
         self.backend.send(Command::AiAssist {
             request_id,
@@ -12039,6 +12066,7 @@ impl App {
             mode: crate::ui::ai::AiRequestKind::Reply,
             chat: chat.clone(),
             account: self.account().id.clone(),
+            text: self.composer.clone(),
         });
         self.backend.send(Command::AiReply {
             request_id,
@@ -12094,6 +12122,8 @@ impl App {
         if insertion.is_empty() {
             return;
         }
+        let at = self.composer.chars().count();
+        self.set_composer_cursor(ctx, at);
         self.insert_composer_with_undo(ctx, &insertion);
     }
 
@@ -13126,6 +13156,7 @@ mod tests {
             mode: crate::ui::ai::AiRequestKind::Assist(crate::ai::AssistMode::Revise),
             chat: chat.clone(),
             account: app.account().id.clone(),
+            text: String::new(),
         });
         let reply = crate::ai::AssistReply {
             text: "revisado".into(),
@@ -13163,6 +13194,7 @@ mod tests {
             mode: crate::ui::ai::AiRequestKind::Assist(crate::ai::AssistMode::Complete),
             chat: chat.clone(),
             account: app.account().id.clone(),
+            text: String::new(),
         });
         app.open_chat = Some("another@s.whatsapp.net".into());
         app.apply_backend_event(
@@ -13200,6 +13232,38 @@ mod tests {
     }
 
     #[test]
+    fn an_ai_answer_does_not_overwrite_text_typed_while_waiting() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "ai-test@s.whatsapp.net".to_owned();
+        app.open_chat = Some(chat.clone());
+        app.composer = "texto original".into();
+        app.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id: 12,
+            mode: crate::ui::ai::AiRequestKind::Assist(crate::ai::AssistMode::Revise),
+            chat,
+            account: app.account().id.clone(),
+            text: "texto original".into(),
+        });
+        app.composer = "texto novo".into();
+        app.apply_backend_event(
+            Event::AiAssistResult {
+                request_id: 12,
+                result: Ok(crate::ai::AssistReply {
+                    text: "revisado".into(),
+                    mode: crate::ai::AssistMode::Revise,
+                    model: "test".into(),
+                    latency_ms: 1,
+                }),
+            },
+            true,
+        );
+        assert_eq!(app.composer, "texto novo");
+        assert!(app.ai_assist_apply.is_none());
+        assert!(app.ai_error.is_some());
+    }
+
+    #[test]
     fn an_ai_reply_draft_opens_only_for_its_own_chat() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
@@ -13211,6 +13275,7 @@ mod tests {
             mode: crate::ui::ai::AiRequestKind::Reply,
             chat: chat.clone(),
             account: app.account().id.clone(),
+            text: String::new(),
         });
         let draft = crate::ai::ReplyDraft {
             draft: "Olá!".into(),
