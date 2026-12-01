@@ -20,6 +20,7 @@ On Linux:
 | Stickers and packs | `~/.local/state/zapwell/accounts/<id>/stickers/` | Plain WebP files; each pack is a folder |
 | Wallpaper image | `~/.local/state/zapwell/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |
 | Attachments, avatars | `~/.cache/zapwell/accounts/<id>/` | Safe to delete; available files download again when viewed |
+| Speech model | `~/.local/share/zapwell/models/ggml-base-q5_1.bin` | About 57 MB, installed by the source installer and shared by every number; a packaged install keeps it under `/usr/share/zapwell/models` or beside the binary |
 | Last run's log | `~/.local/state/zapwell/zapwell.log` | `--verbose` for more |
 | The run before's log | `~/.local/state/zapwell/zapwell.previous.log` | Kept for one more start |
 | Crash log | `~/.local/state/zapwell/panic.log` | Safe to delete |
@@ -33,6 +34,11 @@ ignored and the standard folder is used. Set them before ZapWell starts, as for
 any program, for example in a systemd unit or a NixOS module. Moving an
 existing installation means moving the folders and the variables together,
 while ZapWell is quit.
+
+The included speech model is the one large file the assistant's transcription
+needs. `ZAPWELL_WHISPER_MODEL` points a development build at another copy; a
+packaged install keeps its own under the paths above. Removing it only turns
+transcription off until it is installed again.
 
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although ZapWell can request some older messages from

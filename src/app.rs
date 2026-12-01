@@ -796,6 +796,8 @@ pub struct App {
     pub ai_slug_hint: bool,
     /// What the panel says it can do, from the last bootstrap answer.
     pub ai_capabilities: crate::ai::AiCapabilities,
+    /// The speech model this install carries, and whether it is usable.
+    pub whisper_model: crate::ai::local_whisper::WhisperModel,
     /// The local providers the last detection found.
     pub ai_detected_providers: Vec<crate::ai::DetectedProvider>,
     /// The detection request the app is waiting for.
@@ -1787,6 +1789,7 @@ impl App {
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
+        let whisper_model = crate::ai::local_whisper::status(&dirs.data);
         // With a password set, ZapWell starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
         let tray_lockable = settings.app_lock_hash.is_some();
@@ -1894,6 +1897,7 @@ impl App {
             pending_view_once: false,
             next_pending_id: 0,
             composer_tools_open: false,
+            whisper_model,
             ai_models: Vec::new(),
             ai_models_request: None,
             ai_models_error: None,
@@ -12485,7 +12489,7 @@ impl App {
                     .direct_model
                     .clone()
                     .filter(|model| !model.trim().is_empty());
-                let audio = self.ai_audio_config();
+                let audio = self.ai_audio_config().map(Box::new);
                 Some(crate::ai::AiBackendConfig::Direct(
                     crate::ai::DirectAiConfig {
                         provider,
@@ -12499,6 +12503,13 @@ impl App {
                     },
                 ))
             }
+        }
+    }
+
+    /// Looks again for the included model after an install while running.
+    pub fn ensure_ai_whisper_model(&mut self) {
+        if self.whisper_model.ready().is_none() {
+            self.whisper_model = crate::ai::local_whisper::status(&self.dirs.data);
         }
     }
 
@@ -12544,6 +12555,7 @@ impl App {
             whisper_base_url: clean(&self.settings.ai.audio_whisper_base_url),
             whisper_model: clean(&self.settings.ai.audio_whisper_model),
             whisper_cli_model: clean(&self.settings.ai.audio_whisper_cli_model),
+            local_engine: self.whisper_model.ready().map(|path| path.to_path_buf()),
             provider,
             base_url,
             api_key,

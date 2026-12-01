@@ -112,6 +112,11 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 # The TLS stack behind reqwest, ureq and the protocol, for its ring provider.
 # Already in the tree at this version.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The bundled speech-to-text engine: whisper.cpp compiled from the crate,
+# CPU only, so a fresh install transcribes without an external tool.
+# `raw-api` exposes whisper.cpp's log hook, which the app replaces with a
+# discard callback: its default log prints decoded tokens to stderr.
+whisper-rs = { version = "=0.16.0", default-features = false, features = ["raw-api"] }
 qrcode = { version = "0.14", default-features = false }
 # Downloads profile pictures. The protocol library already includes this crate
 # and TLS stack.

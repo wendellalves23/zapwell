@@ -40,6 +40,8 @@ package() {
     "${pkgdir}/usr/share/applications/zapwell.desktop"
   install -Dm644 "${dir}/packaging/icons/zapwell.svg" \
     "${pkgdir}/usr/share/icons/hicolor/scalable/apps/zapwell.svg"
+  install -Dm644 "${dir}/models/ggml-base-q5_1.bin" \
+    "${pkgdir}/usr/share/zapwell/models/ggml-base-q5_1.bin"
   # Releases predating theme integration remain valid packaging inputs.
   if [[ -f "${dir}/contrib/omarchy/zapwell.json.tpl" ]]; then
     install -Dm644 "${dir}/contrib/omarchy/zapwell.json.tpl" \

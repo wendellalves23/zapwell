@@ -2013,6 +2013,9 @@ fn starred_sample(app: &mut App, menu: Option<&str>) {
 /// Enables the synthetic local AI panel used by the composer popup and settings.
 fn ai_demo(app: &mut App) {
     app.settings.ai.enabled = true;
+    app.whisper_model = crate::ai::local_whisper::WhisperModel::Ready(std::path::PathBuf::from(
+        "models/ggml-base-q5_1.bin",
+    ));
     app.settings.ai.web_search_enabled = true;
     app.settings.ai.auto_reply_paused = false;
     app.settings.ai.auto_reply_sync_mcp = true;
@@ -4754,6 +4757,11 @@ mod tests {
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
         ROOTS.with(|roots| roots.borrow_mut().push(root));
         populate(&mut app);
+        // Tests never depend on a model that happens to be installed on the
+        // machine running them; the AI scenarios set the state they show.
+        app.whisper_model = crate::ai::local_whisper::WhisperModel::Missing {
+            searched: Vec::new(),
+        };
         app
     }
 

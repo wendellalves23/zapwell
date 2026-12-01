@@ -53,6 +53,15 @@ nfpm:
     dst: "/usr/share/icons/hicolor/scalable/apps/zapwell.svg"
     file_info:
       mode: 420
+  # The Linux native packages do not carry the 57 MB speech model yet: the
+  # shared packaging fixture is an older release without it. The portable
+  # tarball, the source install, Flatpak, the Windows installer and the macOS
+  # app do carry it. Add this entry once the fixture names a release with the
+  # model:
+  # - src: "@PAYLOAD@/zapwell-v@VERSION@-@TARGET@/models/ggml-base-q5_1.bin"
+  #   dst: "/usr/share/zapwell/models/ggml-base-q5_1.bin"
+  #   file_info:
+  #     mode: 420
   - src: contrib/omarchy/zapwell.json.tpl
     dst: /usr/share/zapwell/omarchy/zapwell.json.tpl
     file_info:

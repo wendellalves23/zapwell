@@ -1077,6 +1077,7 @@ pub async fn run(
         link_previews_reading: false,
         preview_fetch: None,
         ai_tasks: HashMap::new(),
+        ai_cancels: HashMap::new(),
         ai_auto_tasks: HashMap::new(),
         auto_reply_paused: false,
         online_wanted: false,
@@ -1676,6 +1677,9 @@ struct Worker {
     preview_fetch: Option<tokio::task::JoinHandle<()>>,
     /// Local AI requests in flight, by request id, so a cancel can stop one.
     ai_tasks: HashMap<u64, tokio::task::AbortHandle>,
+    /// The included engine's stop flag for an AI request, so a cancel stops
+    /// the blocking inference before the task itself is aborted.
+    ai_cancels: HashMap<u64, crate::ai::local_whisper::Cancel>,
     /// Automatic answers in flight, separate from `ai_tasks` so cancelling a
     /// manual request never stops one and pausing stops them all.
     ai_auto_tasks: HashMap<u64, tokio::task::AbortHandle>,
@@ -2066,6 +2070,7 @@ async fn ai_reply_audio(
     chat: &str,
     events: &std::sync::mpsc::Sender<Event>,
     waker: &Waker,
+    cancel: &crate::ai::local_whisper::Cancel,
 ) -> (Vec<AiContextMessage>, Option<AiAudioSummary>) {
     let AiReplyContext {
         messages,
@@ -2091,7 +2096,9 @@ async fn ai_reply_audio(
             break;
         }
         attempted += 1;
-        let result = audio::transcribe_direct_file(config, chat, &id, &path, false).await;
+        let result =
+            audio::transcribe_direct_file_with_cancel(config, chat, &id, &path, false, cancel)
+                .await;
         match &result {
             Ok(answer) => match &answer.state {
                 AiTranscriptState::Ready { text, .. } => {
@@ -2296,6 +2303,7 @@ struct SlashRun<'a> {
     request_id: u64,
     events: &'a std::sync::mpsc::Sender<Event>,
     waker: &'a Waker,
+    cancel: &'a crate::ai::local_whisper::Cancel,
 }
 
 /// Runs the commands that read or write text through the assistant. `/audio`,
@@ -2411,6 +2419,7 @@ async fn slash_summary(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
         request_id,
         events,
         waker,
+        cancel,
         ..
     } = run;
     let limit = match &config {
@@ -2426,11 +2435,12 @@ async fn slash_summary(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
             let context = direct_context.unwrap_or_default();
             let (messages, _summary) = ai_reply_audio(
                 context,
-                direct.audio.as_ref(),
+                direct.audio.as_deref(),
                 request_id,
                 chat,
                 events,
                 waker,
+                cancel,
             )
             .await;
             transcript_text(&messages)
@@ -2483,6 +2493,7 @@ async fn slash_reply(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
         request_id,
         events,
         waker,
+        cancel,
         ..
     } = run;
     match &config {
@@ -2492,11 +2503,12 @@ async fn slash_reply(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
             let chat_name = context.chat_name.take();
             let (messages, summary) = ai_reply_audio(
                 context,
-                direct.audio.as_ref(),
+                direct.audio.as_deref(),
                 request_id,
                 chat,
                 events,
                 waker,
+                cancel,
             )
             .await;
             let client = crate::ai::direct::DirectClient::new(direct.clone())?;
@@ -2520,6 +2532,7 @@ async fn auto_reply_draft(
     request_id: u64,
     events: &std::sync::mpsc::Sender<Event>,
     waker: &Waker,
+    cancel: &crate::ai::local_whisper::Cancel,
 ) -> Result<ReplyDraft, AiError> {
     match config {
         AiBackendConfig::McpPanel(panel) => AiClient::new(panel)?.reply(chat).await,
@@ -2529,11 +2542,12 @@ async fn auto_reply_draft(
             let chat_name = context.chat_name.take();
             let (messages, summary) = ai_reply_audio(
                 context,
-                direct.audio.as_ref(),
+                direct.audio.as_deref(),
                 request_id,
                 chat,
                 events,
                 waker,
+                cancel,
             )
             .await;
             let mut draft = client.reply(chat_name.as_deref(), &messages).await?;
@@ -3238,6 +3252,13 @@ impl Worker {
                 cleared: clear,
             });
         });
+    }
+
+    /// The stop flag of one AI request, kept until the task finishes.
+    fn ai_cancel_token(&mut self, request_id: u64) -> crate::ai::local_whisper::Cancel {
+        let cancel = crate::ai::local_whisper::Cancel::default();
+        self.ai_cancels.insert(request_id, cancel.clone());
+        cancel
     }
 
     /// Runs one local AI request beside the link, never on the command loop,
@@ -8809,6 +8830,7 @@ impl Worker {
                 // request, so the chat fills in while the draft is written.
                 let events = self.events.clone();
                 let waker = self.waker.clone();
+                let cancel = self.ai_cancel_token(request_id);
                 self.spawn_ai(request_id, async move {
                     let result = match config {
                         AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
@@ -8820,11 +8842,12 @@ impl Worker {
                             let chat_name = context.chat_name.take();
                             let (messages, summary) = ai_reply_audio(
                                 context,
-                                direct.audio.as_ref(),
+                                direct.audio.as_deref(),
                                 request_id,
                                 chat.as_str(),
                                 &events,
                                 &waker,
+                                &cancel,
                             )
                             .await;
                             match crate::ai::direct::DirectClient::new(direct) {
@@ -8875,6 +8898,7 @@ impl Worker {
                 };
                 let events = self.events.clone();
                 let waker = self.waker.clone();
+                let cancel = self.ai_cancel_token(request_id);
                 self.spawn_ai(request_id, async move {
                     let result = ai_slash_run(SlashRun {
                         chat: chat.as_str(),
@@ -8886,6 +8910,7 @@ impl Worker {
                         request_id,
                         events: &events,
                         waker: &waker,
+                        cancel: &cancel,
                     })
                     .await;
                     Event::AiReplyDraft { request_id, result }
@@ -8932,6 +8957,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 let commands = self.commands.clone();
+                let cancel = self.ai_cancel_token(request_id);
                 self.spawn_auto_reply(request_id, async move {
                     let result = auto_reply_draft(
                         config,
@@ -8940,6 +8966,7 @@ impl Worker {
                         request_id,
                         &events,
                         &waker,
+                        &cancel,
                     )
                     .await;
                     let _ = commands.send(Command::AiAutoReplyReady {
@@ -8957,6 +8984,7 @@ impl Worker {
             } => self.finish_auto_reply(request_id, &chat, result),
             Command::AiAutoReplyFinished { request_id } => {
                 self.ai_auto_tasks.remove(&request_id);
+                self.ai_cancels.remove(&request_id);
             }
             Command::AiTranscribeAudio {
                 request_id,
@@ -8967,6 +8995,7 @@ impl Worker {
             } => {
                 log::debug!("ai transcribe request {request_id}");
                 let cache_dir = self.dirs.ai_transcript_cache_dir();
+                let cancel = self.ai_cancel_token(request_id);
                 match config {
                     AiBackendConfig::McpPanel(panel) => {
                         self.spawn_ai(request_id, async move {
@@ -8990,8 +9019,8 @@ impl Worker {
                         match (direct.audio, file) {
                             (Some(audio), Some(path)) => {
                                 self.spawn_ai(request_id, async move {
-                                    let result = audio::transcribe_direct_file(
-                                        &audio, &chat, &message, &path, force,
+                                    let result = audio::transcribe_direct_file_with_cancel(
+                                        &audio, &chat, &message, &path, force, &cancel,
                                     )
                                     .await;
                                     Event::AiAudioTranscript {
@@ -9100,6 +9129,9 @@ impl Worker {
                 });
             }
             Command::AiCancel { request_id } => {
+                if let Some(cancel) = self.ai_cancels.get(&request_id) {
+                    cancel.cancel();
+                }
                 if let Some(handle) = self.ai_tasks.remove(&request_id) {
                     handle.abort();
                     log::debug!("ai request {request_id} cancelled");
@@ -9107,6 +9139,7 @@ impl Worker {
             }
             Command::AiFinished { request_id } => {
                 self.ai_tasks.remove(&request_id);
+                self.ai_cancels.remove(&request_id);
             }
             Command::StorageMeasured {
                 stats,
@@ -22119,6 +22152,7 @@ mod receipt_tests {
             link_previews_reading: false,
             preview_fetch: None,
             ai_tasks: HashMap::new(),
+            ai_cancels: HashMap::new(),
             ai_auto_tasks: HashMap::new(),
             auto_reply_paused: false,
             online_wanted: false,

@@ -93,6 +93,12 @@
           Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       </Component>
+      <Component Id="WhisperModel" Guid="{7C4E3D2A-9B8F-4E1D-A6C5-2F0B9D7E4A31}">
+        <File Id="WhisperModel" Name="ggml-base-q5_1.bin"
+          Source="$(SourceDir)\models\ggml-base-q5_1.bin" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\ZapWell"
+          Name="WhisperModel" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
       <Component Id="Documents" Guid="{728DB1BA-A36D-4FDB-AEF6-A172F22FEECB}">
         <File Id="Readme" Name="README.md" Source="$(SourceDir)\README.md" KeyPath="no" />
         <File Id="License" Name="LICENSE" Source="$(SourceDir)\LICENSE" KeyPath="no" />

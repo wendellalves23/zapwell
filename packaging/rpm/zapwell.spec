@@ -9,6 +9,8 @@ Summary:        Fast native WhatsApp client
 License:        MIT
 URL:            https://zapwell.systo.com.br
 Source0:        https://github.com/wendellalves23/zapwell/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
+# The speech model the app transcribes with, fetched once at build time.
+Source1:        https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
 
 # ring compiles its own C, and LTO objects in its archive leave the link
 # without ring_core_* symbols, as on Arch.
@@ -69,6 +71,7 @@ install -Dm644 packaging/applications/zapwell.desktop %{buildroot}%{_datadir}/ap
 install -Dm644 packaging/icons/zapwell.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/zapwell.svg
 install -Dm644 contrib/omarchy/zapwell.json.tpl %{buildroot}%{_datadir}/zapwell/omarchy/zapwell.json.tpl
 install -Dm755 contrib/omarchy/zapwell-theme %{buildroot}%{_datadir}/zapwell/omarchy/zapwell-theme
+install -Dm644 %{SOURCE1} %{buildroot}%{_datadir}/zapwell/models/ggml-base-q5_1.bin
 
 %files
 %license LICENSE THIRD-PARTY-NOTICES.md

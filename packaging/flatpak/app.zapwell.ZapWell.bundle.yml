@@ -29,6 +29,7 @@ modules:
       - install -Dm644 packaging/icons/zapwell.svg /app/share/icons/hicolor/scalable/apps/app.zapwell.ZapWell.svg
       - install -Dm644 packaging/flatpak/app.zapwell.ZapWell.metainfo.xml /app/share/metainfo/app.zapwell.ZapWell.metainfo.xml
       - install -Dm644 LICENSE /app/share/licenses/zapwell/LICENSE
+      - install -Dm644 models/ggml-base-q5_1.bin /app/share/zapwell/models/ggml-base-q5_1.bin
     sources:
       - type: dir
         path: built

@@ -1654,6 +1654,7 @@ fn audio_block(ui: &mut egui::Ui, app: &mut App) {
     let locale = app.locale;
     app.ensure_ai_whisper_key();
     app.ensure_ai_audio_tools();
+    app.ensure_ai_whisper_model();
 
     ui.add_space(2.0);
     ui.separator();
@@ -1671,7 +1672,7 @@ fn audio_block(ui: &mut egui::Ui, app: &mut App) {
         ui,
         crate::i18n::gettext(
             locale,
-            "Mensagens de voz viram texto para a IA ler ao sugerir respostas. O áudio baixado só sai deste computador pelo endpoint ou modelo escolhido.",
+            "Mensagens de voz viram texto para a IA ler ao sugerir respostas. O motor incluído transcreve neste computador; o áudio só sai daqui pelo endpoint ou modelo que você escolher.",
         )
         .into_owned(),
         theme::regular(12.0),
@@ -1685,10 +1686,66 @@ fn audio_block(ui: &mut egui::Ui, app: &mut App) {
         crate::i18n::gettext(locale, "Como transcrever").as_ref(),
         crate::i18n::gettext(
             locale,
-            "O Automático tenta o endpoint do Whisper, depois o modelo escolhido e por fim uma ferramenta local.",
+            "O Automático tenta o endpoint do Whisper, depois o modelo escolhido, depois o motor incluído e por fim uma ferramenta local.",
         )
         .as_ref(),
         |ui| control_column(ui, |ui| audio_mode_combo(ui, app)),
+    );
+
+    widgets::setting_row(
+        ui,
+        &palette,
+        crate::i18n::gettext(locale, "Motor incluído").as_ref(),
+        crate::i18n::gettext(
+            locale,
+            "Transcreve neste computador sem enviar o áudio a lugar nenhum. O modelo base ocupa cerca de 57 MB.",
+        )
+        .as_ref(),
+        |ui| {
+            control_column(ui, |ui| {
+                use crate::ai::local_whisper::WhisperModel;
+                let (label, color) = match &app.whisper_model {
+                    WhisperModel::Ready(_) => {
+                        (crate::i18n::gettext(locale, "Pronto").into_owned(), palette.accent)
+                    }
+                    WhisperModel::Missing { .. } => (
+                        crate::i18n::gettext(locale, "Modelo não encontrado").into_owned(),
+                        palette.warning,
+                    ),
+                    WhisperModel::Damaged { .. } => (
+                        crate::i18n::gettext(locale, "Modelo danificado").into_owned(),
+                        palette.danger,
+                    ),
+                };
+                status_line(ui, &label, color);
+                match &app.whisper_model {
+                    WhisperModel::Ready(_) => {}
+                    WhisperModel::Missing { .. } => {
+                        status_line(
+                            ui,
+                            crate::i18n::gettext(
+                                locale,
+                                "Reinstale o ZapWell para restaurar o motor incluído.",
+                            )
+                            .as_ref(),
+                            palette.secondary,
+                        );
+                    }
+                    WhisperModel::Damaged { problem, .. } => {
+                        status_line(ui, &problem.description(), palette.secondary);
+                        status_line(
+                            ui,
+                            crate::i18n::gettext(
+                                locale,
+                                "Reinstale o ZapWell para restaurar o motor incluído.",
+                            )
+                            .as_ref(),
+                            palette.secondary,
+                        );
+                    }
+                }
+            });
+        },
     );
 
     // The combo may have just changed it; the rows below follow the choice
@@ -1897,10 +1954,10 @@ fn local_tools_rows(ui: &mut egui::Ui, app: &mut App, palette: &Palette, locale:
     widgets::setting_row(
         ui,
         palette,
-        crate::i18n::gettext(locale, "Ferramentas locais").as_ref(),
+        crate::i18n::gettext(locale, "Ferramentas opcionais").as_ref(),
         crate::i18n::gettext(
             locale,
-            "O ffmpeg converte o áudio e o whisper o transcreve. Nada é instalado.",
+            "O ffmpeg converte outros formatos e o whisper-cli transcreve quando estão instalados. O ZapWell não instala nada.",
         )
         .as_ref(),
         |ui| {

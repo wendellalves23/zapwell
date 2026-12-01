@@ -31,6 +31,8 @@ function Payload($version) {
   New-Item -ItemType Directory -Force $dir | Out-Null
   Set-Content -NoNewline -Path (Join-Path $dir "zapwell.exe") -Value "zapwell.exe $version"
   Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md, packaging\windows\zapwell-installer.txt $dir
+  New-Item -ItemType Directory -Force (Join-Path $dir "models") | Out-Null
+  Set-Content -NoNewline -Path (Join-Path $dir "models\ggml-base-q5_1.bin") -Value "model"
   Get-ChildItem $dir | ForEach-Object { $_.LastWriteTime = (Get-Date).AddDays(-30) }
   $dir
 }

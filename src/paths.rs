@@ -23,6 +23,8 @@ pub struct AppDirs {
     pub config: PathBuf,
     pub state: PathBuf,
     pub cache: PathBuf,
+    /// Shared data files, such as the bundled speech model.
+    pub data: PathBuf,
     /// Per-user directory for the single-instance lock and control socket.
     pub runtime: PathBuf,
 }
@@ -76,6 +78,10 @@ impl AppDirs {
             config: pick(overrides.config, |dirs| &dirs.config, "zapwell-config"),
             state: pick(overrides.state, |dirs| &dirs.state, "zapwell-state"),
             cache: pick(overrides.cache, |dirs| &dirs.cache, "zapwell-cache"),
+            data: platform
+                .as_ref()
+                .map(|dirs| dirs.data.clone())
+                .unwrap_or_else(|| fallback.join("zapwell-data")),
             runtime: pick(overrides.runtime, |dirs| &dirs.runtime, "zapwell-run"),
         }
     }
@@ -94,6 +100,7 @@ impl AppDirs {
             .unwrap_or_else(|| project.data_local_dir().to_path_buf());
         Some(Self {
             config: project.config_dir().to_path_buf(),
+            data: project.data_dir().to_path_buf(),
             runtime: runtime_dir(&project, &state),
             state,
             cache: project.cache_dir().to_path_buf(),
@@ -134,6 +141,7 @@ impl AppDirs {
             config: root.join("config"),
             state: root.join("state"),
             cache: root.join("cache"),
+            data: root.join("data"),
             runtime: root.join("run"),
         }
     }
@@ -671,12 +679,14 @@ mod tests {
             config: root.join("old/data"),
             state: root.join("old/data"),
             cache: root.join("old/cache"),
+            data: root.join("old/data"),
             runtime: root.join("old/run"),
         };
         let new = AppDirs {
             config: root.join("new/data"),
             state: root.join("new/data"),
             cache: root.join("new/cache"),
+            data: root.join("new/data"),
             runtime: root.join("new/run"),
         };
         old.ensure().unwrap();

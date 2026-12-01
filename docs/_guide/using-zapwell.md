@@ -564,6 +564,12 @@ When someone else records a voice message, a microphone replaces the typing dots
 A voice message or audio file whose download fails says why in its player and
 retries when clicked, and the message keeps its width.
 
+With **Assistente de IA** on, a voice message shows a **Transcrever** link
+under its player. The text appears there and stays cached, so a later reply
+draft reads it without asking again. The included engine transcribes on this
+computer, offline; it needs no key and sends the audio nowhere. The first
+transcription loads a base model of about 57 MB, which every install carries.
+
 ## Calls
 
 The phone and camera buttons in a one-to-one chat's header start a voice or a

@@ -582,7 +582,7 @@ impl AudioTranscriptionMode {
             Self::Auto => "Automático",
             Self::WhisperApi => "Whisper API",
             Self::Multimodal => "Modelo multimodal",
-            Self::LocalCli => "Ferramenta local",
+            Self::LocalCli => "Neste computador",
             Self::Disabled => "Desativado",
         }
     }

@@ -56,6 +56,9 @@ modules:
       - install -Dm644 packaging/icons/zapwell.svg /app/share/icons/hicolor/scalable/apps/app.zapwell.ZapWell.svg
       - install -Dm644 packaging/flatpak/app.zapwell.ZapWell.metainfo.xml /app/share/metainfo/app.zapwell.ZapWell.metainfo.xml
       - install -Dm644 LICENSE /app/share/licenses/zapwell/LICENSE
+      # The extra-data source below installs the model here; make the
+      # directory exist in the app even before the first transcription.
+      - install -d /app/share/zapwell/models
     sources:
       - type: dir
         path: ../..
@@ -66,3 +69,10 @@ modules:
       # Every crate the lockfile names, for the offline build; flathub.sh
       # writes it with flatpak-cargo-generator.
       - cargo-sources.json
+      # The included speech model is fetched at install time, so the source
+      # build does not carry 57 MB in its checkout.
+      - type: extra-data
+        filename: share/zapwell/models/ggml-base-q5_1.bin
+        url: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+        sha256: 422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898
+        size: 59707625

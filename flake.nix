@@ -54,14 +54,14 @@
                   pkg-config
                   cmake
                   perl
+                  # The PipeWire output's and whisper.cpp's bindings are made
+                  # by bindgen, which needs libclang on every platform.
+                  rustPlatform.bindgenHook
                 ]
                 # On macOS the app links the system frameworks instead.
                 ++ lib.optionals isLinux [
                   alsa-lib
                   pipewire
-                  # The PipeWire output's bindings are made by bindgen,
-                  # which needs libclang.
-                  rustPlatform.bindgenHook
                   libxkbcommon
                   wayland
                   libGL
@@ -100,6 +100,10 @@
             cargo = toolchain;
             rustc = toolchain;
           };
+          whisperModel = pkgs.fetchurl {
+            url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin";
+            sha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
+          };
           runtimeLibs = with pkgs; [
             libxkbcommon
             wayland
@@ -129,11 +133,12 @@
                 cmake
                 perl
                 makeWrapper
+                # bindgen, for the PipeWire output's and whisper.cpp's
+                # bindings, needs libclang.
+                rustPlatform.bindgenHook
               ]
-              # bindgen, for the PipeWire output's bindings, needs libclang.
               ++ lib.optionals isLinux [
                 removeReferencesTo
-                rustPlatform.bindgenHook
               ]
               # Sandboxed stand-ins for iconutil and codesign in bundle.sh.
               ++ lib.optionals isDarwin [
@@ -194,6 +199,8 @@
                   $out/share/zapwell/omarchy/zapwell.json.tpl
                 install -Dm755 contrib/omarchy/zapwell-theme \
                   $out/share/zapwell/omarchy/zapwell-theme
+                install -Dm644 ${whisperModel} \
+                  $out/share/zapwell/models/ggml-base-q5_1.bin
               ''
               # Mirrors packaging/macos/bundle.sh: ZapWell.app around the built
               # binary, with the version stripped of any prerelease suffix.
@@ -210,6 +217,8 @@
                   > $app/Contents/Info.plist
                 icnsify packaging/macos/icon-1024.png \
                   --output $app/Contents/Resources/zapwell.icns
+                mkdir -p $app/Contents/Resources/models
+                cp ${whisperModel} $app/Contents/Resources/models/ggml-base-q5_1.bin
               '';
 
             meta = {

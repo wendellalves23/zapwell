@@ -22,8 +22,10 @@ replaces=('fastsapp-git' 'zapfast-git')
 # undefined ring_core_* symbols. The stable package is prebuilt and never
 # meets this.
 options=('!debug' '!lto')
-source=("${pkgname}::git+https://github.com/wendellalves23/zapwell.git")
-sha256sums=('SKIP')
+source=("${pkgname}::git+https://github.com/wendellalves23/zapwell.git"
+        "ggml-base-q5_1.bin::https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin")
+sha256sums=('SKIP'
+            '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898')
 
 pkgver() {
   cd "${srcdir}/${pkgname}"
@@ -80,6 +82,8 @@ package() {
     "${pkgdir}/usr/share/applications/zapwell.desktop"
   install -Dm644 "packaging/icons/zapwell.svg" \
     "${pkgdir}/usr/share/icons/hicolor/scalable/apps/zapwell.svg"
+  install -Dm644 "${srcdir}/ggml-base-q5_1.bin" \
+    "${pkgdir}/usr/share/zapwell/models/ggml-base-q5_1.bin"
   # Releases predating theme integration remain valid packaging inputs.
   if [[ -f "contrib/omarchy/zapwell.json.tpl" ]]; then
     install -Dm644 "contrib/omarchy/zapwell.json.tpl" \

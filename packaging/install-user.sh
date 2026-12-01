@@ -93,6 +93,13 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$apps_dir" 2>/dev/null || true
 fi
 
+# The speech engine is compiled into the binary; its model is the one large
+# file it needs. Keep the install working offline if the download fails, and
+# let ZAPWELL_WHISPER_MODEL name a copy already on disk.
+if [[ -z ${ZAPWELL_SKIP_WHISPER_MODEL:-} ]]; then
+  bash "$here/fetch-whisper-model.sh" --dest "$data_dir/zapwell/models" --optional
+fi
+
 echo "Installed $installed"
 echo "Installed $apps_dir/zapwell.desktop (Exec=\"$installed\")"
 echo "ZapWell now opens from the application launcher."

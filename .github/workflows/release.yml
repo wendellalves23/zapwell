@@ -29,9 +29,23 @@ jobs:
             exit 1
           fi
 
+  model:
+    name: speech model
+    needs: release-source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the bundled speech model
+        run: bash packaging/fetch-whisper-model.sh --dest model
+      - uses: actions/upload-artifact@v7
+        with:
+          name: whisper-model
+          path: model/ggml-base-q5_1.bin
+          if-no-files-found: error
+
   build:
     name: build (${{ matrix.target }})
-    needs: release-source
+    needs: [release-source, model]
     permissions:
       contents: read
       id-token: write
@@ -83,6 +97,10 @@ jobs:
             libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
             libpipewire-0.3-dev clang libclang-dev cmake perl
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: whisper-model
+          path: model
       - name: Check release version
         shell: bash
         run: |
@@ -133,6 +151,8 @@ jobs:
             cp "target/${{ matrix.target }}/release/zapwell" "dist/$name/"
           fi
           cp README.md LICENSE THIRD-PARTY-NOTICES.md packaging/zapwell-portable.txt "dist/$name/"
+          mkdir -p "dist/$name/models"
+          cp model/ggml-base-q5_1.bin "dist/$name/models/"
           if [ "${{ runner.os }}" = "Linux" ]; then
             # Desktop integration for package builds and hand-installs.
             cp --parents packaging/applications/zapwell.desktop packaging/icons/zapwell.svg contrib/omarchy/zapwell.json.tpl contrib/omarchy/zapwell-theme "dist/$name/"
@@ -161,6 +181,8 @@ jobs:
           New-Item -ItemType Directory -Force $payload | Out-Null
           Copy-Item "target\$target\release\zapwell.exe", README.md, LICENSE, THIRD-PARTY-NOTICES.md, `
             packaging\windows\zapwell-installer.txt $payload
+          New-Item -ItemType Directory -Force "$payload\models" | Out-Null
+          Copy-Item "model\ggml-base-q5_1.bin" "$payload\models\"
           $packageTarget = if ($target.StartsWith("aarch64")) { "windows-arm64" } else { "windows-amd64" }
           $version = $env:GITHUB_REF_NAME.TrimStart("v")
           native-packages build --version $version --target $packageTarget `
@@ -186,7 +208,7 @@ jobs:
 
   macos:
     name: macOS universal app
-    needs: release-source
+    needs: [release-source, model]
     permissions:
       contents: read
       id-token: write
@@ -202,6 +224,10 @@ jobs:
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: whisper-model
+          path: model
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -235,6 +261,8 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist/macos-input
           bash packaging/macos/bundle.sh universal/zapwell dist/macos-input/ZapWell.app "$version"
+          mkdir -p "dist/macos-input/ZapWell.app/Contents/Resources/models"
+          cp model/ggml-base-q5_1.bin "dist/macos-input/ZapWell.app/Contents/Resources/models/"
           cp README.md LICENSE THIRD-PARTY-NOTICES.md dist/macos-input/
 
       - name: Package, sign and notarize macOS app

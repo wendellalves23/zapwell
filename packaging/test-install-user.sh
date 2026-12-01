@@ -10,6 +10,10 @@
 # Usage: bash packaging/test-install-user.sh
 set -euo pipefail
 
+# The model is fetched by the real script; this test only checks the launcher
+# entry, and three prefixes would otherwise download it three times.
+export ZAPWELL_SKIP_WHISPER_MODEL=1
+
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -83,6 +87,17 @@ test ! -e "$work/elsewhere" || { echo "wrote into XDG_DATA_HOME despite a prefix
 (cd "$work" && bash "$script_dir/install-user.sh" "$fake" relative >/dev/null)
 grep -qxF "Exec=\"$work/relative/bin/zapwell\" %U" "$work/relative/share/applications/zapwell.desktop" || {
   echo "a relative prefix left a relative Exec" >&2
+  exit 1
+}
+
+# An explicit model path is copied where the app looks for it, even when the
+# download is skipped.
+model="$work/model.bin"
+printf 'stand-in model' >"$model"
+ZAPWELL_SKIP_WHISPER_MODEL= ZAPWELL_WHISPER_MODEL="$model" \
+  bash "$script_dir/install-user.sh" "$fake" "$work/with-model" >/dev/null
+test -f "$work/with-model/share/zapwell/models/ggml-base-q5_1.bin" || {
+  echo "the explicit model was not installed" >&2
   exit 1
 }
 

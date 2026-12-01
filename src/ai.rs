@@ -10,6 +10,7 @@ pub mod audio;
 pub mod auto_reply;
 pub mod detect;
 pub mod direct;
+pub mod local_whisper;
 pub mod persona;
 pub mod slash;
 pub mod web;
@@ -107,8 +108,10 @@ pub struct DirectAiConfig {
     /// How long one request may take.
     pub timeout_secs: u16,
     /// How a voice message is transcribed when a reply draft reads one, or
-    /// `None` when the direct mode does not transcribe audio.
-    pub audio: Option<audio::AudioTranscriptionConfig>,
+    /// `None` when the direct mode does not transcribe audio. Boxed because
+    /// the configuration is large and would otherwise grow every
+    /// [`AiBackendConfig`] the command queue carries.
+    pub audio: Option<Box<audio::AudioTranscriptionConfig>>,
 }
 
 impl Default for DirectAiConfig {

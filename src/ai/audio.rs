@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::ai::detect;
+use crate::ai::local_whisper::{self, Cancel};
 use crate::ai::{
     AiError, MAX_RESPONSE_BYTES, PanelToken, is_loopback_host, sanitize_error_secrets,
 };
@@ -49,6 +50,8 @@ pub const SOURCE_WHISPER_API: &str = "whisper-api";
 pub const SOURCE_MULTIMODAL: &str = "multimodal";
 /// The cache source of a transcript made by a local command-line tool.
 pub const SOURCE_LOCAL_CLI: &str = "local-cli";
+/// The cache source of a transcript made by the engine this install carries.
+pub const SOURCE_LOCAL_ENGINE: &str = local_whisper::SOURCE_LOCAL_ENGINE;
 
 /// The transcription endpoint used when none was chosen.
 const WHISPER_DEFAULT_BASE: &str = "https://api.openai.com/v1";
@@ -78,7 +81,7 @@ const MULTIMODAL_PROMPT: &str = "Transcreva fielmente o áudio em anexo, na lín
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioTranscriptionConfig {
     /// The chosen strategy. [`AudioTranscriptionMode::Auto`] tries the
-    /// endpoint, then the model, then a local tool.
+    /// endpoint, then the model, then the included engine, then a local tool.
     pub mode: AudioTranscriptionMode,
     /// The transcription endpoint's key, when one was saved.
     pub whisper_api_key: Option<PanelToken>,
@@ -88,6 +91,8 @@ pub struct AudioTranscriptionConfig {
     pub whisper_model: Option<String>,
     /// The model a local `whisper` tool loads; `None` uses its own default.
     pub whisper_cli_model: Option<String>,
+    /// The model of the engine this install carries, when it has one.
+    pub local_engine: Option<PathBuf>,
     /// The chat model the multimodal mode gives the audio to.
     pub provider: DirectProviderKind,
     /// That provider's address, when one was chosen.
@@ -116,7 +121,7 @@ pub enum AiTranscriptState {
         retry_after_secs: u64,
     },
     /// The transcript, and where it came from (`whisper-api`,
-    /// `multimodal`, `local-cli`, or `mcp`).
+    /// `multimodal`, `local-engine`, `local-cli`, or `mcp`).
     Ready {
         /// The transcribed text.
         text: String,
@@ -205,6 +210,18 @@ pub async fn transcribe_direct_file(
     path: &Path,
     force: bool,
 ) -> Result<AudioTranscriptResult, AiError> {
+    transcribe_direct_file_with_cancel(config, chat, message, path, force, &Cancel::default()).await
+}
+
+/// [`transcribe_direct_file`] with a way to stop the included engine.
+pub async fn transcribe_direct_file_with_cancel(
+    config: &AudioTranscriptionConfig,
+    chat: &str,
+    message: &str,
+    path: &Path,
+    force: bool,
+    cancel: &Cancel,
+) -> Result<AudioTranscriptResult, AiError> {
     if config.mode == AudioTranscriptionMode::Disabled {
         return Err(AiError::AudioUnavailable(
             "a transcrição está desativada nas configurações".into(),
@@ -236,10 +253,8 @@ pub async fn transcribe_direct_file(
             transcribe_multimodal(config, path).await?,
             SOURCE_MULTIMODAL,
         ),
-        AudioTranscriptionMode::LocalCli => {
-            (transcribe_local_cli(config, path).await?, SOURCE_LOCAL_CLI)
-        }
-        AudioTranscriptionMode::Auto => transcribe_auto(config, path).await?,
+        AudioTranscriptionMode::LocalCli => transcribe_local(config, path, cancel).await?,
+        AudioTranscriptionMode::Auto => transcribe_auto(config, path, cancel).await?,
     };
     let text = clean_transcript(&text);
     if text.is_empty() {
@@ -399,31 +414,128 @@ fn whisper_endpoint_configured(config: &AudioTranscriptionConfig) -> bool {
     }
 }
 
-/// Tries the endpoint, when one is configured, then the multimodal model,
-/// then a local tool.
+/// One way the direct mode can turn audio into text, in the order it tries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Strategy {
+    Endpoint,
+    Multimodal,
+    Engine,
+    Cli,
+}
+
+/// The engines [`AudioTranscriptionMode::Auto`] tries, in order.
+fn auto_strategies(config: &AudioTranscriptionConfig) -> Vec<Strategy> {
+    let mut strategies = Vec::new();
+    if whisper_endpoint_configured(config) {
+        strategies.push(Strategy::Endpoint);
+    }
+    if matches!(
+        config.provider,
+        DirectProviderKind::Gemini | DirectProviderKind::OpenAi | DirectProviderKind::OpenRouter
+    ) {
+        strategies.push(Strategy::Multimodal);
+    }
+    if config.local_engine.is_some() {
+        strategies.push(Strategy::Engine);
+    }
+    strategies.push(Strategy::Cli);
+    strategies
+}
+
+/// The engines [`AudioTranscriptionMode::LocalCli`] tries, in order.
+fn local_strategies(config: &AudioTranscriptionConfig) -> Vec<Strategy> {
+    let mut strategies = Vec::new();
+    if config.local_engine.is_some() {
+        strategies.push(Strategy::Engine);
+    }
+    strategies.push(Strategy::Cli);
+    strategies
+}
+
+/// Tries the endpoint, the multimodal model, the included engine and a local
+/// tool, in that order, stopping on a timeout or a cancelled request.
 async fn transcribe_auto(
     config: &AudioTranscriptionConfig,
     path: &Path,
+    cancel: &Cancel,
 ) -> Result<(String, &'static str), AiError> {
-    if whisper_endpoint_configured(config) {
-        log::debug!("ai audio: trying the transcription endpoint");
-        if let Ok(text) = transcribe_whisper_api(config, path).await {
-            return Ok((text, SOURCE_WHISPER_API));
+    for strategy in auto_strategies(config) {
+        if cancel.is_cancelled() {
+            return Err(AiError::AudioUnavailable(local_whisper::CANCELLED.into()));
         }
-        log::debug!("ai audio: the endpoint did not transcribe, trying the model");
-    } else {
-        log::debug!("ai audio: no transcription endpoint is configured, trying the model");
-    }
-    if let Ok(text) = transcribe_multimodal(config, path).await {
-        return Ok((text, SOURCE_MULTIMODAL));
-    }
-    log::debug!("ai audio: the model did not transcribe, trying a local tool");
-    if let Ok(text) = transcribe_local_cli(config, path).await {
-        return Ok((text, SOURCE_LOCAL_CLI));
+        let outcome = match strategy {
+            Strategy::Endpoint => transcribe_whisper_api(config, path)
+                .await
+                .map(|text| (text, SOURCE_WHISPER_API)),
+            Strategy::Multimodal => transcribe_multimodal(config, path)
+                .await
+                .map(|text| (text, SOURCE_MULTIMODAL)),
+            Strategy::Engine => transcribe_local_engine(config, path, cancel)
+                .await
+                .map(|text| (text, SOURCE_LOCAL_ENGINE)),
+            Strategy::Cli => transcribe_local_cli(config, path)
+                .await
+                .map(|text| (text, SOURCE_LOCAL_CLI)),
+        };
+        match outcome {
+            Ok(answer) => return Ok(answer),
+            Err(error) if matches!(error, AiError::Timeout) || cancel.is_cancelled() => {
+                return Err(error);
+            }
+            Err(error) => log::debug!("ai audio: {strategy:?} did not transcribe: {error}"),
+        }
     }
     Err(AiError::AudioUnavailable(
-        "nenhum motor de transcrição está disponível: configure a chave do endpoint, escolha um modelo multimodal ou instale o whisper-cli".into(),
+        "nenhum motor de transcrição está disponível: configure o endpoint, escolha um modelo multimodal, reinstale o ZapWell para o motor incluído ou instale o whisper-cli".into(),
     ))
+}
+
+/// Tries the included engine, then a local command-line tool.
+async fn transcribe_local(
+    config: &AudioTranscriptionConfig,
+    path: &Path,
+    cancel: &Cancel,
+) -> Result<(String, &'static str), AiError> {
+    for strategy in local_strategies(config) {
+        if cancel.is_cancelled() {
+            return Err(AiError::AudioUnavailable(local_whisper::CANCELLED.into()));
+        }
+        let outcome = match strategy {
+            Strategy::Engine => transcribe_local_engine(config, path, cancel)
+                .await
+                .map(|text| (text, SOURCE_LOCAL_ENGINE)),
+            Strategy::Cli => transcribe_local_cli(config, path)
+                .await
+                .map(|text| (text, SOURCE_LOCAL_CLI)),
+            Strategy::Endpoint | Strategy::Multimodal => unreachable!("not a local strategy"),
+        };
+        match outcome {
+            Ok(answer) => return Ok(answer),
+            Err(error) if matches!(error, AiError::Timeout) || cancel.is_cancelled() => {
+                return Err(error);
+            }
+            Err(error) => log::debug!("ai audio: {strategy:?} did not transcribe: {error}"),
+        }
+    }
+    Err(AiError::AudioUnavailable(
+        "nenhuma ferramenta de transcrição local está disponível: reinstale o ZapWell para o motor incluído ou instale o whisper-cli".into(),
+    ))
+}
+
+/// Runs the engine this install carries off the async worker.
+async fn transcribe_local_engine(
+    config: &AudioTranscriptionConfig,
+    path: &Path,
+    cancel: &Cancel,
+) -> Result<String, AiError> {
+    let model = config.local_engine.clone().ok_or_else(|| {
+        AiError::AudioUnavailable("o motor de transcrição incluído não está disponível".into())
+    })?;
+    let path = path.to_owned();
+    let cancel = cancel.clone();
+    tokio::task::spawn_blocking(move || local_whisper::transcribe(&model, &path, &cancel))
+        .await
+        .map_err(|_| AiError::AudioFailed("a transcrição local foi interrompida".into()))?
 }
 
 /// Posts the audio to an OpenAI-compatible `/audio/transcriptions` endpoint.
@@ -1419,6 +1531,7 @@ mod tests {
             whisper_base_url: base,
             whisper_model: Some("whisper-1".into()),
             whisper_cli_model: None,
+            local_engine: None,
             provider: DirectProviderKind::OpenAi,
             base_url: None,
             api_key: None,
@@ -1426,6 +1539,37 @@ mod tests {
             timeout_secs: 5,
             cache_dir: PathBuf::from("cache-de-teste"),
         }
+    }
+
+    #[test]
+    fn auto_tries_the_included_engine_before_the_cli() {
+        let mut config = config(AudioTranscriptionMode::Auto, None);
+        config.local_engine = Some(PathBuf::from("model"));
+        assert_eq!(
+            auto_strategies(&config),
+            vec![Strategy::Multimodal, Strategy::Engine, Strategy::Cli]
+        );
+        config.whisper_base_url = Some("http://127.0.0.1:8080/v1".into());
+        assert_eq!(
+            auto_strategies(&config),
+            vec![
+                Strategy::Endpoint,
+                Strategy::Multimodal,
+                Strategy::Engine,
+                Strategy::Cli
+            ]
+        );
+    }
+
+    #[test]
+    fn the_local_mode_starts_with_the_included_engine() {
+        let mut config = config(AudioTranscriptionMode::LocalCli, None);
+        assert_eq!(local_strategies(&config), vec![Strategy::Cli]);
+        config.local_engine = Some(PathBuf::from("model"));
+        assert_eq!(
+            local_strategies(&config),
+            vec![Strategy::Engine, Strategy::Cli]
+        );
     }
 
     fn audio_file(dir: &Path, bytes: &[u8]) -> PathBuf {

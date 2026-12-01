@@ -272,18 +272,23 @@ pub fn mono_at_rate(interleaved: &[f32], channels: u16, rate: u32) -> Vec<f32> {
         .chunks_exact(channels)
         .map(|frame| frame.iter().sum::<f32>() / channels as f32)
         .collect();
-    if rate == RATE || rate == 0 || mono.is_empty() {
-        return mono;
+    resample_mono(&mono, rate, RATE)
+}
+
+/// Resamples mono samples from `from` to `to` hertz by linear interpolation.
+pub fn resample_mono(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || from == 0 || to == 0 || samples.is_empty() {
+        return samples.to_vec();
     }
-    let ratio = f64::from(rate) / f64::from(RATE);
-    let count = (mono.len() as f64 / ratio).floor() as usize;
+    let ratio = f64::from(from) / f64::from(to);
+    let count = (samples.len() as f64 / ratio).floor() as usize;
     (0..count)
         .map(|index| {
             let position = index as f64 * ratio;
             let left = position.floor() as usize;
             let t = (position - left as f64) as f32;
-            let a = mono[left.min(mono.len() - 1)];
-            let b = mono.get(left + 1).copied().unwrap_or(a);
+            let a = samples[left.min(samples.len() - 1)];
+            let b = samples.get(left + 1).copied().unwrap_or(a);
             a + (b - a) * t
         })
         .collect()
@@ -318,6 +323,16 @@ mod tests {
         let end = decoded.len().min(original.len());
         let (before, after) = (rms(&original[4800..end]), rms(&decoded[4800..end]));
         assert!((before - after).abs() < 0.08, "{before} in, {after} out");
+    }
+
+    #[test]
+    fn a_clip_resamples_to_the_whisper_rate() {
+        let original = tone(1.0);
+        let resampled = resample_mono(&original, RATE, 16_000);
+        assert!((resampled.len() as i64 - 16_000).abs() <= 1);
+        let before = rms(&original[4800..]);
+        let after = rms(&resampled[1600..]);
+        assert!((before - after).abs() < 0.02, "{before} in, {after} out");
     }
 
     #[test]
