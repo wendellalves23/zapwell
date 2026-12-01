@@ -436,6 +436,17 @@ impl Chat {
         self.unread > 0 || self.marked_unread
     }
 
+    /// What the taskbar badge and the tray's unread chats count: a chat that
+    /// looks unread and is neither archived, locked, muted nor a channel.
+    /// One predicate for both, so the two never disagree.
+    pub fn counts_unread(&self, now: i64) -> bool {
+        self.looks_unread()
+            && !self.archived
+            && !self.locked
+            && !self.muted(now)
+            && !self.is_channel()
+    }
+
     /// Whether Leave is offered. `ours` holds every id we may be listed
     /// under (phone number and privacy id). An empty group member list, or no
     /// known id of ours, means the membership is not known yet, so the group
@@ -2737,6 +2748,12 @@ pub enum Action {
     /// Steps forward again after a back step.
     NavigateForward,
     OpenChat(ChatId),
+    /// Shows the chat list on its Unread chip, with the sidebar, and brings
+    /// the window up: what the tray's "More unread chats" asks for.
+    OpenUnreadChats,
+    /// Opens Settings on the Assistant tab, with any old search cleared, as
+    /// the AI popup's settings button asks.
+    OpenAssistantSettings,
     /// Starts a voice call with the chat: the person, or everyone in a group.
     StartCall(ChatId),
     /// Starts a video call with the chat: the person, or everyone in a group.
@@ -3702,6 +3719,40 @@ mod tests {
         chat.marked_unread = false;
         chat.unread = 2;
         assert!(chat.looks_unread());
+    }
+
+    /// One predicate for the badge and the tray: a chat counts only while it
+    /// looks unread and is neither archived, locked, muted nor a channel.
+    #[test]
+    fn counts_unread_covers_what_the_badge_and_the_tray_leave_out() {
+        let now = 1_000;
+        let mut chat = Chat::new("1@s.whatsapp.net".into(), "A".into());
+        assert!(!chat.counts_unread(now), "nothing unread");
+        chat.unread = 1;
+        assert!(chat.counts_unread(now));
+
+        chat.archived = true;
+        assert!(!chat.counts_unread(now), "archived");
+        chat.archived = false;
+
+        chat.locked = true;
+        assert!(!chat.counts_unread(now), "locked");
+        chat.locked = false;
+
+        chat.muted_until = Some(now + 60);
+        assert!(!chat.counts_unread(now), "muted");
+        chat.muted_until = Some(now - 60);
+        assert!(chat.counts_unread(now), "a mute that ended");
+
+        let mut channel = Chat::new("2@newsletter".into(), "Channel".into());
+        channel.unread = 3;
+        assert!(channel.looks_unread());
+        assert!(!channel.counts_unread(now), "a channel");
+
+        // Marked unread with no pending count still counts, as the dot does.
+        let mut marked = Chat::new("3@s.whatsapp.net".into(), "B".into());
+        marked.marked_unread = true;
+        assert!(marked.counts_unread(now));
     }
 
     #[test]

@@ -1,9 +1,13 @@
 //! Self-update from GitHub releases, through fastframe-update.
 //!
 //! The crate checks for a newer release, refuses package-managed copies,
-//! downloads and verifies the update against the publisher signature, and
-//! hands it to a helper that installs it and rolls back if it does not start.
-//! ZapWell keeps its names, its key, its proxy and its interface.
+//! downloads and verifies the update, and hands it to a helper that installs
+//! it and rolls back if it does not start. ZapWell keeps its names, its
+//! proxy and its interface.
+//!
+//! This private build publishes no signed automatic updates, so it trusts no
+//! publisher key: update checks stay off, and a release is downloaded and
+//! installed by hand.
 
 pub use fastframe_update::{
     CHECK_INTERVAL, DownloadState, Installation, Kind, Prepared, Release, Source, Unsupported,
@@ -22,12 +26,12 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
         executable_names: &[],
         legacy_bundle_names: &["FastsApp.app", "ZapFast.app"],
     },
-    // Releases of this fork are not signed with ZapFast's keys, so the
-    // updater refuses them; Settings turns update checks off by default.
-    publisher_key: Some(include_str!("../assets/update-public-key.hex")),
-    // The next release key, backed up outside GitHub. Releases stay signed
-    // with the current key until installs trust this one too.
-    additional_publisher_keys: &[include_str!("../assets/update-public-key-next.hex")],
+    // This private build publishes no signed automatic updates: releases are
+    // downloaded and installed by hand. A future release that publishes an
+    // updater feed must add a fresh key this project controls, never the
+    // ZapFast key this project grew out of.
+    publisher_key: None,
+    additional_publisher_keys: &[],
     ..UpdateConfig::new(
         "wendellalves23/zapwell",
         "ZapWell",
@@ -55,6 +59,20 @@ mod tests {
         CONFIG.validate().unwrap();
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(CONFIG.slug, "zapwell");
+    }
+
+    /// This build publishes nothing signed, so it must not carry a key: a
+    /// key here made the updater trust ZapFast's releases instead.
+    #[test]
+    fn no_upstream_publisher_key_is_trusted() {
+        assert!(
+            CONFIG.publisher_key.is_none(),
+            "a private build must not ship a publisher key"
+        );
+        assert!(
+            CONFIG.additional_publisher_keys.is_empty(),
+            "a private build must not ship additional publisher keys"
+        );
     }
 
     #[test]

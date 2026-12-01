@@ -4,14 +4,18 @@
 //! computer, never to a provider directly. In the direct mode ZapWell talks
 //! to the chosen provider itself (see [`direct`]). The archive stays out of
 //! it: the worker sends a chat id for a reply draft and the composer text for
-//! a revision or completion.
+//! a revision or completion. A persona generated from a conversation is read
+//! on the worker too: only the reader's own text messages reach the model,
+//! never a chat title, a sender name, a JID, or an attachment.
 
 pub mod audio;
 pub mod auto_reply;
+pub mod context;
 pub mod detect;
 pub mod direct;
 pub mod local_whisper;
 pub mod persona;
+pub mod rules;
 pub mod slash;
 pub mod web;
 
@@ -81,18 +85,37 @@ impl fmt::Debug for PanelToken {
 }
 
 /// Where and how to reach the local panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AiConfig {
     pub base_url: String,
     pub panel_token: PanelToken,
     pub account_slug: String,
     pub model: Option<String>,
     pub context_limit: u16,
+    /// How many characters of the conversation one request may read.
+    pub context_chars: u32,
+    /// The reader's permanent rules, already enabled and normalized.
+    pub rules: Vec<String>,
     pub timeout_secs: u16,
 }
 
+impl fmt::Debug for AiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AiConfig")
+            .field("base_url", &self.base_url)
+            .field("panel_token", &self.panel_token)
+            .field("account_slug", &self.account_slug)
+            .field("model", &self.model)
+            .field("context_limit", &self.context_limit)
+            .field("context_chars", &self.context_chars)
+            .field("rules", &format_args!("<{} rules>", self.rules.len()))
+            .field("timeout_secs", &self.timeout_secs)
+            .finish()
+    }
+}
+
 /// Where and how the direct mode reaches a provider, without the panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DirectAiConfig {
     pub provider: crate::settings::DirectProviderKind,
     /// The address to use instead of the provider's own default.
@@ -103,10 +126,18 @@ pub struct DirectAiConfig {
     pub model: Option<String>,
     /// The persona document every request carries, when one was chosen.
     pub persona_path: Option<std::path::PathBuf>,
+    /// The reader's permanent rules, already enabled and normalized.
+    pub rules: Vec<String>,
     /// How many messages of the conversation a reply draft may read.
     pub context_limit: u16,
+    /// How many characters of that conversation one request may read.
+    pub context_chars: u32,
     /// How long one request may take.
     pub timeout_secs: u16,
+    /// The account's private directory for a command-line tool's per-run
+    /// workspace. `None` refuses a conversation rather than falling back to
+    /// the temporary directory every program can write to.
+    pub cli_dir: Option<std::path::PathBuf>,
     /// How a voice message is transcribed when a reply draft reads one, or
     /// `None` when the direct mode does not transcribe audio. Boxed because
     /// the configuration is large and would otherwise grow every
@@ -122,10 +153,31 @@ impl Default for DirectAiConfig {
             api_key: None,
             model: None,
             persona_path: None,
+            rules: Vec::new(),
             context_limit: 40,
+            context_chars: crate::settings::AI_CONTEXT_CHARS_DEFAULT,
             timeout_secs: 180,
+            cli_dir: None,
             audio: None,
         }
+    }
+}
+
+impl fmt::Debug for DirectAiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DirectAiConfig")
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &self.api_key)
+            .field("model", &self.model)
+            .field("persona_path", &self.persona_path)
+            .field("rules", &format_args!("<{} rules>", self.rules.len()))
+            .field("context_limit", &self.context_limit)
+            .field("context_chars", &self.context_chars)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("cli_dir", &self.cli_dir)
+            .field("audio", &self.audio)
+            .finish()
     }
 }
 
@@ -136,6 +188,13 @@ pub enum AiBackendConfig {
     McpPanel(AiConfig),
     /// The provider itself, reached from this computer.
     Direct(DirectAiConfig),
+}
+
+impl AiBackendConfig {
+    /// Whether this backend runs a command-line tool on this computer.
+    pub fn is_cli(&self) -> bool {
+        matches!(self, Self::Direct(config) if config.provider.is_cli())
+    }
 }
 
 /// Whether the assistant rewrites the composer or finishes it.
@@ -397,6 +456,9 @@ pub enum AiError {
     MissingAccount,
     /// No conversation was given for a reply draft.
     MissingChat,
+    /// The conversation is locked here, so its messages are never read or
+    /// sent to a model.
+    ChatLocked,
     /// The panel is not running or refused the connection.
     Connection,
     /// 401: the panel token was refused.
@@ -429,6 +491,16 @@ pub enum AiError {
     WebBlocked(String),
     /// The search or the page read failed; the reason is sanitized.
     WebFailed(String),
+    /// A command-line provider cannot be given a conversation safely. Only a
+    /// tool that accepts the request in a file without arguments may run one.
+    CliConversationUnsupported,
+    /// No private account directory was available for a command-line tool's
+    /// run, so it was refused instead of falling back to the temporary
+    /// directory every program can write to.
+    CliWorkspaceUnavailable,
+    /// Automatic sending is not available through a command-line provider,
+    /// which keeps its own history and has no guaranteed tool restrictions.
+    CliAutoReplyUnavailable,
     /// A successful answer that could not be understood.
     InvalidResponse,
     /// Any other status the panel answered with.
@@ -449,6 +521,9 @@ impl fmt::Display for AiError {
                 f.write_str("Escolha a conta do assistente de IA nas configurações.")
             }
             Self::MissingChat => f.write_str("Abra uma conversa antes de pedir uma resposta."),
+            Self::ChatLocked => f.write_str(
+                "Este chat está bloqueado. Desbloqueie-o para usar a IA nele.",
+            ),
             Self::Connection => f.write_str(
                 "Não foi possível conectar ao assistente de IA. Confira o endereço e se o serviço está em execução.",
             ),
@@ -512,6 +587,15 @@ impl fmt::Display for AiError {
             Self::WebFailed(reason) => {
                 write!(f, "Não foi possível concluir a pesquisa na web: {reason}")
             }
+            Self::CliConversationUnsupported => f.write_str(
+                "O envio de conversas pelo agy não é seguro e foi recusado. Use o OpenCode CLI, o OpenCode serve, um provedor local ou uma API.",
+            ),
+            Self::CliWorkspaceUnavailable => f.write_str(
+                "Não foi possível preparar uma pasta privada para a ferramenta de IA. Confira as permissões da pasta de dados do ZapWell.",
+            ),
+            Self::CliAutoReplyUnavailable => f.write_str(
+                "O envio automático não está disponível com provedores de linha de comando. Use um painel ou um provedor por API.",
+            ),
             Self::InvalidResponse => {
                 f.write_str("O assistente de IA devolveu uma resposta inválida.")
             }
@@ -602,15 +686,31 @@ fn web_error(status: reqwest::StatusCode, body: &str) -> AiError {
 }
 
 /// A client for the panel's account-scoped AI endpoints.
-#[derive(Debug)]
 pub struct AiClient {
     base: reqwest::Url,
     token: PanelToken,
     account_slug: String,
     model: Option<String>,
     context_limit: u16,
+    context_chars: u32,
+    rules: Vec<String>,
     timeout_secs: u16,
     http: reqwest::Client,
+}
+
+impl fmt::Debug for AiClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AiClient")
+            .field("base", &self.base)
+            .field("token", &self.token)
+            .field("account_slug", &self.account_slug)
+            .field("model", &self.model)
+            .field("context_limit", &self.context_limit)
+            .field("context_chars", &self.context_chars)
+            .field("rules", &format_args!("<{} rules>", self.rules.len()))
+            .field("timeout_secs", &self.timeout_secs)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AiClient {
@@ -643,6 +743,8 @@ impl AiClient {
             account_slug,
             model,
             context_limit: config.context_limit,
+            context_chars: config.context_chars,
+            rules: crate::ai::rules::bounded(&config.rules),
             timeout_secs: config.timeout_secs,
             http,
         })
@@ -778,8 +880,28 @@ impl AiClient {
         if let Some(model) = optional_text(request.model.as_deref()).or(self.model.as_deref()) {
             body.insert("model".into(), serde_json::Value::String(model.to_owned()));
         }
+        if let Some(instruction) = optional_text(request.instruction.as_deref()) {
+            body.insert(
+                "instruction".into(),
+                serde_json::Value::String(instruction.to_owned()),
+            );
+        }
+        // The rules travel as their own array, so the panel applies its own
+        // guardrails before them. An older panel ignores the field.
+        if !self.rules.is_empty() {
+            body.insert(
+                "rules".into(),
+                serde_json::Value::Array(
+                    self.rules
+                        .iter()
+                        .cloned()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                ),
+            );
+        }
+        let has_jid = optional_text(request.jid.as_deref()).is_some();
         for (key, value) in [
-            ("instruction", request.instruction.as_deref()),
             ("target_lang", request.target_lang.as_deref()),
             ("tone", request.tone.as_deref()),
             ("web_context", request.web_context.as_deref()),
@@ -794,6 +916,14 @@ impl AiClient {
             body.insert(
                 "context_limit".into(),
                 serde_json::Value::from(context_limit.clamp(5, 100)),
+            );
+        }
+        // Only a request that names its conversation reads one, so only that
+        // one carries the budget.
+        if has_jid {
+            body.insert(
+                "context_chars".into(),
+                serde_json::Value::from(crate::ai::context::budget(self.context_chars) as u64),
             );
         }
         let payload = serde_json::to_vec(&serde_json::Value::Object(body))
@@ -1018,6 +1148,25 @@ impl AiClient {
             "context_limit".into(),
             serde_json::Value::from(self.context_limit),
         );
+        // Old panels ignore both fields; a panel that reads them applies its
+        // own guardrails before the reader's rules and the text budget to its
+        // own conversation read.
+        body.insert(
+            "context_chars".into(),
+            serde_json::Value::from(crate::ai::context::budget(self.context_chars) as u64),
+        );
+        if !self.rules.is_empty() {
+            body.insert(
+                "rules".into(),
+                serde_json::Value::Array(
+                    self.rules
+                        .iter()
+                        .cloned()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                ),
+            );
+        }
         let payload = serde_json::to_vec(&serde_json::Value::Object(body))
             .map_err(|_| AiError::InvalidResponse)?;
         let started = Instant::now();
@@ -2215,6 +2364,8 @@ mod tests {
             account_slug: "minha-conta".into(),
             model: None,
             context_limit: 40,
+            context_chars: crate::settings::AI_CONTEXT_CHARS_DEFAULT,
+            rules: Vec::new(),
             timeout_secs: 5,
         }
     }
@@ -2358,6 +2509,99 @@ mod tests {
         assert_eq!(body["jid"], "5511999999999@s.whatsapp.net");
         assert_eq!(body["model"], "modelo-a");
         assert_eq!(body["context_limit"], 25);
+    }
+
+    #[tokio::test]
+    async fn an_assist_request_carries_the_rules_as_their_own_array() {
+        let (base, requests, server) = serve_many(vec![
+            (200, r#"{"text":"ok"}"#.to_owned()),
+            (200, r#"{"text":"ok"}"#.to_owned()),
+        ]);
+        let mut ai = config(base);
+        ai.rules = vec!["Use estou, não tô.".into()];
+        let client = AiClient::new(ai).unwrap();
+
+        // A request about the conversation names it, so it also carries the
+        // text budget.
+        let mut request = AssistRequest::new(AssistMode::Revise, "texto");
+        request.instruction = Some("Responda em uma frase.".into());
+        request.jid = Some("5511999999999@s.whatsapp.net".into());
+        client.assist_request(&request).await.unwrap();
+        let body = requests.recv().unwrap().json();
+        assert_eq!(body["instruction"], "Responda em uma frase.");
+        assert_eq!(body["rules"], serde_json::json!(["Use estou, não tô."]));
+        assert_eq!(body["context_chars"], 8_000);
+        assert_eq!(body["jid"], "5511999999999@s.whatsapp.net");
+
+        // A rewrite of the composer carries the rules and no chat id, so no
+        // conversation can be read and no budget is needed.
+        let request = AssistRequest::new(AssistMode::Correct, "texto");
+        client.assist_request(&request).await.unwrap();
+        let body = requests.recv().unwrap().json();
+        assert_eq!(body["rules"], serde_json::json!(["Use estou, não tô."]));
+        assert!(body.get("jid").is_none());
+        assert!(body.get("context_chars").is_none());
+        assert!(body.get("instruction").is_none());
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_without_rules_has_no_rules_array_and_keeps_its_instruction() {
+        let (base, requests, server) = serve(200, r#"{"text":"ok"}"#);
+        let client = AiClient::new(config(base)).unwrap();
+        let mut request = AssistRequest::new(AssistMode::Correct, "texto");
+        request.instruction = Some("Só ortografia.".into());
+        client.assist_request(&request).await.unwrap();
+        let body = requests.recv().unwrap().json();
+        assert!(body.get("rules").is_none());
+        assert_eq!(body["instruction"], "Só ortografia.");
+        assert!(body.get("context_chars").is_none());
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_panel_reply_carries_the_rules_and_the_text_budget() {
+        let (base, requests, server) = serve(200, r#"{"draft":"Olá!"}"#);
+        let mut ai = config(base);
+        ai.rules = vec!["Use estou, não tô.".into()];
+        ai.context_chars = 12_000;
+        let client = AiClient::new(ai).unwrap();
+        client.reply("5511999999999@s.whatsapp.net").await.unwrap();
+        let body = requests.recv().unwrap().json();
+        assert_eq!(body["rules"], serde_json::json!(["Use estou, não tô."]));
+        assert!(body.get("instruction").is_none());
+        assert_eq!(body["context_chars"], 12_000);
+        assert_eq!(body["context_limit"], 40);
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_panel_reply_without_rules_sends_no_rules() {
+        let (base, requests, server) = serve(200, r#"{"draft":"Olá!"}"#);
+        let client = AiClient::new(config(base)).unwrap();
+        client.reply("5511999999999@s.whatsapp.net").await.unwrap();
+        let body = requests.recv().unwrap().json();
+        assert!(body.get("rules").is_none());
+        assert!(body.get("instruction").is_none());
+        assert_eq!(body["context_chars"], 8_000);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_rule_never_reaches_a_debug_output() {
+        let ai = AiConfig {
+            rules: vec!["regra confidencial da família".into()],
+            ..config("http://127.0.0.1:8787".into())
+        };
+        assert!(!format!("{ai:?}").contains("confidencial"));
+        let client = AiClient::new(ai).unwrap();
+        assert!(!format!("{client:?}").contains("confidencial"));
+        let direct = DirectAiConfig {
+            rules: vec!["regra confidencial da família".into()],
+            ..DirectAiConfig::default()
+        };
+        assert!(!format!("{direct:?}").contains("confidencial"));
+        assert!(!format!("{:?}", AiBackendConfig::Direct(direct)).contains("confidencial"));
     }
 
     #[tokio::test]
@@ -3238,6 +3482,7 @@ mod tests {
         assert_eq!(config.provider, DirectProviderKind::OpenCodeCli);
         assert_eq!((config.context_limit, config.timeout_secs), (40, 180));
         assert_eq!(config.api_key, None);
+        assert_eq!(config.cli_dir, None, "no workspace is guessed by default");
         let with_key = DirectAiConfig {
             api_key: Some(PanelToken::new("chave-que-nao-pode-vazar")),
             ..DirectAiConfig::default()
@@ -3284,16 +3529,54 @@ mod tests {
                 status: 403,
                 message: "sem permissão".into(),
             },
+            AiError::CliConversationUnsupported,
+            AiError::CliWorkspaceUnavailable,
+            AiError::CliAutoReplyUnavailable,
+            AiError::ChatLocked,
         ] {
             let shown = error.to_string().to_lowercase();
             assert!(!shown.contains("painel local"), "{shown}");
             assert!(!shown.contains("token do painel"), "{shown}");
+            assert!(!shown.is_empty(), "{error:?}");
         }
         let address = AiError::InvalidBaseUrl.to_string();
         assert!(address.contains("HTTPS"), "{address}");
         assert!(address.contains("127.0.0.1"), "{address}");
         let connection = AiError::Connection.to_string();
         assert!(connection.contains("conectar"), "{connection}");
+        let auto = AiError::CliAutoReplyUnavailable.to_string();
+        assert!(auto.contains("envio automático"), "{auto}");
+        assert!(auto.contains("linha de comando"), "{auto}");
+        let locked = AiError::ChatLocked.to_string();
+        assert!(locked.contains("bloqueado"), "{locked}");
+        assert!(locked.contains("IA"), "{locked}");
+        assert_eq!(AiError::ChatLocked.status(), None);
+        assert!(!AiError::ChatLocked.is_transient());
+    }
+
+    #[test]
+    fn a_cli_backend_is_recognized_before_an_automatic_send() {
+        assert!(
+            AiBackendConfig::Direct(DirectAiConfig {
+                provider: DirectProviderKind::OpenCodeCli,
+                ..DirectAiConfig::default()
+            })
+            .is_cli()
+        );
+        assert!(
+            AiBackendConfig::Direct(DirectAiConfig {
+                provider: DirectProviderKind::AgyCli,
+                ..DirectAiConfig::default()
+            })
+            .is_cli()
+        );
+        assert!(
+            !AiBackendConfig::Direct(DirectAiConfig {
+                provider: DirectProviderKind::Ollama,
+                ..DirectAiConfig::default()
+            })
+            .is_cli()
+        );
     }
 
     /// A panel account slug can be a phone number, so the connection test's

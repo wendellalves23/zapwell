@@ -3080,11 +3080,30 @@ impl Archive {
         Ok(())
     }
 
-    /// Clears all archived data during unlinking.
+    /// Clears all archived data during unlinking. One transaction, so a
+    /// failure leaves the archive as it was rather than half emptied.
     pub fn clear(&self) -> Result<()> {
+        let batch = Batch::begin(&self.connection)?;
+        batch.execute_batch(
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+        )?;
+        batch.commit()
+    }
+
+    /// Clears the archive and makes the deleted rows hard to recover from the
+    /// file: overwrite freed pages, fold the WAL back in, then rebuild the
+    /// database. Used when a device is unlinked and the local history goes.
+    /// The archive key is kept; the file remains the account's empty archive.
+    ///
+    /// Must not run inside an open [`Archive::begin_batch`] transaction, since
+    /// SQLite cannot VACUUM there.
+    pub fn erase(&self) -> Result<()> {
+        self.connection.pragma_update(None, "secure_delete", "ON")?;
+        self.clear()?;
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
-        )
+            "PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
+        )?;
+        Ok(())
     }
 }
 
@@ -3104,6 +3123,18 @@ pub(crate) mod tests {
                 "CREATE TRIGGER reject_message BEFORE INSERT ON messages WHEN NEW.id = '{id}'
                  BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;"
             ))
+            .unwrap();
+    }
+
+    /// Makes clearing the archive fail once it reaches the messages, as a
+    /// damaged table or a full disk would.
+    pub(crate) fn reject_clear(archive: &super::Archive) {
+        archive
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_clear BEFORE DELETE ON messages
+                 BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
+            )
             .unwrap();
     }
 
@@ -3188,6 +3219,79 @@ pub(crate) mod tests {
                 .message("1@s.whatsapp.net", "gone")
                 .unwrap()
                 .is_some()
+        );
+    }
+
+    /// Clearing is one transaction: a failure at any table leaves the
+    /// earlier deletes rolled back rather than an archive emptied half way.
+    #[test]
+    fn clearing_the_archive_rolls_back_when_a_step_fails() {
+        let archive = super::Archive::in_memory().unwrap();
+        archive.ensure_chat("1@s.whatsapp.net", "One").unwrap();
+        archive
+            .insert_message(&message("1@s.whatsapp.net", "kept", 100, false), None)
+            .unwrap();
+        reject_clear(&archive);
+        assert!(archive.clear().is_err());
+        assert!(archive.chat("1@s.whatsapp.net").unwrap().is_some());
+        assert!(
+            archive
+                .message("1@s.whatsapp.net", "kept")
+                .unwrap()
+                .is_some(),
+            "the failed clear rolled back"
+        );
+        assert!(!archive.in_batch_for_test(), "nothing is left open");
+    }
+
+    /// Unlinking clears every table and gives the freed pages back: the WAL
+    /// is folded in and the file is rebuilt, so old rows are not left to be
+    /// recovered from freelist pages.
+    #[test]
+    fn erasing_the_archive_clears_every_table_and_reclaims_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("archive.db");
+        let archive = super::Archive::open_encrypted_for_test(&path, &[7; 32]).unwrap();
+        archive.ensure_chat("1@s.whatsapp.net", "One").unwrap();
+        archive
+            .insert_message(&message("1@s.whatsapp.net", "gone", 100, false), None)
+            .unwrap();
+        for index in 0..256 {
+            archive
+                .set_meta(&format!("fixture-{index}"), &"x".repeat(4096))
+                .unwrap();
+        }
+        archive
+            .connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        let before = std::fs::metadata(&path).unwrap().len();
+
+        archive.erase().unwrap();
+
+        assert!(archive.chats().unwrap().is_empty());
+        assert_eq!(archive.count_messages_for_test().unwrap(), 0);
+        assert!(archive.meta("fixture-0").unwrap().is_none());
+        let secure: i64 = archive
+            .connection
+            .pragma_query_value(None, "secure_delete", |row| row.get(0))
+            .unwrap();
+        assert_eq!(secure, 1, "secure_delete was turned on");
+        let free: i64 = archive
+            .connection
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))
+            .unwrap();
+        assert_eq!(free, 0, "VACUUM rebuilt the file");
+        let mut wal = path.clone().into_os_string();
+        wal.push("-wal");
+        let wal = std::path::PathBuf::from(wal);
+        assert!(
+            !wal.exists() || std::fs::metadata(&wal).unwrap().len() == 0,
+            "wal_checkpoint(TRUNCATE) folded the log in"
+        );
+        assert!(
+            std::fs::metadata(&path).unwrap().len() < before,
+            "the file shrank after the rows went"
         );
     }
 

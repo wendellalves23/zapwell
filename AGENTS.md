@@ -12,14 +12,17 @@ protocol. These notes are for coding agents and new contributors.
 - WhatsApp only. ZapWell is a client for WhatsApp accounts and will not
   speak other networks or protocols (Matrix, Signal, Telegram, IRC, XMPP)
   or bridge to them.
-- No automation, ever. ZapWell is for a person reading and writing their
-  own chats by hand. It will not have bots, an MCP server, or any API,
+- No automation by default. ZapWell is for a person reading and writing
+  their own chats by hand. It will not have bots, a server, or any API,
   command-line, plugin or scripting interface that reads, exports or sends
-  messages for another program, nor scheduled, bulk or automatic replies.
-  WhatsApp's terms forbid automated use, and it bans accounts for it, so such
-  a feature would put every user's account at risk. Opening a chat from a
-  link or `zapwell <number>`, which only shows the chat to the person, is
-  not automation.
+  messages for another program, nor scheduled or bulk replies. The one
+  exception is the personal assistant: the reader may enable it per
+  conversation to draft or send replies. It is off by default, has a global
+  pause, a cooldown and an hourly limit, and nothing outside ZapWell can
+  drive it. WhatsApp's terms forbid automated use and it bans accounts for
+  it, so the interface warns before automatic sending is enabled. Opening a
+  chat from a link or `zapwell <number>`, which only shows the chat to the
+  person, is not automation.
 - Do not copy dependency source into this repository. For a dependency fix,
   use a fork under `github.com/crmne/` pinned to a commit and contribute the
   fix upstream; egui, winit and rodio already come from such

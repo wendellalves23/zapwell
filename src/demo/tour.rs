@@ -1734,6 +1734,7 @@ mod tests {
     fn receipts_and_typing_sit_in_settings_privacy() {
         let mut app = super::super::tests::app();
         app.page = Page::Settings;
+        app.settings_tab = crate::ui::settings::SettingsTab::Privacy;
         // The section headings are translated, so pin the interface language
         // rather than reading whatever this machine is set to.
         app.settings.interface_language = Some(crate::i18n::Locale::English);

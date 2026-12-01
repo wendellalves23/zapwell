@@ -72,6 +72,14 @@ pub struct AiPersonaStatus {
     pub truncated: bool,
 }
 
+/// A persona document written from a chat, waiting for review. Memory only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiPersonaPreview {
+    pub markdown: String,
+    pub chat: ChatId,
+    pub chars: usize,
+}
+
 /// What a direct provider's keyring job found or saved. Tagged with the
 /// provider, so a key read while another was chosen changes nothing.
 enum DirectKeyEvent {
@@ -120,6 +128,13 @@ enum PersonaEvent {
     },
     /// A document was picked for `scope` and read in the same job.
     Imported {
+        account_id: AccountId,
+        scope: AiPersonaScope,
+        path: PathBuf,
+        result: Result<crate::ai::persona::LoadedPersona, String>,
+    },
+    /// A generated persona was written to `path` and read back.
+    SavedDraft {
         account_id: AccountId,
         scope: AiPersonaScope,
         path: PathBuf,
@@ -857,6 +872,18 @@ pub struct App {
     pub ai_persona_error: Option<String>,
     /// A one-off note about the last persona export or clear.
     pub ai_persona_message: Option<String>,
+    /// A persona generated from the open conversation, editable before it is
+    /// saved or discarded.
+    pub ai_persona_draft: Option<AiPersonaPreview>,
+    /// The persona request under way, and the account that asked.
+    pub ai_persona_request: Option<(u64, AccountId)>,
+    /// Whether the block's job is writing a generated persona, so its spinner
+    /// says so instead of reading the document.
+    pub ai_persona_saving: bool,
+    /// The rule being typed in Settings, before it is added.
+    pub ai_rule_draft: String,
+    /// Why the last rule was not added, shown under the list.
+    pub ai_rule_message: Option<String>,
     /// The direct key job's answer.
     ai_direct_key_rx: Option<std::sync::mpsc::Receiver<DirectKeyEvent>>,
     /// The persona job's answer.
@@ -1070,6 +1097,8 @@ pub struct App {
     /// What the Settings page is filtered by.
     pub settings_search: String,
     pub focus_settings_search: bool,
+    /// The Settings tab on screen.
+    pub settings_tab: crate::ui::settings::SettingsTab,
     pub quit_requested: bool,
     pub window_focused: bool,
     /// A notification went out this frame: highlight the taskbar entry of a
@@ -1143,6 +1172,10 @@ pub struct App {
     dock: Option<fastframe_tray::Dock>,
     /// The unread level the tray icon shows (`util::tray_badge_level`).
     tray_badge: u32,
+    /// What the tray's unread section shows, as the menu was last written:
+    /// the clicks of the next frame resolve against this, not against a list
+    /// the frame has not drawn yet.
+    tray_unread: TrayUnread,
     /// A new window asks for the focus with its first frame.
     wants_focus: bool,
     /// When the wheel last switched account.
@@ -1513,6 +1546,132 @@ const TRAY_SHOW: &str = "show";
 const TRAY_LOCK: &str = "lock";
 const TRAY_QUIT: &str = "quit";
 
+/// The tray menu's unread chats sit above Show and Quit. Their ids are fixed
+/// and static because [`fastframe_tray::Event::Menu`] carries `&'static str`;
+/// the entries are hidden and rewritten in place as chats come and go.
+const TRAY_UNREAD_SLOTS: usize = 6;
+const TRAY_UNREAD_IDS: [&str; TRAY_UNREAD_SLOTS] = [
+    "unread-0", "unread-1", "unread-2", "unread-3", "unread-4", "unread-5",
+];
+/// Lists the remaining unread chats on the Unread chip.
+const TRAY_MORE: &str = "unread-more";
+/// One disabled line that stands in for every name while the app lock is on
+/// or notification content is off.
+const TRAY_PRIVATE: &str = "unread-hidden";
+/// The longest a chat name may be in the menu, an ellipsis included.
+const TRAY_LABEL_MAX: usize = 48;
+
+/// One unread chat the tray menu shows, and what its click resolves to. The
+/// account and chat are the ones the entry was written for; a click that no
+/// longer finds them opens nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TraySlot {
+    account: AccountId,
+    chat: ChatId,
+    label: String,
+}
+
+/// What the tray's unread section shows: up to [`TRAY_UNREAD_SLOTS`] chats
+/// newest first, whether more remain, or the one private line instead.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TrayUnread {
+    slots: [Option<TraySlot>; TRAY_UNREAD_SLOTS],
+    more: bool,
+    hidden: bool,
+}
+
+/// One change to the tray menu the app has not made yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TrayChange {
+    Label(&'static str, String),
+    Visible(&'static str, bool),
+}
+
+/// What the tray menu must change to show `next` after `current`: hidden
+/// before renamed or replaced, and only what differs. Hiding a slot first
+/// keeps a click from landing on a name the menu no longer means, and the
+/// private line goes up only once every name is gone.
+fn tray_unread_step(current: &TrayUnread, next: &TrayUnread) -> Vec<TrayChange> {
+    let replaced = |index: usize| match (&current.slots[index], &next.slots[index]) {
+        (Some(old), Some(new)) => old.account != new.account || old.chat != new.chat,
+        (Some(_), None) | (None, Some(_)) => true,
+        (None, None) => false,
+    };
+    let mut changes = Vec::new();
+    for index in 0..TRAY_UNREAD_SLOTS {
+        if current.slots[index].is_some() && replaced(index) {
+            changes.push(TrayChange::Visible(TRAY_UNREAD_IDS[index], false));
+        }
+    }
+    if current.more && !next.more {
+        changes.push(TrayChange::Visible(TRAY_MORE, false));
+    }
+    if current.hidden && !next.hidden {
+        changes.push(TrayChange::Visible(TRAY_PRIVATE, false));
+    }
+    for index in 0..TRAY_UNREAD_SLOTS {
+        let Some(slot) = &next.slots[index] else {
+            continue;
+        };
+        let same_label = current.slots[index]
+            .as_ref()
+            .is_some_and(|old| old.label == slot.label);
+        if !same_label {
+            changes.push(TrayChange::Label(
+                TRAY_UNREAD_IDS[index],
+                slot.label.clone(),
+            ));
+        }
+    }
+    for index in 0..TRAY_UNREAD_SLOTS {
+        if next.slots[index].is_some() && (current.slots[index].is_none() || replaced(index)) {
+            changes.push(TrayChange::Visible(TRAY_UNREAD_IDS[index], true));
+        }
+    }
+    if !current.more && next.more {
+        changes.push(TrayChange::Visible(TRAY_MORE, true));
+    }
+    if next.hidden && !current.hidden {
+        changes.push(TrayChange::Visible(TRAY_PRIVATE, true));
+    }
+    changes
+}
+
+/// The index of the tray's unread entry `id`, when it is one of them.
+fn tray_unread_index(id: &str) -> Option<usize> {
+    TRAY_UNREAD_IDS.iter().position(|known| *known == id)
+}
+
+/// `name` as a tray entry: control characters and runs of whitespace become
+/// single spaces, and a name longer than [`TRAY_LABEL_MAX`] characters ends in
+/// an ellipsis. Windows reads `&` as a mnemonic marker, so it is doubled
+/// there; other platforms show it as typed.
+fn tray_label(name: &str) -> String {
+    tray_label_with(name, cfg!(windows))
+}
+
+fn tray_label_with(name: &str, mnemonics: bool) -> String {
+    let spaced: String = name
+        .chars()
+        .map(|character| {
+            if character.is_control() || crate::safety::disguises(character) {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let mut label = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    if label.chars().count() > TRAY_LABEL_MAX {
+        label = label.chars().take(TRAY_LABEL_MAX - 1).collect();
+        label.push('…');
+    }
+    if mnemonics {
+        label = label.replace('&', "&&");
+    }
+    label
+}
+
 /// Whether the tray's `Event::Show` is a click on the tray icon, which should
 /// toggle the window as Linux's left click does. Windows only: on macOS it is
 /// a Dock click, which only ever shows it.
@@ -1541,14 +1700,38 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
     })
 }
 
-/// The tray item: ZapWell's icon, and a menu to show or hide the window,
-/// to lock it while an app lock password is set, and to quit. The title and
-/// the menu never name a chat, so they are safe while locked.
+/// The tray item: ZapWell's icon, and a menu of the newest unread chats, to
+/// show or hide the window, to lock it while an app lock password is set, and
+/// to quit.
+///
+/// The unread section comes first: the private line, [`TRAY_UNREAD_SLOTS`]
+/// hidden entries and "More unread chats", none of them shown until
+/// `App::sync_tray_unread` writes them. No separator surrounds it, since a
+/// separator cannot be hidden and would leave a line above an empty section.
 ///
 /// "Lock ZapWell" is always in the menu, hidden without a password;
 /// `App::sync_tray` shows or hides it as the password is set or removed.
-fn tray_config(lockable: bool) -> fastframe_tray::Config {
+fn tray_config(lockable: bool, locale: Locale) -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
+    let mut menu = Vec::with_capacity(TRAY_UNREAD_SLOTS + 5);
+    menu.push(
+        MenuItem::action(TRAY_PRIVATE, crate::notify::hidden_line(locale))
+            .visible(false)
+            .enabled(false),
+    );
+    for id in TRAY_UNREAD_IDS {
+        menu.push(MenuItem::action(id, "").visible(false));
+    }
+    menu.push(
+        MenuItem::action(TRAY_MORE, crate::i18n::gettext(locale, "More unread chats"))
+            .visible(false),
+    );
+    menu.extend([
+        MenuItem::action(TRAY_SHOW, "Show or hide ZapWell"),
+        MenuItem::action(TRAY_LOCK, "Lock ZapWell").visible(lockable),
+        MenuItem::Separator,
+        MenuItem::action(TRAY_QUIT, "Quit"),
+    ]);
     fastframe_tray::Config {
         id: "zapwell",
         title: "ZapWell".into(),
@@ -1557,12 +1740,7 @@ fn tray_config(lockable: bool) -> fastframe_tray::Config {
         // The icon changes with the unread count, which a host that has the
         // installed icon's name would draw instead.
         themed_icon: false,
-        menu: vec![
-            MenuItem::action(TRAY_SHOW, "Show or hide ZapWell"),
-            MenuItem::action(TRAY_LOCK, "Lock ZapWell").visible(lockable),
-            MenuItem::Separator,
-            MenuItem::action(TRAY_QUIT, "Quit"),
-        ],
+        menu,
     }
 }
 
@@ -1951,6 +2129,11 @@ impl App {
             ai_persona_loading: false,
             ai_persona_error: None,
             ai_persona_message: None,
+            ai_persona_draft: None,
+            ai_persona_request: None,
+            ai_persona_saving: false,
+            ai_rule_draft: String::new(),
+            ai_rule_message: None,
             ai_direct_key_rx: None,
             ai_persona_rx: None,
             ai_assist_apply: None,
@@ -2044,6 +2227,7 @@ impl App {
             focus_search: false,
             settings_search: String::new(),
             focus_settings_search: false,
+            settings_tab: crate::ui::settings::SettingsTab::General,
             quit_requested: false,
             window_focused: false,
             wants_attention: false,
@@ -2075,6 +2259,7 @@ impl App {
             tray_failed: false,
             dock: None,
             tray_badge: 0,
+            tray_unread: TrayUnread::default(),
             wants_focus: false,
             account_wheeled: None,
             tray_colour_checked: None,
@@ -2299,6 +2484,8 @@ impl App {
 
     /// Drops App-owned pointers into the previous account's chats and media.
     fn clear_account_ui(&mut self) {
+        // A persona preview and its request belong to the previous account.
+        self.dismiss_ai_persona();
         self.invalidate_composer_undo();
         self.gif_request = self.gif_request.wrapping_add(1);
         self.gif_query.clear();
@@ -2441,28 +2628,52 @@ impl App {
         self.nav_history.clear();
     }
 
-    /// Unlinks an account and, once its backend has stopped, deletes its
-    /// folders. The last account is only unlinked: the window always shows
-    /// one, even if it is waiting to be linked.
+    /// Unlinks an account and deletes its local folders. The worker deletes
+    /// the files and only then reports `AccountRemoved`, so the account stays
+    /// in the roster whenever anything could not go.
     fn remove_account(&mut self, id: AccountId) {
-        let Some(index) = self.accounts.iter().position(|account| account.id == id) else {
+        let Some(account) = self.accounts.iter().find(|account| account.id == id) else {
             return;
         };
-        if self.accounts.len() <= 1 {
-            self.accounts[index].backend.send(Command::Unlink);
-            return;
-        }
-        self.accounts[index].backend.send(Command::RemoveAccount);
+        account.backend.send(Command::RemoveAccount);
     }
 
     fn finish_removed(&mut self, index: usize) {
-        if self.accounts.len() <= 1 {
-            // Another removal got there first. Keep this one listed and
-            // linkable instead of leaving the window on a stopped backend.
-            self.accounts[index].backend.send(Command::Unlink);
+        if index >= self.accounts.len() {
             return;
         }
         let removing_active = index == self.active;
+        let last = self.accounts.len() == 1;
+        // The lock guarded the chats that just went with the last number.
+        if last {
+            self.forget_app_lock();
+            self.account_before_adding = None;
+        }
+        // The replacement account must be as live as the one being removed:
+        // a demo or test has no running worker to start one.
+        let live = self
+            .accounts
+            .iter()
+            .any(|account| !account.backend.is_offline());
+        let replacement = if last {
+            let id = AccountId(self.roster.next_id.to_string());
+            self.roster.next_id += 1;
+            let created = if live {
+                Account::spawn(&self.dirs, id, &self.settings, &self.waker)
+            } else {
+                Account::detached(&self.dirs, id, crate::settings::AccountSettings::default())
+                    .map(|(account, _)| account)
+            };
+            match created {
+                Ok(account) => Some(account),
+                Err(error) => {
+                    self.toast_error(format!("Could not start a fresh account: {error}"));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         if removing_active {
             self.park_composer();
             self.cancel_ai();
@@ -2479,29 +2690,28 @@ impl App {
         // The backend ends its call on the way out; the surface goes with it.
         let removed = self.accounts[index].id.clone();
         self.forget_call_of(&removed);
-        let dirs = self.accounts[index].dirs.clone();
-        // The key outlives the archive only by mistake: forget it once the
-        // archive is gone, never before.
-        let key = crate::archive::archive_key_identity(&dirs.archive_db()).ok();
-        let state_error = std::fs::remove_dir_all(&dirs.state).err();
-        let cache_error = std::fs::remove_dir_all(&dirs.cache)
-            .err()
-            .filter(|error| error.kind() != std::io::ErrorKind::NotFound);
-        if let Some(identity) = key
-            && !dirs.archive_db().exists()
-            && cfg!(not(test))
-            && let Err(error) = crate::archive::forget_archive_key(&identity)
-        {
-            log::warn!("could not delete a removed account's archive key: {error:#}");
-        }
+        self.notifications.clear_account(&removed);
         self.accounts.remove(index);
-        if index < self.active {
+        if let Some(account) = replacement {
+            account.backend.send(Command::SetDownloadFolder(
+                self.settings.download_folder.clone(),
+            ));
+            account.backend.send(Command::SetKeepChatsArchived(
+                self.settings.keep_chats_archived,
+            ));
+            account.backend.send(Command::SyncAutoReplyPaused {
+                paused: self.settings.ai.auto_reply_paused,
+                sync: None,
+            });
+            self.accounts.push(account);
+            self.active = 0;
+        } else if index < self.active {
             self.active -= 1;
         } else if self.active >= self.accounts.len() {
             self.active = self.accounts.len() - 1;
         }
         if removing_active {
-            self.adding_account = false;
+            self.adding_account = last;
             self.reload_ai_persona();
             self.restore_composer();
             self.page = Page::Chats;
@@ -2510,11 +2720,6 @@ impl App {
         }
         self.save_roster();
         self.report_presence();
-        if let Some(error) = state_error.or(cache_error) {
-            let message =
-                crate::i18n::gettext(self.locale, "Could not delete the removed account's files");
-            self.toast_error(format!("{message}: {error}"));
-        }
     }
 
     /// Updates the linked app while no window exists.
@@ -2626,8 +2831,10 @@ impl App {
         }
     }
 
+    /// Reads the tray's own events. The menu is written by `sync_tray` at the
+    /// end of the frame, so a click here resolves against the labels the
+    /// person actually saw, never against a list this frame has not drawn.
     fn handle_tray(&mut self) {
-        self.sync_tray();
         let hidden = self.window_hidden;
         // A Dock click on macOS only ever shows the window.
         if let Some(dock) = &self.dock {
@@ -2642,13 +2849,63 @@ impl App {
             return;
         };
         for event in events {
-            let action = if TRAY_CLICK_TOGGLES && event == fastframe_tray::Event::Show {
-                self.tray_click(Instant::now())
+            if TRAY_CLICK_TOGGLES && event == fastframe_tray::Event::Show {
+                let action = self.tray_click(Instant::now());
+                self.actions.extend(action);
             } else {
-                tray_action(event, hidden)
-            };
-            self.actions.extend(action);
+                self.handle_tray_event(event, hidden);
+            }
         }
+    }
+
+    /// What one tray event asks for. An unread entry opens the chat its slot
+    /// was written for, "More unread chats" opens the Unread list, and the
+    /// private line is a status line that does nothing.
+    fn handle_tray_event(&mut self, event: fastframe_tray::Event, window_hidden: bool) {
+        use fastframe_tray::Event;
+        if let Event::Menu(id) = event
+            && let Some(index) = tray_unread_index(id)
+        {
+            let actions = self.tray_unread_click(index).unwrap_or_default();
+            self.actions.extend(actions);
+            return;
+        }
+        match event {
+            Event::Menu(TRAY_MORE) => self.actions.push(Action::OpenUnreadChats),
+            Event::Menu(TRAY_PRIVATE) => {}
+            _ => {
+                let action = tray_action(event, window_hidden);
+                self.actions.extend(action);
+            }
+        }
+    }
+
+    /// What a click on the tray's unread entry `index` asks for: the account
+    /// and chat its slot was written for. A click opens nothing while the
+    /// names are hidden, when the slot is empty, or when the account or chat
+    /// has gone, no longer notifies, or is locked.
+    fn tray_unread_click(&self, index: usize) -> Option<Vec<Action>> {
+        if self.tray_names_hidden() {
+            return None;
+        }
+        let slot = self.tray_unread.slots.get(index)?.as_ref()?;
+        let account_index = self
+            .accounts
+            .iter()
+            .position(|account| account.id == slot.account)?;
+        let account = &self.accounts[account_index];
+        if !account.settings.notifications {
+            return None;
+        }
+        let chat = account.chats.iter().find(|chat| chat.id == slot.chat)?;
+        if chat.locked {
+            return None;
+        }
+        Some(vec![
+            Action::SwitchAccount(slot.account.clone()),
+            Action::OpenChat(slot.chat.clone()),
+            Action::ShowWindow,
+        ])
     }
 
     /// What a click on the Windows tray icon asks for: hide the window when
@@ -2702,12 +2959,111 @@ impl App {
         }
         let waker = self.waker.clone();
         self.tray =
-            fastframe_tray::Tray::spawn(tray_config(self.tray_lockable), move || waker.wake());
+            fastframe_tray::Tray::spawn(tray_config(self.tray_lockable, self.locale), move || {
+                waker.wake()
+            });
         // No session bus, say: asked again only if the setting is turned
         // back on, not on every frame.
         self.tray_failed = self.tray.is_none();
         self.tray_badge = 0;
+        // A new menu starts with every unread entry hidden (`tray_config`),
+        // so the snapshot starts empty and the next sync fills it.
+        self.tray_unread = TrayUnread::default();
         self.tray_colour_checked = None;
+    }
+
+    /// Whether the tray names chats at all: never behind the app lock, and
+    /// not while notifications carry no content. One disabled line stands in
+    /// for every name then.
+    fn tray_names_hidden(&self) -> bool {
+        self.app_lock.is_locked() || !self.settings.notification_content
+    }
+
+    /// The unread chats the tray may name, across the accounts that notify,
+    /// newest first. The account's index and the chat id break a tie on the
+    /// time, so the order never depends on how the list was built.
+    fn unread_tray_chats(&self, now: i64) -> Vec<(usize, &Chat)> {
+        let mut chats: Vec<(usize, &Chat)> = self
+            .accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, account)| account.settings.notifications)
+            .flat_map(|(index, account)| {
+                account
+                    .chats
+                    .iter()
+                    .filter(move |chat| chat.counts_unread(now))
+                    .map(move |chat| (index, chat))
+            })
+            .collect();
+        chats.sort_by(|(left_account, left), (right_account, right)| {
+            right
+                .last_activity
+                .cmp(&left.last_activity)
+                .then_with(|| left_account.cmp(right_account))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        chats
+    }
+
+    /// The name the tray shows for a chat. Only the account on screen knows
+    /// its contacts, so another account's chat goes by the name the phone
+    /// gave it, never by a contact this account happens to share.
+    fn tray_chat_label(&self, account_index: usize, chat: &Chat) -> String {
+        let name = if account_index == self.active {
+            self.chat_title(chat)
+        } else {
+            chat.name.clone()
+        };
+        let label = tray_label(&name);
+        if label.is_empty() {
+            crate::i18n::gettext(self.locale, "Chat").into_owned()
+        } else {
+            label
+        }
+    }
+
+    /// What the tray's unread section should show now: the newest
+    /// [`TRAY_UNREAD_SLOTS`] chats, whether more remain, or the one private
+    /// line while the names must stay hidden.
+    fn tray_unread_view(&self, now: i64) -> TrayUnread {
+        if self.tray_names_hidden() {
+            return TrayUnread {
+                hidden: true,
+                ..TrayUnread::default()
+            };
+        }
+        let chats = self.unread_tray_chats(now);
+        let mut view = TrayUnread::default();
+        for (index, (account_index, chat)) in chats.iter().take(TRAY_UNREAD_SLOTS).enumerate() {
+            view.slots[index] = Some(TraySlot {
+                account: self.accounts[*account_index].id.clone(),
+                chat: chat.id.clone(),
+                label: self.tray_chat_label(*account_index, chat),
+            });
+        }
+        view.more = chats.len() > TRAY_UNREAD_SLOTS;
+        view
+    }
+
+    /// Writes the unread names into the menu, and only what changed. The
+    /// snapshot moves with the menu, so the next frame's clicks resolve to
+    /// exactly what this one showed.
+    fn sync_tray_unread(&mut self, now: i64) {
+        let view = self.tray_unread_view(now);
+        if view == self.tray_unread {
+            return;
+        }
+        let changes = tray_unread_step(&self.tray_unread, &view);
+        if let Some(tray) = &mut self.tray {
+            for change in changes {
+                match change {
+                    TrayChange::Label(id, label) => tray.set_label(id, label),
+                    TrayChange::Visible(id, visible) => tray.set_visible(id, visible),
+                }
+            }
+        }
+        self.tray_unread = view;
     }
 
     /// Offers "Lock ZapWell" in the tray exactly while an app lock password
@@ -2741,6 +3097,9 @@ impl App {
             tray.set_icon(icon, Some(template));
             self.tray_badge = level;
         }
+        // Written last, so a new window this frame already has the menu the
+        // next click resolves against.
+        self.sync_tray_unread(crate::util::now());
     }
 
     /// Keeps the tray icon monochrome against the panel, as the macOS menu
@@ -4224,6 +4583,62 @@ impl App {
                         self.ai_error = Some(error.to_string());
                         self.ai_popup_open = self.open_chat.is_some();
                         self.ai_popup_chat = self.open_chat.clone();
+                    }
+                }
+            }
+            Event::AiPersonaDraft {
+                request_id,
+                chat,
+                result,
+            } => {
+                let Some((stored_id, account)) = self.ai_persona_request.as_ref() else {
+                    return;
+                };
+                if *stored_id != request_id {
+                    return;
+                }
+                let account = account.clone();
+                self.ai_persona_request = None;
+                if self.app_lock.is_locked()
+                    || self.events_hidden
+                    || !self.settings.ai.enabled
+                    || self.ai_connection_mode() != crate::settings::AiConnectionMode::Direct
+                    || account != self.account().id
+                {
+                    return;
+                }
+                // The chat may have been locked after the request left. Its
+                // contents were read already, but the answer is not shown.
+                if self.chat(&chat).is_some_and(|chat| chat.locked) {
+                    self.ai_persona_error = Some(crate::ai::AiError::ChatLocked.to_string());
+                    return;
+                }
+                match result {
+                    Ok(text) => {
+                        let markdown = crate::ai::persona::from_model(&text);
+                        if markdown.is_empty() {
+                            self.ai_persona_error =
+                                Some(crate::ai::AiError::InvalidResponse.to_string());
+                            return;
+                        }
+                        self.ai_persona_draft = Some(AiPersonaPreview {
+                            chars: markdown.chars().count(),
+                            markdown,
+                            chat,
+                        });
+                        self.ai_persona_error = None;
+                        self.ai_persona_message = None;
+                    }
+                    Err(error) => {
+                        self.ai_persona_error = Some(if error == crate::ai::AiError::MissingChat {
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Não há mensagens suas de texto nesta conversa para gerar a personalidade.",
+                            )
+                            .into_owned()
+                        } else {
+                            error.to_string()
+                        });
                     }
                 }
             }
@@ -5756,6 +6171,18 @@ impl App {
                 self.draft_mentions.clear();
                 self.attachment_drafts.clear();
                 if live {
+                    // The assistant's pending request, preview, panel,
+                    // persona draft and accept state belonged to the account
+                    // that just left.
+                    self.cancel_ai();
+                    self.dismiss_ai_reply();
+                    self.reset_ai_panel();
+                    self.reset_ai_models();
+                    self.reset_ai_detection();
+                    self.dismiss_ai_persona();
+                    self.ai_assist_apply = None;
+                    self.ai_popup_open = false;
+                    self.ai_popup_chat = None;
                     self.pending.clear();
                     self.pending_view_once = false;
                     self.reply_to = None;
@@ -8109,6 +8536,20 @@ impl App {
                     Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
                     None => self.open_chat(id),
                 }
+            }
+            Action::OpenUnreadChats => {
+                // The list first, so the window has something to show, then
+                // the filter the tray's last line names.
+                self.sidebar_visible = true;
+                self.show_starred = false;
+                self.page = Page::Chats;
+                self.apply(Action::SetChatFilter(ChatFilter::Unread), ctx);
+                self.apply(Action::ShowWindow, ctx);
+            }
+            Action::OpenAssistantSettings => {
+                self.settings_tab = crate::ui::settings::SettingsTab::Assistant;
+                self.settings_search.clear();
+                self.apply(Action::Open(Page::Settings), ctx);
             }
             // Applied by `apply_call_action` before anything else.
             Action::StartCall(_)
@@ -11169,6 +11610,9 @@ impl App {
         self.tick_audio(ctx);
         self.tick_video(ctx);
         self.apply_actions(ctx);
+        // The menu is written after the actions, so a click next frame
+        // resolves against the names this frame shows.
+        self.sync_tray();
         self.sync_chat_export_permission();
         self.sync_prefetch();
         self.hold_media();
@@ -11322,6 +11766,7 @@ impl App {
         self.reset_ai_panel();
         self.reset_ai_models();
         self.dismiss_ai_reply();
+        self.dismiss_ai_persona();
         self.ai_token_draft.clear();
         self.ai_token_status = None;
         self.ai_slug_hint = false;
@@ -12346,6 +12791,8 @@ impl App {
                 .clone()
                 .filter(|model| !model.trim().is_empty()),
             context_limit: self.settings.ai.context_limit.clamp(5, 100),
+            context_chars: self.settings.ai.effective_context_chars() as u32,
+            rules: self.settings.ai.effective_rules(),
             timeout_secs: self.settings.ai.timeout_secs,
         })
     }
@@ -12371,6 +12818,7 @@ impl App {
         self.mark_settings_dirty();
         self.cancel_ai();
         self.dismiss_ai_reply();
+        self.dismiss_ai_persona();
         self.reset_ai_models();
         self.reset_ai_panel();
         self.reset_ai_detection();
@@ -12394,6 +12842,7 @@ impl App {
         self.mark_settings_dirty();
         self.cancel_ai();
         self.dismiss_ai_reply();
+        self.cancel_ai_persona();
         self.reset_ai_models();
         self.reset_ai_panel();
         self.reset_ai_direct_key();
@@ -12497,8 +12946,11 @@ impl App {
                         api_key,
                         model,
                         persona_path: self.ai_persona_path(),
+                        rules: self.settings.ai.effective_rules(),
                         context_limit: self.settings.ai.context_limit.clamp(5, 100),
+                        context_chars: self.settings.ai.effective_context_chars() as u32,
                         timeout_secs: self.settings.ai.timeout_secs.clamp(15, 600),
+                        cli_dir: Some(self.account().dirs.ai_cli_dir()),
                         audio,
                     },
                 ))
@@ -13496,6 +13948,55 @@ impl App {
             Some(crate::i18n::gettext(self.locale, "Personalidade removida.").into_owned());
     }
 
+    /// Adopts a persona file that was read or written for `account_id` and
+    /// `scope`, showing it when that account is on screen. Returns whether it
+    /// was.
+    fn accept_persona_file(
+        &mut self,
+        account_id: &AccountId,
+        scope: AiPersonaScope,
+        path: PathBuf,
+        persona: crate::ai::persona::LoadedPersona,
+    ) -> bool {
+        let active = *account_id == self.account().id;
+        if active {
+            self.ai_persona_loaded = true;
+        }
+        let Some(stored) = path.to_str().map(str::to_owned) else {
+            if active {
+                self.ai_persona_error = Some(
+                    crate::i18n::gettext(self.locale, "O caminho escolhido não pôde ser salvo.")
+                        .into_owned(),
+                );
+            }
+            return false;
+        };
+        // The account that asked owns this document, even if it is no longer
+        // the one on screen (or was removed).
+        self.store_ai_persona_path_for(account_id, scope, Some(stored));
+        if !active {
+            return false;
+        }
+        let crate::ai::persona::LoadedPersona {
+            path: loaded_path,
+            char_count,
+            truncated,
+            ..
+        } = persona;
+        if self.ai_persona_path().as_deref() == Some(path.as_path()) {
+            self.ai_persona_status = Some(AiPersonaStatus {
+                path: loaded_path,
+                char_count,
+                truncated,
+            });
+        } else {
+            // Another scope's document is in use; show that one.
+            self.reload_ai_persona();
+        }
+        self.ai_persona_error = None;
+        true
+    }
+
     fn poll_ai_persona(&mut self) {
         let Some(receiver) = self.ai_persona_rx.as_ref() else {
             return;
@@ -13510,6 +14011,7 @@ impl App {
         };
         self.ai_persona_rx = None;
         self.ai_persona_loading = false;
+        self.ai_persona_saving = false;
         match event {
             PersonaEvent::Loaded {
                 account_id,
@@ -13607,36 +14109,39 @@ impl App {
                 }
                 match result {
                     Ok(persona) => {
-                        let Some(stored) = path.to_str().map(str::to_owned) else {
-                            if active {
-                                self.ai_persona_error = Some(
-                                    crate::i18n::gettext(
-                                        self.locale,
-                                        "O caminho escolhido não pôde ser salvo.",
-                                    )
-                                    .into_owned(),
-                                );
-                            }
-                            return;
-                        };
-                        // The account that asked owns this document, even if
-                        // it is no longer the one on screen (or was removed).
-                        self.store_ai_persona_path_for(&account_id, scope, Some(stored));
-                        if !active {
-                            return;
+                        if self.accept_persona_file(&account_id, scope, path, persona) {
+                            self.ai_persona_message = None;
                         }
-                        if self.ai_persona_path().as_deref() == Some(path.as_path()) {
-                            self.ai_persona_status = Some(AiPersonaStatus {
-                                path: persona.path,
-                                char_count: persona.char_count,
-                                truncated: persona.truncated,
-                            });
-                        } else {
-                            // Another scope's document is in use; show that one.
-                            self.reload_ai_persona();
+                    }
+                    Err(error) => {
+                        if active {
+                            self.ai_persona_error = Some(error);
                         }
-                        self.ai_persona_error = None;
-                        self.ai_persona_message = None;
+                    }
+                }
+            }
+            PersonaEvent::SavedDraft {
+                account_id,
+                scope,
+                path,
+                result,
+            } => {
+                let active = account_id == self.account().id;
+                if active {
+                    self.ai_persona_loaded = true;
+                }
+                match result {
+                    Ok(persona) => {
+                        let message = crate::i18n::gettext(
+                            self.locale,
+                            "Personalidade salva em {path} ({count} caracteres).",
+                        )
+                        .replace("{path}", &path.display().to_string())
+                        .replace("{count}", &persona.char_count.to_string());
+                        if self.accept_persona_file(&account_id, scope, path, persona) {
+                            self.ai_persona_message = Some(message);
+                            self.ai_persona_draft = None;
+                        }
                     }
                     Err(error) => {
                         if active {
@@ -13952,7 +14457,6 @@ impl App {
             request_id,
             mode,
             text,
-            chat,
             config,
         });
     }
@@ -14009,6 +14513,165 @@ impl App {
         self.ai_replace_confirm = false;
     }
 
+    /// Asks the direct provider to write a persona from the open
+    /// conversation's own messages. Only an explicit click reaches here; the
+    /// worker reads nothing until it does.
+    pub fn request_ai_persona(&mut self) {
+        if self.app_lock.is_locked() || self.ai_persona_request.is_some() || self.ai_persona_loading
+        {
+            return;
+        }
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+        if !self.settings.ai.enabled {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Ative o assistente de IA em Configurações > IA para gerar a personalidade.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
+        if self.ai_connection_mode() != crate::settings::AiConnectionMode::Direct {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > IA.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
+        let Some(chat_id) = self.open_chat.clone() else {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Abra uma conversa individual antes de gerar a personalidade.",
+                )
+                .into_owned(),
+            );
+            return;
+        };
+        let Some(chat) = self.chat(&chat_id) else {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Abra uma conversa individual antes de gerar a personalidade.",
+                )
+                .into_owned(),
+            );
+            return;
+        };
+        if chat.kind != crate::model::ChatKind::Direct {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "A personalidade é gerada apenas de conversas individuais.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
+        if chat.locked {
+            self.ai_persona_error = Some(crate::ai::AiError::ChatLocked.to_string());
+            return;
+        }
+        let Some(config) = self.ai_backend_config() else {
+            self.ai_persona_error = Some(self.ai_missing_config_message());
+            return;
+        };
+        if !matches!(&config, crate::ai::AiBackendConfig::Direct(_)) {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > IA.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
+        let request_id = self.take_ai_request();
+        // A new generation replaces the previous preview once it answers, so
+        // no stale text can be saved while the request is in flight.
+        self.ai_persona_draft = None;
+        self.ai_persona_request = Some((request_id, self.account().id.clone()));
+        self.backend.send(Command::AiPersonaDraft {
+            request_id,
+            chat: chat_id,
+            config,
+        });
+    }
+
+    /// Stops waiting for a persona draft. A preview already shown stays until
+    /// the reader saves or discards it.
+    pub fn cancel_ai_persona(&mut self) {
+        if let Some((request_id, _account)) = self.ai_persona_request.take() {
+            self.backend.send(Command::AiCancel { request_id });
+        }
+    }
+
+    /// Cancels a persona request and forgets the preview with it.
+    pub fn dismiss_ai_persona(&mut self) {
+        self.cancel_ai_persona();
+        self.ai_persona_draft = None;
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+    }
+
+    /// Saves the edited preview through the same file dialog and writer as
+    /// the persona template, then adopts the file in the block's scope.
+    pub fn save_ai_persona_draft(&mut self) {
+        if self.ai_persona_loading || self.ai_persona_request.is_some() {
+            return;
+        }
+        if !self.settings.ai.enabled
+            || self.ai_connection_mode() != crate::settings::AiConnectionMode::Direct
+        {
+            return;
+        }
+        let Some(draft) = self.ai_persona_draft.clone() else {
+            return;
+        };
+        if draft.markdown.trim().is_empty() {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(self.locale, "A prévia está vazia; não há o que salvar.")
+                    .into_owned(),
+            );
+            return;
+        }
+        let scope = self.ai_persona_target;
+        let account_id = self.account().id.clone();
+        self.ai_persona_loading = true;
+        self.ai_persona_saving = true;
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+        self.ai_persona_rx = Some(Self::spawn_persona_job(
+            move || {
+                let Some(mut path) = rfd::FileDialog::new()
+                    .set_title("Salvar personalidade gerada")
+                    .set_file_name(crate::ai::persona::DEFAULT_GENERATED_FILENAME)
+                    .add_filter("Markdown", &["md", "markdown"])
+                    .save_file()
+                else {
+                    return PersonaEvent::Cancelled;
+                };
+                if path.extension().is_none() {
+                    path.set_extension("md");
+                }
+                let result = crate::ai::persona::save_generated(&path, &draft.markdown)
+                    .map_err(|error| format!("{error:#}"));
+                PersonaEvent::SavedDraft {
+                    account_id,
+                    scope,
+                    path,
+                    result,
+                }
+            },
+            self.waker.clone(),
+        ));
+    }
+
     /// The panel connection that keeps this account's auto-reply rules, when
     /// the account mirrors them there and the panel says it can.
     fn auto_reply_sync_config(&self) -> Option<crate::ai::AiConfig> {
@@ -14056,6 +14719,8 @@ impl App {
                 .clone()
                 .filter(|model| !model.trim().is_empty()),
             context_limit: self.settings.ai.context_limit.clamp(5, 100),
+            context_chars: self.settings.ai.effective_context_chars() as u32,
+            rules: self.settings.ai.effective_rules(),
             timeout_secs: self.settings.ai.timeout_secs,
         })
     }
@@ -14134,6 +14799,12 @@ impl App {
         let Some(config) = self.ai_backend_config() else {
             return;
         };
+        // A command-line provider keeps its own history and is never trusted
+        // with an automatic send. Refuse before the guard is asked, so no
+        // conversation is read and no draft is written.
+        if config.is_cli() {
+            return;
+        }
         let now = Instant::now();
         let age_secs = crate::util::now().saturating_sub(timestamp).max(0);
         let input = crate::ai::auto_reply::AutoReplyInput {
@@ -15725,6 +16396,337 @@ mod tests {
         assert!(app.ai_error.is_some());
     }
 
+    /// A headless app with the direct mode ready and one open individual chat,
+    /// for the persona generation tests.
+    fn direct_persona_app(
+        directory: &std::path::Path,
+        chat_name: &str,
+    ) -> (App, ChatId, tokio::sync::mpsc::UnboundedReceiver<Command>) {
+        let (mut app, _) = App::headless(AppDirs::under(directory), Settings::default());
+        app.settings.ai.enabled = true;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.ai_direct_key = None;
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+        app.ai_direct_key_loaded = true;
+        let chat = "15550002222@s.whatsapp.net".to_owned();
+        app.chats
+            .push(Chat::new(chat.clone(), chat_name.to_owned()));
+        app.open_chat = Some(chat.clone());
+        let (backend, commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        (app, chat, commands)
+    }
+
+    fn persona_preview(chat: &str, markdown: &str) -> AiPersonaPreview {
+        AiPersonaPreview {
+            chat: chat.to_owned(),
+            chars: markdown.chars().count(),
+            markdown: markdown.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_persona_draft_reads_the_open_individual_chat() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, chat, mut commands) = direct_persona_app(directory.path(), "Ana");
+        app.request_ai_persona();
+        let (request_id, account) = app
+            .ai_persona_request
+            .as_ref()
+            .expect("the draft is in flight");
+        assert_eq!(account, &app.account().id);
+        match commands.try_recv() {
+            Ok(Command::AiPersonaDraft {
+                request_id: sent,
+                chat: asked,
+                config,
+            }) => {
+                assert_eq!(sent, *request_id);
+                assert_eq!(asked, chat);
+                assert!(matches!(
+                    config,
+                    crate::ai::AiBackendConfig::Direct(ref direct)
+                        if direct.provider == crate::settings::DirectProviderKind::Ollama
+                ));
+            }
+            other => panic!("the persona request was not sent: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_persona_draft_is_refused_for_a_group_or_a_locked_chat() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _chat, mut commands) = direct_persona_app(directory.path(), "Ana");
+
+        let group = "120363000000000000@g.us".to_owned();
+        app.chats.push(Chat::new(group.clone(), "Equipe".into()));
+        app.open_chat = Some(group);
+        app.request_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(commands.try_recv().is_err());
+        assert!(
+            app.ai_persona_error
+                .as_deref()
+                .is_some_and(|error| error.contains("conversas individuais"))
+        );
+
+        app.open_chat = Some(app.chats[0].id.clone());
+        app.chats[0].locked = true;
+        app.ai_persona_error = None;
+        app.request_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(commands.try_recv().is_err());
+        assert_eq!(
+            app.ai_persona_error,
+            Some(crate::ai::AiError::ChatLocked.to_string())
+        );
+    }
+
+    #[test]
+    fn a_persona_draft_is_refused_when_the_assistant_off_panel_or_unready() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _chat, mut commands) = direct_persona_app(directory.path(), "Ana");
+
+        app.settings.ai.enabled = false;
+        app.request_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(commands.try_recv().is_err());
+        assert!(
+            app.ai_persona_error
+                .as_deref()
+                .is_some_and(|error| error.contains("Ative o assistente"))
+        );
+
+        app.settings.ai.enabled = true;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        app.ai_persona_error = None;
+        app.request_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(commands.try_recv().is_err());
+        assert!(
+            app.ai_persona_error
+                .as_deref()
+                .is_some_and(|error| error.contains("IA Direta"))
+        );
+
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
+        app.ai_direct_key = None;
+        app.ai_direct_key_loaded = false;
+        app.ai_persona_error = None;
+        app.request_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(commands.try_recv().is_err());
+        assert!(app.ai_persona_error.is_some());
+
+        app.open_chat = None;
+        app.ai_persona_error = None;
+        app.request_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(commands.try_recv().is_err());
+        assert!(
+            app.ai_persona_error
+                .as_deref()
+                .is_some_and(|error| error.contains("Abra uma conversa"))
+        );
+    }
+
+    #[test]
+    fn a_persona_answer_needs_its_request_and_account_and_becomes_a_preview() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, chat, _commands) = direct_persona_app(directory.path(), "Ana");
+        let request_id = 77;
+        app.ai_persona_request = Some((request_id, app.account().id.clone()));
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id: request_id + 1,
+                chat: chat.clone(),
+                result: Ok("# Personalidade\nOutra".into()),
+            },
+            true,
+        );
+        assert!(app.ai_persona_draft.is_none(), "a stale id is ignored");
+        assert!(app.ai_persona_request.is_some());
+
+        let mut request = app.ai_persona_request.take().unwrap();
+        request.1 = AccountId::parse("999").unwrap();
+        app.ai_persona_request = Some(request);
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id,
+                chat: chat.clone(),
+                result: Ok("# Personalidade\nOutra".into()),
+            },
+            true,
+        );
+        assert!(app.ai_persona_draft.is_none(), "another account is dropped");
+        assert!(app.ai_persona_request.is_none());
+
+        app.ai_persona_request = Some((request_id, app.account().id.clone()));
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id,
+                chat: chat.clone(),
+                result: Ok("```markdown\n# Personalidade\nSou breve.\n```".into()),
+            },
+            true,
+        );
+        let preview = app.ai_persona_draft.clone().expect("the preview opened");
+        assert_eq!(preview.chat, chat);
+        assert_eq!(preview.markdown, "# Personalidade\nSou breve.");
+        assert_eq!(preview.chars, preview.markdown.chars().count());
+        assert!(app.ai_persona_request.is_none());
+    }
+
+    #[test]
+    fn a_persona_error_lands_in_its_status_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, chat, _commands) = direct_persona_app(directory.path(), "Ana");
+        app.ai_persona_request = Some((88, app.account().id.clone()));
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id: 88,
+                chat,
+                result: Err(crate::ai::AiError::MissingChat),
+            },
+            true,
+        );
+        assert!(app.ai_persona_draft.is_none());
+        assert!(app.ai_persona_request.is_none());
+        assert!(
+            app.ai_persona_error
+                .as_deref()
+                .is_some_and(|error| error.contains("Não há mensagens suas"))
+        );
+    }
+
+    #[test]
+    fn a_persona_preview_is_dropped_on_lock_a_switch_or_a_mode_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, chat, _commands) = direct_persona_app(directory.path(), "Ana");
+        app.ai_persona_draft = Some(persona_preview(&chat, "# Personalidade\nSou breve."));
+        app.ai_persona_request = Some((5, app.account().id.clone()));
+        app.settings.app_lock_hash = Some(crate::app_lock::verifier("secret"));
+        app.lock_app();
+        assert!(app.ai_persona_draft.is_none());
+        assert!(app.ai_persona_request.is_none());
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id: 5,
+                chat: chat.clone(),
+                result: Ok("# Personalidade\nAtrasada".into()),
+            },
+            true,
+        );
+        assert!(app.ai_persona_draft.is_none(), "a locked answer is dropped");
+        // Even a request stored before the lock is cleared and dropped.
+        app.ai_persona_request = Some((9, app.account().id.clone()));
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id: 9,
+                chat: chat.clone(),
+                result: Ok("# Personalidade\nDepois do bloqueio".into()),
+            },
+            true,
+        );
+        assert!(app.ai_persona_request.is_none());
+        assert!(app.ai_persona_draft.is_none());
+        drop(app);
+
+        let (mut app, _) = two_accounts(directory.path());
+        app.ai_persona_draft = Some(persona_preview(
+            "15550002222@s.whatsapp.net",
+            "# Personalidade",
+        ));
+        app.ai_persona_request = Some((6, app.account().id.clone()));
+        app.switch_account(&app.accounts[1].id.clone());
+        assert!(app.ai_persona_draft.is_none());
+        assert!(app.ai_persona_request.is_none());
+        app.apply_backend_event(
+            Event::AiPersonaDraft {
+                request_id: 6,
+                chat: "15550002222@s.whatsapp.net".into(),
+                result: Ok("# Personalidade\nDe outra conta".into()),
+            },
+            true,
+        );
+        assert!(
+            app.ai_persona_draft.is_none(),
+            "an answer for the previous account is dropped"
+        );
+
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.ai_persona_draft = Some(persona_preview(
+            "15550002222@s.whatsapp.net",
+            "# Personalidade",
+        ));
+        app.set_ai_connection_mode(crate::settings::AiConnectionMode::McpPanel);
+        assert!(app.ai_persona_draft.is_none());
+    }
+
+    #[test]
+    fn a_persona_preview_is_saved_into_the_chosen_scope_and_cleared() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, chat, _commands) = direct_persona_app(directory.path(), "Ana");
+        let path = directory
+            .path()
+            .join(crate::ai::persona::DEFAULT_GENERATED_FILENAME);
+        let content = "# Personalidade\nSou breve.".to_owned();
+        let char_count = content.chars().count();
+        let loaded = crate::ai::persona::LoadedPersona {
+            path: path.clone(),
+            content: content.clone(),
+            truncated: false,
+            char_count,
+        };
+        app.ai_persona_draft = Some(persona_preview(&chat, &content));
+        app.ai_persona_target = AiPersonaScope::Account;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.ai_persona_rx = Some(receiver);
+        app.ai_persona_loading = true;
+        app.ai_persona_saving = true;
+        sender
+            .send(PersonaEvent::SavedDraft {
+                account_id: app.account().id.clone(),
+                scope: AiPersonaScope::Account,
+                path: path.clone(),
+                result: Ok(loaded),
+            })
+            .unwrap();
+        app.poll_ai_persona();
+        assert!(app.ai_persona_draft.is_none());
+        assert_eq!(
+            app.account().settings.ai_persona_path.as_deref(),
+            path.to_str()
+        );
+        assert_eq!(
+            app.ai_persona_status
+                .as_ref()
+                .map(|status| status.char_count),
+            Some(char_count)
+        );
+        let message = app.ai_persona_message.as_deref().expect("a note");
+        assert!(message.contains(path.to_str().unwrap()), "{message}");
+        assert!(message.contains(&char_count.to_string()), "{message}");
+        assert!(!app.ai_persona_loading && !app.ai_persona_saving);
+    }
+
+    #[test]
+    fn discarding_a_persona_preview_cancels_its_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, chat, mut commands) = direct_persona_app(directory.path(), "Ana");
+        app.ai_persona_request = Some((91, app.account().id.clone()));
+        app.ai_persona_draft = Some(persona_preview(&chat, "# Personalidade"));
+        app.dismiss_ai_persona();
+        assert!(app.ai_persona_request.is_none());
+        assert!(app.ai_persona_draft.is_none());
+        match commands.try_recv() {
+            Ok(Command::AiCancel { request_id }) => assert_eq!(request_id, 91),
+            other => panic!("the request was not cancelled: {other:?}"),
+        }
+    }
+
     #[test]
     fn an_ai_reply_draft_opens_only_for_its_own_chat() {
         let directory = tempfile::tempdir().unwrap();
@@ -16229,6 +17231,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cli_provider_refuses_automatic_answers_before_they_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenCodeCli;
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::AutoSend),
+        );
+
+        app.evaluate_auto_reply(&chat, "cli", crate::util::now(), true);
+        assert!(
+            commands.try_recv().is_err(),
+            "no conversation may be read for a CLI provider"
+        );
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+    }
+
+    #[test]
     fn a_live_message_drafts_once_and_only_fills_an_empty_composer() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
@@ -16550,6 +17575,7 @@ mod tests {
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.settings.ai.enabled = true;
+        app.settings.ai.include_audio_transcripts = true;
         let chat = "audio@s.whatsapp.net".to_owned();
         let audio = |id: &str, timestamp: i64| {
             let mut row = message(&chat, id, timestamp);
@@ -17138,6 +18164,7 @@ mod tests {
         app.settings.ai.direct_model = Some("qwen3".into());
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
         app.ai_direct_key_loaded = true;
+        app.settings.ai.include_audio_transcripts = true;
         let crate::ai::AiBackendConfig::Direct(config) = app
             .ai_backend_config()
             .expect("a local provider needs no key")
@@ -17147,6 +18174,11 @@ mod tests {
         assert_eq!(config.base_url.as_deref(), Some("http://127.0.0.1:11434"));
         assert_eq!(config.model.as_deref(), Some("qwen3"));
         assert!(config.api_key.is_none(), "a local provider takes no key");
+        assert_eq!(
+            config.cli_dir,
+            Some(app.account().dirs.ai_cli_dir()),
+            "the run workspace follows the account"
+        );
 
         // A stale local address never follows the choice to a cloud provider.
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
@@ -17173,6 +18205,96 @@ mod tests {
         assert!(
             config.audio.is_none(),
             "turning audio transcripts off takes them out of the direct config"
+        );
+    }
+
+    #[test]
+    fn a_config_carries_the_effective_rules_and_clamped_budget_in_both_modes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.enabled = true;
+        app.settings.ai.account_slug = Some("casa".into());
+        app.settings.ai.rules = vec![
+            crate::settings::AiRule {
+                text: "Use estou, não tô.".into(),
+                enabled: true,
+            },
+            crate::settings::AiRule {
+                text: "Desligada".into(),
+                enabled: false,
+            },
+            crate::settings::AiRule {
+                text: "sem gírias".into(),
+                enabled: true,
+            },
+        ];
+        app.settings.ai.context_chars = 100_000;
+
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        let crate::ai::AiBackendConfig::Direct(config) = app
+            .ai_backend_config()
+            .expect("a local provider needs no key")
+        else {
+            panic!("the direct mode must build a direct config");
+        };
+        assert_eq!(config.rules, ["Use estou, não tô.", "sem gírias"]);
+        assert_eq!(
+            config.context_chars,
+            crate::settings::AI_CONTEXT_CHARS_MAX,
+            "a stored budget over the maximum travels clamped"
+        );
+
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+        app.ai_token_loaded = true;
+        let crate::ai::AiBackendConfig::McpPanel(config) = app
+            .ai_backend_config()
+            .expect("the panel token and account are known")
+        else {
+            panic!("the panel mode must build a panel config");
+        };
+        assert_eq!(config.rules, ["Use estou, não tô.", "sem gírias"]);
+        assert_eq!(config.context_chars, crate::settings::AI_CONTEXT_CHARS_MAX);
+    }
+
+    #[test]
+    fn rules_survive_a_mode_switch_and_disabled_rules_never_travel() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.enabled = true;
+        app.settings.ai.account_slug = Some("casa".into());
+        app.settings.ai.rules = vec![
+            crate::settings::AiRule {
+                text: "Use estou, não tô.".into(),
+                enabled: true,
+            },
+            crate::settings::AiRule {
+                text: "Uma regra desligada".into(),
+                enabled: false,
+            },
+        ];
+        app.set_ai_connection_mode(crate::settings::AiConnectionMode::Direct);
+        assert_eq!(app.settings.ai.rules.len(), 2);
+        app.set_ai_connection_mode(crate::settings::AiConnectionMode::McpPanel);
+        assert_eq!(
+            app.settings.ai.rules.len(),
+            2,
+            "switching modes must not lose the reader's rules"
+        );
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+        app.ai_token_loaded = true;
+        let crate::ai::AiBackendConfig::McpPanel(config) = app
+            .ai_backend_config()
+            .expect("the panel token and account are known")
+        else {
+            panic!("the panel mode must build a panel config");
+        };
+        assert_eq!(config.rules, ["Use estou, não tô."]);
+        assert!(
+            !config.rules.iter().any(|rule| rule.contains("desligada")),
+            "a disabled rule never travels: {:?}",
+            config.rules
         );
     }
 
@@ -18124,6 +19246,20 @@ mod tests {
         };
         assert_eq!(run(false), (Duration::from_millis(40), false));
         assert_eq!(run(true), (crate::motion::STEP, true));
+    }
+
+    #[test]
+    fn the_ai_settings_button_opens_the_assistant_tab_without_a_stale_search() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.settings_search = "privacy".into();
+        app.apply(Action::OpenAssistantSettings, &ctx);
+        assert_eq!(app.page, Page::Settings);
+        assert_eq!(
+            app.settings_tab,
+            crate::ui::settings::SettingsTab::Assistant
+        );
+        assert!(app.settings_search.is_empty());
     }
 
     #[test]
@@ -20401,6 +21537,99 @@ mod tests {
     }
 
     #[test]
+    fn removing_the_last_account_requests_removal_and_starts_a_fresh_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let ctx = egui::Context::default();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let first = app.account().id.clone();
+
+        app.apply(Action::RemoveAccount(first), &ctx);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::RemoveAccount)),
+            "the last account is removed, not only unlinked"
+        );
+
+        // The replacement is a demo-level detached account, not a live worker
+        // left behind by this test.
+        app.backend.set_offline(true);
+        app.finish_removed(0);
+        assert_eq!(app.accounts.len(), 1);
+        assert_ne!(app.account().id.as_str(), "1");
+        assert!(app.adding_account, "the fresh account waits to be linked");
+    }
+
+    #[test]
+    fn unlinking_clears_the_assistant_and_its_notifications() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let chat = "15550007777@s.whatsapp.net";
+        let account = app.account().id.clone();
+        app.ai_capabilities = crate::ai::AiCapabilities {
+            audio_transcription: true,
+            web_search: true,
+            ai_test: true,
+            chat_auto_reply: true,
+        };
+        app.ai_bootstrap_request = Some(71);
+        app.ai_models_request = Some(72);
+        app.ai_reply_preview = Some(crate::ai::ReplyDraft {
+            draft: "rascunho".into(),
+            analysis: String::new(),
+            size: String::new(),
+            chat_name: String::new(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
+        });
+        app.ai_reply_chat = Some(chat.into());
+        app.ai_replace_confirm = true;
+        app.ai_assist_apply = Some((crate::ai::AssistMode::Revise, "texto".into()));
+        app.ai_persona_draft = Some(AiPersonaPreview {
+            markdown: "# Fixture".into(),
+            chat: chat.into(),
+            chars: 9,
+        });
+        app.ai_popup_open = true;
+        app.ai_popup_chat = Some(chat.into());
+        app.notifications.show(
+            "Fixture".into(),
+            "Fixture".into(),
+            None,
+            crate::settings::NotificationSound::None,
+            crate::notify::NotificationTarget {
+                account: account.clone(),
+                chat: chat.into(),
+                message: Some("m1".into()),
+            },
+            Default::default(),
+            || {},
+            false,
+        );
+        assert_eq!(app.notifications.pending_for_test(&account), 1);
+
+        app.handle_link(LinkStatus::LoggedOut, true);
+
+        assert_eq!(app.ai_capabilities, Default::default());
+        assert_eq!(app.ai_bootstrap_request, None);
+        assert_eq!(app.ai_models_request, None);
+        assert!(app.ai_reply_preview.is_none());
+        assert!(app.ai_reply_chat.is_none());
+        assert!(!app.ai_replace_confirm);
+        assert!(app.ai_assist_apply.is_none());
+        assert!(app.ai_persona_draft.is_none());
+        assert!(!app.ai_popup_open);
+        assert_eq!(app.ai_popup_chat, None);
+        assert_eq!(
+            app.notifications.pending_for_test(&account),
+            0,
+            "the unlinked account's notification is taken back"
+        );
+    }
+
+    #[test]
     fn removing_an_earlier_account_keeps_the_open_one() {
         let directory = tempfile::tempdir().unwrap();
         let dirs = AppDirs::under(directory.path());
@@ -21040,7 +22269,7 @@ mod tests {
         assert!(app.files.flush(Duration::from_secs(10)));
         let (path, contents, access) = writes.try_recv().expect("written after the flush");
         assert_eq!(path, app.dirs.settings_file());
-        assert_eq!(access, fastframe_file::Access::Default);
+        assert_eq!(access, fastframe_file::Access::Private);
         let saved: serde_json::Value = serde_json::from_slice(&contents).unwrap();
         assert_eq!(saved["check_for_updates"], false);
     }
@@ -24190,16 +25419,26 @@ mod tests {
             Some(Action::LockApp)
         ));
         for lockable in [false, true] {
-            assert_eq!(
-                super::tray_config(lockable).menu,
-                [
-                    fastframe_tray::MenuItem::action(super::TRAY_SHOW, "Show or hide ZapWell"),
-                    fastframe_tray::MenuItem::action(super::TRAY_LOCK, "Lock ZapWell")
-                        .visible(lockable),
-                    fastframe_tray::MenuItem::Separator,
-                    fastframe_tray::MenuItem::action(super::TRAY_QUIT, "Quit"),
-                ]
+            let mut menu = vec![
+                fastframe_tray::MenuItem::action(super::TRAY_PRIVATE, "New message")
+                    .visible(false)
+                    .enabled(false),
+            ];
+            for id in super::TRAY_UNREAD_IDS {
+                menu.push(fastframe_tray::MenuItem::action(id, "").visible(false));
+            }
+            menu.push(
+                fastframe_tray::MenuItem::action(super::TRAY_MORE, "More unread chats")
+                    .visible(false),
             );
+            menu.extend([
+                fastframe_tray::MenuItem::action(super::TRAY_SHOW, "Show or hide ZapWell"),
+                fastframe_tray::MenuItem::action(super::TRAY_LOCK, "Lock ZapWell")
+                    .visible(lockable),
+                fastframe_tray::MenuItem::Separator,
+                fastframe_tray::MenuItem::action(super::TRAY_QUIT, "Quit"),
+            ]);
+            assert_eq!(super::tray_config(lockable, Locale::English).menu, menu);
         }
     }
 
@@ -24210,11 +25449,445 @@ mod tests {
         let mut app = app();
         assert!(!app.tray_lockable);
         app.settings.app_lock_hash = Some(crate::app_lock::verifier("secret"));
-        app.handle_tray();
+        app.sync_tray();
         assert!(app.tray_lockable);
         app.settings.app_lock_hash = None;
-        app.handle_tray();
+        app.sync_tray();
         assert!(!app.tray_lockable);
+    }
+
+    /// A chat with `unread` messages that arrived at `last_activity`.
+    fn unread_chat(id: &str, name: &str, unread: u32, last_activity: i64) -> Chat {
+        let mut chat = Chat::new(id.into(), name.into());
+        chat.unread = unread;
+        chat.last_activity = last_activity;
+        chat
+    }
+
+    #[test]
+    fn the_tray_names_the_newest_six_unread_chats_and_offers_more() {
+        let mut app = app();
+        for index in 0..8 {
+            let id = format!("{index}@s.whatsapp.net");
+            app.chats
+                .push(unread_chat(&id, &format!("Chat {index}"), 1, index));
+        }
+        let view = app.tray_unread_view(crate::util::now());
+        assert!(!view.hidden);
+        let ids: Vec<&str> = view
+            .slots
+            .iter()
+            .flatten()
+            .map(|slot| slot.chat.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "7@s.whatsapp.net",
+                "6@s.whatsapp.net",
+                "5@s.whatsapp.net",
+                "4@s.whatsapp.net",
+                "3@s.whatsapp.net",
+                "2@s.whatsapp.net",
+            ]
+        );
+        assert!(view.more);
+    }
+
+    #[test]
+    fn the_tray_leaves_out_archived_locked_muted_channel_and_read_chats() {
+        let mut app = app();
+        let now = crate::util::now();
+        app.chats
+            .push(unread_chat("1@s.whatsapp.net", "Kept", 2, 10));
+        app.chats
+            .push(unread_chat("2@s.whatsapp.net", "Read", 0, 9));
+        let mut archived = unread_chat("3@s.whatsapp.net", "Archived", 1, 8);
+        archived.archived = true;
+        app.chats.push(archived);
+        let mut locked = unread_chat("4@s.whatsapp.net", "Locked", 1, 7);
+        locked.locked = true;
+        app.chats.push(locked);
+        let mut muted = unread_chat("5@s.whatsapp.net", "Muted", 1, 6);
+        muted.muted_until = Some(now + 3600);
+        app.chats.push(muted);
+        app.chats.push(unread_chat("6@newsletter", "Channel", 1, 5));
+
+        let view = app.tray_unread_view(now);
+        assert_eq!(
+            view.slots
+                .iter()
+                .flatten()
+                .map(|slot| slot.chat.as_str())
+                .collect::<Vec<_>>(),
+            ["1@s.whatsapp.net"]
+        );
+        assert!(!view.more);
+        // The badge counts with the same predicate, so the two agree.
+        let slots = view.slots.iter().flatten().count() as u32;
+        assert_eq!(app.account().unread_chat_count(), 1);
+        assert_eq!(app.unread_chat_count_everywhere(), 1);
+        assert_eq!(app.unread_chat_count_everywhere(), slots);
+    }
+
+    #[test]
+    fn a_muted_account_stays_out_of_the_tray_and_the_badge() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        second.settings.notifications = false;
+        second
+            .chats
+            .push(unread_chat("2@s.whatsapp.net", "Quiet", 3, 20));
+        app.accounts.push(second);
+        app.chats
+            .push(unread_chat("1@s.whatsapp.net", "Loud", 1, 10));
+
+        let view = app.tray_unread_view(crate::util::now());
+        assert_eq!(
+            view.slots
+                .iter()
+                .flatten()
+                .map(|slot| slot.chat.as_str())
+                .collect::<Vec<_>>(),
+            ["1@s.whatsapp.net"]
+        );
+        assert_eq!(app.unread_chat_count_everywhere(), 1);
+        assert_eq!(app.unread_chat_count_elsewhere(), 0);
+    }
+
+    #[test]
+    fn the_tray_hides_names_behind_the_app_lock_and_without_notification_content() {
+        let now = crate::util::now();
+        let mut locked = app();
+        locked
+            .chats
+            .push(unread_chat("1@s.whatsapp.net", "Ada", 1, 10));
+        locked.settings.app_lock_hash = Some(crate::app_lock::verifier("secret"));
+        locked.lock_app();
+        let view = locked.tray_unread_view(now);
+        assert!(view.hidden);
+        assert!(view.slots.iter().all(Option::is_none));
+        assert!(!view.more);
+
+        // Even a stale snapshot of names opens nothing while they are hidden.
+        locked.tray_unread = TrayUnread {
+            slots: [
+                Some(TraySlot {
+                    account: AccountId::first(),
+                    chat: "1@s.whatsapp.net".into(),
+                    label: "Ada".into(),
+                }),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            more: false,
+            hidden: false,
+        };
+        locked.actions.clear();
+        locked.handle_tray_event(fastframe_tray::Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        assert!(locked.actions.is_empty());
+
+        let mut without_content = app();
+        without_content.settings.notification_content = false;
+        without_content
+            .chats
+            .push(unread_chat("1@s.whatsapp.net", "Ada", 1, 10));
+        let view = without_content.tray_unread_view(now);
+        assert!(view.hidden);
+        assert!(view.slots.iter().all(Option::is_none));
+        assert!(!view.more);
+    }
+
+    #[test]
+    fn a_tray_unread_click_opens_its_chat() {
+        use fastframe_tray::Event;
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.chats
+            .push(unread_chat("1@s.whatsapp.net", "Ada", 1, 10));
+        app.tray_unread = app.tray_unread_view(crate::util::now());
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        app.apply_actions(&ctx);
+        assert_eq!(app.open_chat.as_deref(), Some("1@s.whatsapp.net"));
+        assert_eq!(app.page, Page::Chats);
+    }
+
+    #[test]
+    fn a_tray_unread_click_opens_the_chat_in_its_own_account() {
+        use fastframe_tray::Event;
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let ctx = egui::Context::default();
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        second
+            .chats
+            .push(unread_chat("2@s.whatsapp.net", "Second", 1, 20));
+        app.accounts.push(second);
+        app.chats
+            .push(unread_chat("1@s.whatsapp.net", "First", 1, 10));
+
+        app.tray_unread = app.tray_unread_view(crate::util::now());
+        let slot = app.tray_unread.slots[0].as_ref().unwrap();
+        assert_eq!(slot.account.as_str(), "2");
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        app.apply_actions(&ctx);
+        assert_eq!(app.account().id.as_str(), "2");
+        assert_eq!(app.open_chat.as_deref(), Some("2@s.whatsapp.net"));
+    }
+
+    #[test]
+    fn another_accounts_tray_label_never_borrows_this_accounts_contacts() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        second
+            .chats
+            .push(unread_chat("5@s.whatsapp.net", "Number five", 1, 20));
+        app.accounts.push(second);
+        app.chats
+            .push(unread_chat("6@s.whatsapp.net", "Six", 1, 10));
+        for (id, name) in [
+            ("5@s.whatsapp.net", "Ada Lovelace"),
+            ("6@s.whatsapp.net", "Grace Hopper"),
+        ] {
+            app.contacts.insert(
+                id.into(),
+                Contact {
+                    id: id.into(),
+                    full_name: Some(name.into()),
+                    first_name: None,
+                    push_name: None,
+                },
+            );
+        }
+
+        let view = app.tray_unread_view(crate::util::now());
+        assert_eq!(
+            view.slots[0].as_ref().unwrap().label,
+            "Number five",
+            "another account's chat goes by the name its phone gave"
+        );
+        assert_eq!(
+            view.slots[1].as_ref().unwrap().label,
+            "Grace Hopper",
+            "the account on screen resolves its contacts, as its chat list does"
+        );
+    }
+
+    #[test]
+    fn a_tray_unread_click_that_no_longer_matches_opens_nothing() {
+        use fastframe_tray::Event;
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let chat = "1@s.whatsapp.net";
+        app.chats.push(unread_chat(chat, "Ada", 1, 10));
+        app.tray_unread = app.tray_unread_view(crate::util::now());
+
+        // An empty slot.
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[3]), false);
+        assert!(app.actions.is_empty());
+
+        // A chat removed after the menu was written.
+        app.chats.clear();
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        assert!(app.actions.is_empty());
+
+        // A chat locked after the menu was written.
+        app.chats.push(unread_chat(chat, "Ada", 1, 10));
+        app.chat_mut(chat).unwrap().locked = true;
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        assert!(app.actions.is_empty());
+
+        // The private line is a status line, not a chat.
+        app.chat_mut(chat).unwrap().locked = false;
+        app.handle_tray_event(Event::Menu(TRAY_PRIVATE), false);
+        assert!(app.actions.is_empty());
+
+        // The chat itself still opens, so the refusals above are not the end.
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        app.apply_actions(&ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(chat));
+    }
+
+    #[test]
+    fn a_tray_unread_click_needs_its_account_and_its_notifications() {
+        use fastframe_tray::Event;
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        second
+            .chats
+            .push(unread_chat("2@s.whatsapp.net", "Second", 1, 20));
+        app.accounts.push(second);
+        app.chats
+            .push(unread_chat("1@s.whatsapp.net", "First", 1, 10));
+        app.tray_unread = app.tray_unread_view(crate::util::now());
+
+        // Notifications off after the menu was written.
+        app.accounts[1].settings.notifications = false;
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        assert!(app.actions.is_empty());
+
+        // The account removed after the menu was written.
+        app.accounts.remove(1);
+        app.handle_tray_event(Event::Menu(TRAY_UNREAD_IDS[0]), false);
+        assert!(app.actions.is_empty());
+    }
+
+    #[test]
+    fn more_unread_chats_opens_the_unread_list() {
+        use fastframe_tray::Event;
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.page = Page::Settings;
+        app.chat_filter = ChatFilter::All;
+        app.show_starred = true;
+        app.sidebar_visible = false;
+        app.handle_tray_event(Event::Menu(TRAY_MORE), false);
+        app.apply_actions(&ctx);
+        assert_eq!(app.page, Page::Chats);
+        assert_eq!(app.chat_filter, ChatFilter::Unread);
+        assert!(app.sidebar_visible);
+        assert!(!app.show_starred);
+    }
+
+    #[test]
+    fn the_tray_step_writes_only_differences_and_hides_before_it_renames() {
+        let slot = |account: &str, chat: &str, label: &str| TraySlot {
+            account: AccountId::from(account),
+            chat: chat.into(),
+            label: label.into(),
+        };
+        let empty = TrayUnread::default();
+        let one = TrayUnread {
+            slots: [Some(slot("1", "a", "Ada")), None, None, None, None, None],
+            more: false,
+            hidden: false,
+        };
+        assert_eq!(
+            tray_unread_step(&empty, &one),
+            [
+                TrayChange::Label(TRAY_UNREAD_IDS[0], "Ada".into()),
+                TrayChange::Visible(TRAY_UNREAD_IDS[0], true),
+            ]
+        );
+        // The same menu again writes nothing.
+        assert!(tray_unread_step(&one, &one).is_empty());
+
+        // A different chat in the same slot leaves its place first, so a
+        // click cannot land on the old name, and comes back with its own.
+        let other = TrayUnread {
+            slots: [Some(slot("1", "b", "Bob")), None, None, None, None, None],
+            more: false,
+            hidden: false,
+        };
+        assert_eq!(
+            tray_unread_step(&one, &other),
+            [
+                TrayChange::Visible(TRAY_UNREAD_IDS[0], false),
+                TrayChange::Label(TRAY_UNREAD_IDS[0], "Bob".into()),
+                TrayChange::Visible(TRAY_UNREAD_IDS[0], true),
+            ]
+        );
+
+        // A rename alone only writes the label.
+        let mut renamed = one.clone();
+        renamed.slots[0].as_mut().unwrap().label = "Ada L.".into();
+        assert_eq!(
+            tray_unread_step(&one, &renamed),
+            [TrayChange::Label(TRAY_UNREAD_IDS[0], "Ada L.".into())]
+        );
+
+        // Hiding writes the hides first and the private line last; showing
+        // the names takes the private line down before anything else.
+        let hidden = TrayUnread {
+            hidden: true,
+            ..TrayUnread::default()
+        };
+        let changes = tray_unread_step(&one, &hidden);
+        assert_eq!(
+            changes.first(),
+            Some(&TrayChange::Visible(TRAY_UNREAD_IDS[0], false))
+        );
+        assert_eq!(
+            changes.last(),
+            Some(&TrayChange::Visible(TRAY_PRIVATE, true))
+        );
+        assert_eq!(
+            changes
+                .iter()
+                .filter(|change| **change == TrayChange::Visible(TRAY_PRIVATE, true))
+                .count(),
+            1
+        );
+        assert_eq!(
+            tray_unread_step(&hidden, &one).first(),
+            Some(&TrayChange::Visible(TRAY_PRIVATE, false))
+        );
+
+        // More appears after the names, and goes before them.
+        let more = TrayUnread {
+            more: true,
+            ..one.clone()
+        };
+        assert_eq!(
+            tray_unread_step(&one, &more),
+            [TrayChange::Visible(TRAY_MORE, true)]
+        );
+        assert_eq!(
+            tray_unread_step(&more, &one),
+            [TrayChange::Visible(TRAY_MORE, false)]
+        );
+    }
+
+    #[test]
+    fn tray_labels_collapse_whitespace_and_fit_the_menu() {
+        assert_eq!(tray_label_with("Ada\tLovelace", false), "Ada Lovelace");
+        assert_eq!(tray_label_with("a\n\nb\u{1}c", false), "a b c");
+        assert_eq!(
+            tray_label_with("Ada\u{202E}Lovelace", false),
+            "Ada Lovelace"
+        );
+        assert_eq!(
+            tray_label_with("Ada\u{200B}Lovelace", false),
+            "Ada Lovelace"
+        );
+        assert_eq!(tray_label_with("  spaced  out  ", false), "spaced out");
+        let long = "x".repeat(TRAY_LABEL_MAX + 10);
+        let label = tray_label_with(&long, false);
+        assert_eq!(label.chars().count(), TRAY_LABEL_MAX);
+        assert!(label.ends_with('…'));
+        // Windows menus read a single ampersand as a mnemonic marker.
+        assert_eq!(tray_label_with("Tom & Jerry", false), "Tom & Jerry");
+        assert_eq!(tray_label_with("Tom & Jerry", true), "Tom && Jerry");
     }
 
     #[test]

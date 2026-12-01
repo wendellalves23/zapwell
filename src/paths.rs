@@ -417,6 +417,12 @@ impl AccountDirs {
         self.cache.join("ai_transcripts")
     }
 
+    /// Private per-run workspaces for a command-line AI tool. A run never
+    /// reads a configuration planted in the shared temporary directory.
+    pub fn ai_cli_dir(&self) -> PathBuf {
+        self.cache.join("ai_cli")
+    }
+
     pub fn saved_sticker_dir(&self) -> PathBuf {
         self.state.join("stickers")
     }
@@ -455,6 +461,51 @@ fn restrict_directory(path: &Path) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn restrict_directory(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Creates the device store privately before SQLite opens it. The file holds
+/// the Signal keys that keep this device linked, so anyone who can read it is
+/// this device.
+pub fn private_session_file(path: &Path) -> std::io::Result<()> {
+    if !path.try_exists()? {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)?;
+    }
+    restrict_file(path)
+}
+
+/// Restricts the session database and SQLite's side files to the owner. The
+/// main file's mode makes SQLite create later side files with the same one;
+/// existing side files are repaired here at every open.
+pub fn restrict_session_files(path: &Path) -> std::io::Result<()> {
+    restrict_file(path)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = path.to_path_buf().into_os_string();
+        side.push(suffix);
+        match restrict_file(Path::new(&side)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_file(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict_file(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -566,6 +617,47 @@ mod tests {
             assert_eq!(
                 std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
                 0o700
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The device store is private from the moment it exists, and SQLite's
+    /// side files are repaired at every open.
+    #[cfg(unix)]
+    #[test]
+    fn session_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = root("session-permissions");
+        let dirs = AppDirs::under(&root);
+        dirs.ensure().unwrap();
+        let session = dirs.session_db();
+        private_session_file(&session).unwrap();
+        assert_eq!(
+            std::fs::metadata(&session).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Missing side files are not an error at open.
+        restrict_session_files(&session).unwrap();
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut side = session.clone().into_os_string();
+            side.push(suffix);
+            let side = PathBuf::from(side);
+            std::fs::write(&side, b"fixture").unwrap();
+            std::fs::set_permissions(&side, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o644)).unwrap();
+        restrict_session_files(&session).unwrap();
+        for path in [
+            session.clone(),
+            PathBuf::from(format!("{}-wal", session.display())),
+            PathBuf::from(format!("{}-shm", session.display())),
+            PathBuf::from(format!("{}-journal", session.display())),
+        ] {
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
             );
         }
         std::fs::remove_dir_all(root).unwrap();

@@ -1103,20 +1103,28 @@ pub enum Command {
         request_id: u64,
         config: crate::ai::AiBackendConfig,
     },
-    /// Revises or completes composer text through the chosen AI backend. In
-    /// the panel mode the panel receives the composer text and, when `chat`
-    /// gives one, the chat id; it never reads the archive here.
+    /// Revises or completes composer text through the chosen AI backend. The
+    /// panel receives only the composer text here, never the chat id, so a
+    /// rewrite cannot make it read the conversation.
     AiAssist {
         request_id: u64,
         mode: crate::ai::AssistMode,
         text: String,
-        chat: ChatId,
         config: crate::ai::AiBackendConfig,
     },
     /// Asks the chosen AI backend for a draft answer to the chat's
     /// conversation. Only a direct provider reads the archive, and it reads
     /// the last messages of `chat`; nothing is sent to WhatsApp.
     AiReply {
+        request_id: u64,
+        chat: ChatId,
+        config: crate::ai::AiBackendConfig,
+    },
+    /// Asks for a persona document written from a chat's messages. Only the
+    /// direct mode makes one: the panel owns its persona. The chat is read
+    /// here, within the message and character limits, only because the reader
+    /// pressed the button.
+    AiPersonaDraft {
         request_id: u64,
         chat: ChatId,
         config: crate::ai::AiBackendConfig,
@@ -1506,6 +1514,14 @@ pub enum Event {
     AiReplyDraft {
         request_id: u64,
         result: Result<crate::ai::ReplyDraft, crate::ai::AiError>,
+    },
+    /// A persona document written from a chat, answering
+    /// `Command::AiPersonaDraft`. `result` is Markdown the reader reviews
+    /// before saving; nothing is written to disk here.
+    AiPersonaDraft {
+        request_id: u64,
+        chat: ChatId,
+        result: Result<String, crate::ai::AiError>,
     },
     /// An automatic answer finished. `sent` says it went out without the
     /// person; otherwise `result` carries the draft stored for the chat. A

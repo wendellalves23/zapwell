@@ -1182,6 +1182,9 @@ pub fn switch(ui: &mut Ui, palette: &Palette, on: &mut bool) -> egui::Response {
 /// The author's website, linked from the credit line.
 pub const AUTHOR_URL: &str = "https://paolino.me";
 
+/// This fork's author website, linked from the fork credit line.
+pub const FORK_AUTHOR_URL: &str = "https://a23.net.br";
+
 /// "Built with love by Carmine Paolino", with the name linking to
 /// [`AUTHOR_URL`]. Returns whether the name was clicked.
 pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> bool {
@@ -1199,6 +1202,27 @@ pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> bo
         if !after.is_empty() {
             theme::text(ui, after, theme::regular(13.0), palette.secondary);
         }
+    });
+    clicked
+}
+
+/// The fork's own signature, in Portuguese as the maintainer wrote it:
+/// "Feito com ódio ao WhatsApp por Wendell Sales". Returns whether the name
+/// was clicked.
+pub fn fork_credit(ui: &mut Ui, palette: &Palette) -> bool {
+    let mut clicked = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        theme::text(ui, "\u{1F494}  ", theme::regular(13.0), palette.danger);
+        theme::text(
+            ui,
+            "Feito com ódio ao WhatsApp por ",
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        clicked = theme::link(ui, "Wendell Sales", theme::medium(13.0), palette.link)
+            .on_hover_text(FORK_AUTHOR_URL)
+            .clicked();
     });
     clicked
 }

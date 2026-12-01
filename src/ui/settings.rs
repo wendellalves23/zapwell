@@ -17,6 +17,56 @@ use super::widgets;
 /// The settings search field, which Ctrl+F focuses on this page.
 pub const SEARCH_ID: &str = "settings-search";
 
+/// One page of the settings, chosen by the bar under the search field.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Chats,
+    Privacy,
+    System,
+    Assistant,
+    Account,
+}
+
+impl SettingsTab {
+    /// Every tab, in the order the bar shows them.
+    pub const ALL: [SettingsTab; 6] = [
+        Self::General,
+        Self::Chats,
+        Self::Privacy,
+        Self::System,
+        Self::Assistant,
+        Self::Account,
+    ];
+
+    /// The tab's name, translated. The search also knows its English source,
+    /// so a translated tab is found by either wording.
+    pub fn label(self, locale: Locale) -> Cow<'static, str> {
+        crate::i18n::gettext(locale, self.source())
+    }
+
+    /// The English source of the tab's name, which is also its catalog key.
+    fn source(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Chats => "Chats",
+            Self::Privacy => "Privacy",
+            Self::System => "System",
+            Self::Assistant => "Assistant",
+            Self::Account => "Account",
+        }
+    }
+
+    /// The tab's name as a searchable string.
+    fn text(self, locale: Locale) -> Text {
+        Text {
+            shown: self.label(locale),
+            source: self.source().into(),
+        }
+    }
+}
+
 /// A settings string with its English source, so the search finds a
 /// translated setting by either wording.
 #[derive(Clone, Debug, Default)]
@@ -108,13 +158,15 @@ enum Control {
 
 /// A titled card of settings, drawn only when the search leaves a row in it.
 struct Section {
+    tab: SettingsTab,
     title: Text,
     entries: Vec<(Row, Control)>,
 }
 
 impl Section {
-    fn new(title: Text) -> Self {
+    fn new(tab: SettingsTab, title: Text) -> Self {
         Self {
+            tab,
             title,
             entries: Vec::new(),
         }
@@ -170,24 +222,46 @@ impl Section {
         self.entries.push((row, Control::Block(Box::new(draw))));
     }
 
-    /// The rows the search leaves, in order.
-    fn visible(self, filter: &Filter) -> (Text, Vec<(Row, Control)>) {
+    /// Whether the section belongs on screen: every section belongs to a
+    /// non-empty search, and only the selected tab's sections otherwise.
+    fn in_view(&self, filter: &Filter, selected: SettingsTab) -> bool {
+        !filter.is_empty() || self.tab == selected
+    }
+
+    /// The rows the search leaves, in order. A match on the section title or
+    /// its tab keeps the whole section, as a match on a row keeps the row.
+    fn visible(self, filter: &Filter, locale: Locale) -> (Text, Vec<(Row, Control)>) {
+        let all =
+            filter.is_empty() || filter.finds(&self.title) || filter.finds(&self.tab.text(locale));
         let entries = self
             .entries
             .into_iter()
-            .filter(|(row, _)| filter.shows(&self.title, row))
+            .filter(|(row, _)| all || filter.shows(&self.title, row))
             .collect();
         (self.title, entries)
     }
 
-    /// Draws the section, returning whether anything in it matched.
-    fn show(self, ui: &mut egui::Ui, app: &mut App, filter: &Filter) -> bool {
-        let (title, entries) = self.visible(filter);
+    /// Draws the section, returning whether anything in it matched. A search
+    /// captions each card with the tab it came from, since results then come
+    /// from every tab.
+    fn show(
+        self,
+        ui: &mut egui::Ui,
+        app: &mut App,
+        filter: &Filter,
+        selected: SettingsTab,
+    ) -> bool {
+        if !self.in_view(filter, selected) {
+            return false;
+        }
+        let tab = self.tab;
+        let (title, entries) = self.visible(filter, app.locale);
         if entries.is_empty() {
             return false;
         }
         let palette = app.palette;
-        section(ui, &palette, &title.shown, |ui| {
+        let caption = (!filter.is_empty()).then(|| tab.label(app.locale));
+        section(ui, &palette, &title.shown, caption.as_deref(), |ui| {
             for (row, control) in entries {
                 match control {
                     Control::Row(control) => widgets::setting_row(
@@ -231,8 +305,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         TITLE_MIN_CONTENT,
     );
+    let filter = Filter::new(&app.settings_search);
     egui::ScrollArea::vertical()
-        .id_salt("settings")
+        // One offset per tab, so the page a tab opens at is its own.
+        .id_salt(("settings", app.settings_tab))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // The column keeps a readable width and sits in the middle of a
@@ -275,11 +351,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     });
                     ui.add_space(14.0);
                     search(app, ui);
-                    ui.add_space(6.0);
-                    let filter = Filter::new(&app.settings_search);
+                    ui.add_space(8.0);
+                    tabs(app, ui);
+                    ui.add_space(2.0);
                     let mut found = false;
+                    let selected = app.settings_tab;
                     for section in sections(app) {
-                        found |= section.show(ui, app, &filter);
+                        found |= section.show(ui, app, &filter, selected);
                     }
                     if !found {
                         ui.add_space(24.0);
@@ -334,12 +412,27 @@ fn search(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Every settings section, in page order, with the rows this setup offers.
+/// The tab bar under the search field. A narrow window wraps it.
+fn tabs(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let selected = app.settings_tab;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for tab in SettingsTab::ALL {
+            if theme::pill_button(ui, &palette, &tab.label(locale), tab == selected).clicked() {
+                app.settings_tab = tab;
+            }
+        }
+    });
+}
+
+/// Every settings section, in tab order, with the rows this setup offers.
 fn sections(app: &App) -> Vec<Section> {
     let locale = app.locale;
     let palette = app.palette;
 
-    let mut appearance = Section::new(translated(locale, "Appearance"));
+    let mut appearance = Section::new(SettingsTab::General, translated(locale, "Appearance"));
     let status = app
         .custom_themes
         .status(app.settings.custom_theme.as_deref());
@@ -425,7 +518,7 @@ fn sections(app: &App) -> Vec<Section> {
         );
     }
 
-    let mut chats = Section::new(translated(locale, "Chats"));
+    let mut chats = Section::new(SettingsTab::Chats, translated(locale, "Chats"));
     chats.toggle(
         translated(locale, "Enter sends"),
         keyed(translated(locale, "When off, Ctrl+Enter sends.")),
@@ -514,7 +607,7 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut notifications = Section::new(translated(locale, "Notifications"));
+    let mut notifications = Section::new(SettingsTab::Chats, translated(locale, "Notifications"));
     notifications.account_toggle(
         translated(locale, "Desktop notifications"),
         translated(
@@ -572,7 +665,7 @@ fn sections(app: &App) -> Vec<Section> {
         notifications.row(title, description, |ui, app| sound_control(ui, app, true));
     }
 
-    let mut privacy = Section::new(translated(locale, "Privacy"));
+    let mut privacy = Section::new(SettingsTab::Privacy, translated(locale, "Privacy"));
     let receipts_note = if app.account_receipts_off {
         translated(locale, "Off for your account, so only groups get them.")
     } else {
@@ -665,7 +758,7 @@ fn sections(app: &App) -> Vec<Section> {
         });
     }
 
-    let mut system = Section::new(translated(locale, "System"));
+    let mut system = Section::new(SettingsTab::System, translated(locale, "System"));
     // A closed Mac app stays in the Dock, which brings its window back, so
     // on macOS the same setting decides only the menu-bar item.
     if cfg!(target_os = "macos") {
@@ -790,7 +883,10 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut ai_section = Section::new(translated(locale, "Assistente de IA"));
+    let mut ai_section = Section::new(
+        SettingsTab::Assistant,
+        translated(locale, "Assistente de IA"),
+    );
     ai_section.block(
         vec![
             translated(locale, "Ativar assistente de IA"),
@@ -845,6 +941,12 @@ fn sections(app: &App) -> Vec<Section> {
             translated(locale, "Espera entre respostas automáticas"),
             translated(locale, "Limite de respostas por hora"),
             translated(locale, "Sincronizar regras com o painel"),
+            translated(locale, "Regras da IA"),
+            translated(locale, "Adicionar regra"),
+            translated(locale, "Usar esta regra"),
+            translated(locale, "Remover regra"),
+            translated(locale, "regras"),
+            translated(locale, "estilo"),
             Text::from("pesquisa"),
             Text::from("web"),
             Text::from("link"),
@@ -859,7 +961,7 @@ fn sections(app: &App) -> Vec<Section> {
         super::ai::settings_section,
     );
 
-    let mut account_section = Section::new(translated(locale, "Account"));
+    let mut account_section = Section::new(SettingsTab::Account, translated(locale, "Account"));
     account_section.block(
         vec![
             translated(locale, "Your name"),
@@ -875,7 +977,7 @@ fn sections(app: &App) -> Vec<Section> {
         |ui, app| account(app, ui),
     );
 
-    let mut files = Section::new(translated(locale, "Files"));
+    let mut files = Section::new(SettingsTab::System, translated(locale, "Files"));
     // The account on screen: each number keeps its own archive and media.
     let state = app.account().dirs.state.clone();
     let open_folder = crate::i18n::gettext(locale, "Open folder");
@@ -963,7 +1065,7 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut about_section = Section::new(translated(locale, "About"));
+    let mut about_section = Section::new(SettingsTab::Account, translated(locale, "About"));
     about_section.block(
         vec![
             "ZapWell".into(),
@@ -973,7 +1075,7 @@ fn sections(app: &App) -> Vec<Section> {
         |ui, app| about(app, ui),
     );
 
-    vec![
+    let mut sections = vec![
         appearance,
         chats,
         notifications,
@@ -983,7 +1085,11 @@ fn sections(app: &App) -> Vec<Section> {
         account_section,
         files,
         about_section,
-    ]
+    ];
+    // The search draws every tab, so keep its results grouped by tab while
+    // every tab keeps its sections in page order.
+    sections.sort_by_key(|section| section.tab);
+    sections
 }
 
 /// The app lock: a password, how long ZapWell may go unused, and the form
@@ -1671,14 +1777,20 @@ fn storage_bar_row(
     ui.add_space(8.0);
 }
 
-/// A titled group of settings on a rounded card.
+/// A titled group of settings on a rounded card, with the tab it came from
+/// above its title when a search drew it out of another tab.
 fn section(
     ui: &mut egui::Ui,
     palette: &Palette,
     title: &str,
+    caption: Option<&str>,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
     ui.add_space(12.0);
+    if let Some(caption) = caption {
+        theme::text(ui, caption, theme::medium(11.0), palette.secondary);
+        ui.add_space(2.0);
+    }
     theme::text(ui, title, theme::bold(18.0), palette.text);
     ui.add_space(8.0);
     Frame::new()
@@ -1777,30 +1889,31 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // With other numbers here, unlinking this one also takes it off
-            // the switcher; the last one stays, waiting to be linked again.
-            if app.has_several_accounts() {
-                if theme::soft_button(
-                    ui,
-                    &palette,
-                    Some(Icon::LogOut),
-                    &crate::i18n::gettext(app.locale, "Remove this account"),
-                    false,
-                )
-                .clicked()
-                {
-                    let id = app.account().id.clone();
-                    app.actions
-                        .push(Action::ShowDialog(Dialog::ConfirmRemoveAccount(id)));
-                }
-            } else if theme::soft_button(
+            // Removing this number unlinks it and deletes its local chats.
+            // The last one can be removed too: the window then offers a fresh
+            // number instead of keeping the old state directory.
+            if theme::soft_button(
                 ui,
                 &palette,
                 Some(Icon::LogOut),
-                &crate::i18n::gettext(app.locale, "Unlink this computer"),
+                &crate::i18n::gettext(app.locale, "Remove this account"),
                 false,
             )
             .clicked()
+            {
+                let id = app.account().id.clone();
+                app.actions
+                    .push(Action::ShowDialog(Dialog::ConfirmRemoveAccount(id)));
+            }
+            if !app.has_several_accounts()
+                && theme::soft_button(
+                    ui,
+                    &palette,
+                    Some(Icon::LogOut),
+                    &crate::i18n::gettext(app.locale, "Unlink this computer"),
+                    false,
+                )
+                .clicked()
             {
                 app.actions.push(Action::ShowDialog(Dialog::ConfirmUnlink));
             }
@@ -1951,6 +2064,11 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
     if widgets::credit(ui, &palette, app.locale) {
         app.actions
             .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
+    }
+    ui.add_space(2.0);
+    if widgets::fork_credit(ui, &palette) {
+        app.actions
+            .push(Action::OpenUrl(widgets::FORK_AUTHOR_URL.to_owned()));
     }
 }
 
@@ -2183,15 +2301,15 @@ fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selecte
 mod tests {
     use super::*;
 
-    fn titles(section: Section, filter: &Filter) -> Vec<String> {
-        let (_, rows) = section.visible(filter);
+    fn titles(section: Section, filter: &Filter, locale: Locale) -> Vec<String> {
+        let (_, rows) = section.visible(filter, locale);
         rows.into_iter()
             .map(|(row, _)| row.title.shown.into_owned())
             .collect()
     }
 
     fn window(locale: Locale) -> Section {
-        let mut window = Section::new(translated(locale, "Notifications"));
+        let mut window = Section::new(SettingsTab::Chats, translated(locale, "Notifications"));
         window.toggle("Check for updates", "Ask GitHub once a day.", |settings| {
             &mut settings.check_for_updates
         });
@@ -2209,12 +2327,24 @@ mod tests {
     fn an_empty_search_shows_every_row() {
         let filter = Filter::new("  ");
         assert!(filter.is_empty());
-        assert_eq!(window(Locale::English).visible(&filter).1.len(), 3);
+        assert_eq!(
+            window(Locale::English)
+                .visible(&filter, Locale::English)
+                .1
+                .len(),
+            3
+        );
     }
 
     #[test]
     fn the_search_matches_titles_and_descriptions_ignoring_case_and_accents() {
-        let rows = |query| titles(window(Locale::English), &Filter::new(query));
+        let rows = |query| {
+            titles(
+                window(Locale::English),
+                &Filter::new(query),
+                Locale::English,
+            )
+        };
         assert_eq!(
             rows("SOUND"),
             ["Message sound", "Play sounds for group messages"]
@@ -2222,49 +2352,145 @@ mod tests {
         assert_eq!(rows("github"), ["Check for updates"]);
         assert!(rows("proxy").is_empty(), "an empty section is left out");
         // German folds its umlauts, so "tone" finds "Töne".
-        let german = |query| titles(window(Locale::German), &Filter::new(query));
+        let german = |query| titles(window(Locale::German), &Filter::new(query), Locale::German);
         assert_eq!(german("tone"), ["Töne für Gruppennachrichten abspielen"]);
     }
 
     #[test]
     fn a_translated_setting_is_found_in_english_too() {
-        let german = |query| titles(window(Locale::German), &Filter::new(query));
+        let german = |query| titles(window(Locale::German), &Filter::new(query), Locale::German);
         assert_eq!(german("Nachrichtenton"), ["Nachrichtenton"]);
         assert_eq!(german("message sound"), ["Nachrichtenton"]);
     }
 
     #[test]
     fn a_matching_section_title_keeps_all_its_rows() {
-        let rows = titles(window(Locale::German), &Filter::new("notifications"));
+        let rows = titles(
+            window(Locale::German),
+            &Filter::new("notifications"),
+            Locale::German,
+        );
         assert_eq!(rows.len(), 3);
-        let rows = titles(window(Locale::German), &Filter::new("benachrichtigungen"));
+        let rows = titles(
+            window(Locale::German),
+            &Filter::new("benachrichtigungen"),
+            Locale::German,
+        );
         assert_eq!(rows.len(), 3);
-        let rows = titles(window(Locale::Turkish), &Filter::new("bildirimler"));
+        let rows = titles(
+            window(Locale::Turkish),
+            &Filter::new("bildirimler"),
+            Locale::Turkish,
+        );
         assert_eq!(rows.len(), 3);
     }
 
     #[test]
     fn blocks_are_found_by_their_keywords() {
-        let mut account = Section::new(translated(Locale::English, "Account"));
+        let mut account =
+            Section::new(SettingsTab::Account, translated(Locale::English, "Account"));
         account.block(
             vec![translated(Locale::English, "Unlink this computer")],
             |_, _| {},
         );
-        assert_eq!(account.visible(&Filter::new("unlink")).1.len(), 1);
-        let mut account = Section::new(translated(Locale::English, "Account"));
+        assert_eq!(
+            account
+                .visible(&Filter::new("unlink"), Locale::English)
+                .1
+                .len(),
+            1
+        );
+        let mut account =
+            Section::new(SettingsTab::Account, translated(Locale::English, "Account"));
         account.block(Vec::new(), |_, _| {});
-        assert!(account.visible(&Filter::new("unlink")).1.is_empty());
+        assert!(
+            account
+                .visible(&Filter::new("unlink"), Locale::English)
+                .1
+                .is_empty()
+        );
+    }
+
+    fn headless() -> (crate::app::App, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        (app, directory)
+    }
+
+    #[test]
+    fn each_section_belongs_to_its_tab() {
+        let (app, _directory) = headless();
+        let mapping: Vec<_> = sections(&app)
+            .into_iter()
+            .map(|section| (section.title.source.into_owned(), section.tab))
+            .collect();
+        assert_eq!(
+            mapping,
+            [
+                ("Appearance".to_owned(), SettingsTab::General),
+                ("Chats".to_owned(), SettingsTab::Chats),
+                ("Notifications".to_owned(), SettingsTab::Chats),
+                ("Privacy".to_owned(), SettingsTab::Privacy),
+                ("System".to_owned(), SettingsTab::System),
+                ("Files".to_owned(), SettingsTab::System),
+                ("Assistente de IA".to_owned(), SettingsTab::Assistant),
+                ("Account".to_owned(), SettingsTab::Account),
+                ("About".to_owned(), SettingsTab::Account),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_search_finds_a_row_in_another_tab() {
+        let (app, _directory) = headless();
+        assert_eq!(app.settings_tab, SettingsTab::General);
+        let query = Filter::new("Blocked contacts");
+        let privacy = sections(&app)
+            .into_iter()
+            .find(|section| section.tab == SettingsTab::Privacy)
+            .expect("the privacy section is built");
+        assert!(!privacy.in_view(&Filter::new(""), app.settings_tab));
+        assert!(privacy.in_view(&query, app.settings_tab));
+        assert_eq!(privacy.visible(&query, app.locale).1.len(), 1);
+    }
+
+    /// A tab is found by its translated name as well as its English source,
+    /// even when the section titles say something else.
+    #[test]
+    fn the_search_knows_the_tab_names() {
+        let (app, _directory) = headless();
+        let rows = |query, locale| {
+            sections(&app)
+                .into_iter()
+                .find(|section| section.tab == SettingsTab::Assistant)
+                .expect("the assistant section is built")
+                .visible(&Filter::new(query), locale)
+                .1
+        };
+        assert!(!rows("assistant", Locale::English).is_empty());
+        assert!(!rows("Assistent", Locale::German).is_empty());
+    }
+
+    #[test]
+    fn the_tab_labels_are_unique() {
+        assert_eq!(SettingsTab::default(), SettingsTab::General);
+        for locale in Locale::ALL {
+            let labels: std::collections::HashSet<_> = SettingsTab::ALL
+                .iter()
+                .map(|tab| tab.label(locale))
+                .collect();
+            assert_eq!(labels.len(), SettingsTab::ALL.len(), "{locale:?}");
+        }
     }
 
     /// The direct mode and the persona document are reachable from the
     /// settings search, whose catalogs name them in Portuguese.
     #[test]
     fn the_ai_section_is_found_by_its_direct_mode_and_persona_keywords() {
-        let directory = tempfile::tempdir().unwrap();
-        let (app, _) = crate::app::App::headless(
-            crate::paths::AppDirs::under(directory.path()),
-            crate::settings::Settings::default(),
-        );
+        let (app, _directory) = headless();
         for query in [
             "IA Direta",
             "Painel MCP",
@@ -2296,10 +2522,19 @@ mod tests {
             "Espera entre respostas automáticas",
             "Limite de respostas por hora",
             "Sincronizar regras com o painel",
+            "Regras da IA",
+            "Adicionar regra",
+            "Usar esta regra",
+            "Remover regra",
+            "regras",
+            "estilo",
         ] {
-            let found = sections(&app)
-                .into_iter()
-                .any(|section| !section.visible(&Filter::new(query)).1.is_empty());
+            let found = sections(&app).into_iter().any(|section| {
+                !section
+                    .visible(&Filter::new(query), app.locale)
+                    .1
+                    .is_empty()
+            });
             assert!(found, "the search for {query:?} finds the AI block");
         }
     }

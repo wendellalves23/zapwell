@@ -1132,6 +1132,11 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         app.actions
             .push(Action::OpenUrl(super::widgets::AUTHOR_URL.to_owned()));
     }
+    ui.add_space(2.0);
+    if super::widgets::fork_credit(ui, &palette) {
+        app.actions
+            .push(Action::OpenUrl(super::widgets::FORK_AUTHOR_URL.to_owned()));
+    }
 }
 
 /// Formats the localized singular or plural selected-message count.
@@ -1645,14 +1650,22 @@ fn confirm_clear_media(app: &mut App, ui: &mut egui::Ui, id: crate::model::Accou
 
 fn confirm_remove(app: &mut App, ui: &mut egui::Ui, id: crate::model::AccountId) {
     let locale = app.locale;
+    let body = if app.accounts.len() <= 1 {
+        crate::i18n::gettext(
+            locale,
+            "This removes the device from WhatsApp and deletes the chats stored here. You can link again with a new code.",
+        )
+    } else {
+        crate::i18n::gettext(
+            locale,
+            "This unlinks the number on this computer and deletes its local chats. Other accounts stay.",
+        )
+    };
     confirm_destructive(
         app,
         ui,
         &crate::i18n::gettext(locale, "Remove this account?"),
-        &[&crate::i18n::gettext(
-            locale,
-            "This unlinks the number on this computer and deletes its local chats. Other accounts stay.",
-        )],
+        &[&body],
         &crate::i18n::gettext(locale, "Remove"),
         [Action::RemoveAccount(id)],
     );

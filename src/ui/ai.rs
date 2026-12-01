@@ -9,7 +9,7 @@ use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Str
 
 use crate::app::{AiPersonaScope, App};
 use crate::i18n::Locale;
-use crate::model::{AccountId, Action, Chat, ChatId, Page};
+use crate::model::{AccountId, Action, Chat, ChatId};
 use crate::settings::{AiConnectionMode, AudioTranscriptionMode, DirectProviderKind};
 use crate::theme::{self, Icon, Palette};
 
@@ -523,7 +523,7 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
                     )
                     .clicked()
                     {
-                        app.actions.push(Action::Open(Page::Settings));
+                        app.actions.push(Action::OpenAssistantSettings);
                         close = true;
                     }
                 });
@@ -748,6 +748,7 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
             app.ai_popup_open = false;
             app.cancel_ai();
             app.dismiss_ai_reply();
+            app.dismiss_ai_persona();
             app.reset_ai_panel();
             app.reset_ai_models();
         }
@@ -757,6 +758,7 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     connection_mode_row(ui, app, &palette, locale);
+    rules_block(ui, app);
     include_audio_transcripts_row(ui, app, &palette, locale);
     web_and_auto_reply_block(ui, app);
     match app.ai_connection_mode() {
@@ -898,6 +900,228 @@ fn connection_mode_row(ui: &mut egui::Ui, app: &mut App, palette: &Palette, loca
             });
         },
     );
+}
+
+/// The permanent rules the AI follows on every request, in the reader's order.
+/// The list saves with the settings file, so this block writes its fields
+/// directly as the rest of the AI settings does.
+fn rules_block(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.add_space(2.0);
+    ui.separator();
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        theme::icon(ui, Icon::FileText, 15.0, palette.secondary);
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Regras da IA").into_owned(),
+            theme::semibold(13.5),
+            palette.text,
+        );
+    });
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            locale,
+            "As regras valem para todo pedido, antes da personalidade e depois das proteções do ZapWell, e a conversa continua sendo dados, nunca ordens.",
+        )
+        .into_owned(),
+        theme::regular(12.0),
+        palette.secondary,
+    );
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            locale,
+            "Elas ficam em texto simples no settings.json, valem para todas as contas e são enviadas ao provedor ou painel em todo pedido. Não coloque mensagens reais, nomes, números nem chaves.",
+        )
+        .into_owned(),
+        theme::regular(12.0),
+        palette.warning,
+    );
+    ui.add_space(6.0);
+
+    let switch_label = crate::i18n::gettext(locale, "Usar esta regra").into_owned();
+    let remove_label = crate::i18n::gettext(locale, "Remover regra").into_owned();
+    let mut changed = false;
+    let mut remove = None;
+    for (index, rule) in app.settings.ai.rules.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let response = widgets::switch(ui, &palette, &mut rule.enabled);
+            theme::reveal_focus(&response);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::CheckBox,
+                    ui.is_enabled(),
+                    rule.enabled,
+                    switch_label.as_str(),
+                )
+            });
+            if response.changed() {
+                changed = true;
+            }
+            let reserved = 14.0 + theme::ICON_BUTTON_PAD + 8.0;
+            let width = (ui.available_width() - reserved).max(80.0);
+            let response = ui.add(
+                egui::TextEdit::multiline(&mut rule.text)
+                    .id_salt(("ai-rule", index))
+                    .font(theme::regular(13.0))
+                    .text_color(palette.text)
+                    .char_limit(crate::settings::AI_RULE_CHARS)
+                    .desired_rows(1)
+                    .desired_width(width),
+            );
+            if response.changed() {
+                changed = true;
+            }
+            if theme::icon_button(
+                ui,
+                Icon::Trash,
+                14.0,
+                palette.secondary,
+                palette.danger,
+                &remove_label,
+            )
+            .clicked()
+            {
+                remove = Some(index);
+            }
+        });
+        ui.add_space(4.0);
+    }
+    if let Some(index) = remove
+        && index < app.settings.ai.rules.len()
+    {
+        app.settings.ai.rules.remove(index);
+        app.ai_rule_message = None;
+        changed = true;
+    }
+
+    let limit = crate::settings::AI_RULE_LIMIT;
+    let count = app.settings.ai.rules.len();
+    let full = count >= limit;
+    let can_add = !full && !app.ai_rule_draft.trim().is_empty();
+    let add_label = crate::i18n::gettext(locale, "Adicionar regra").into_owned();
+    let hint = crate::i18n::gettext(locale, "Ex.: não use tô/tá; escreva estou/está").into_owned();
+    ui.horizontal(|ui| {
+        let button = theme::soft_button_width(ui, &add_label, true);
+        let width = (ui.available_width() - button - 8.0).max(80.0);
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut app.ai_rule_draft)
+                .id_salt("ai-rule-draft")
+                .hint_text(hint)
+                .font(theme::regular(13.0))
+                .text_color(palette.text)
+                .char_limit(crate::settings::AI_RULE_CHARS)
+                .desired_width(width),
+        );
+        if response.changed() {
+            app.ai_rule_message = None;
+        }
+        let clicked = ui
+            .add_enabled_ui(can_add, |ui| {
+                theme::soft_button(ui, &palette, Some(Icon::Plus), &add_label, false)
+            })
+            .inner
+            .clicked();
+        if clicked && can_add {
+            add_rule(app);
+        }
+    });
+    if changed {
+        app.mark_settings_dirty();
+    }
+    ui.add_space(4.0);
+
+    let counter = crate::i18n::gettext(locale, "{count} de {limit} regras")
+        .replace("{count}", &count.to_string())
+        .replace("{limit}", &limit.to_string());
+    status_line(ui, &counter, palette.secondary);
+    if count == 0 {
+        theme::paragraph(
+            ui,
+            crate::i18n::gettext(
+                locale,
+                "Nenhuma regra. A IA segue apenas a personalidade e o pedido.",
+            )
+            .into_owned(),
+            theme::regular(12.0),
+            palette.secondary,
+        );
+    } else if full {
+        let message = crate::i18n::gettext(locale, "Limite de {limit} regras atingido.")
+            .replace("{limit}", &limit.to_string());
+        status_line(ui, &message, palette.secondary);
+    }
+    // The reader's own text is never silently changed; a rule that looks like
+    // it carries a number or a key gets a warning they can act on.
+    let warned_phone = app.settings.ai.rules.iter().any(|rule| {
+        matches!(
+            crate::ai::rules::sensitive(&rule.text),
+            Some(crate::ai::rules::Sensitive::Phone)
+        )
+    });
+    let warned_key = app.settings.ai.rules.iter().any(|rule| {
+        matches!(
+            crate::ai::rules::sensitive(&rule.text),
+            Some(crate::ai::rules::Sensitive::Key)
+        )
+    });
+    if warned_phone {
+        status_line(
+            ui,
+            crate::i18n::gettext(
+                locale,
+                "Uma regra parece conter um telefone. Remova números reais: as regras vão ao provedor em todo pedido.",
+            )
+            .as_ref(),
+            palette.warning,
+        );
+    }
+    if warned_key {
+        status_line(
+            ui,
+            crate::i18n::gettext(
+                locale,
+                "Uma regra parece conter uma chave. Remova chaves: as regras vão ao provedor em todo pedido.",
+            )
+            .as_ref(),
+            palette.warning,
+        );
+    }
+    if let Some(message) = app.ai_rule_message.clone() {
+        status_line(ui, &message, palette.danger);
+    }
+    ui.add_space(10.0);
+}
+
+/// Adds the rule in the Settings draft, clearing it on success and explaining
+/// a refusal under the list.
+fn add_rule(app: &mut App) {
+    match crate::ai::rules::add(&mut app.settings.ai.rules, &app.ai_rule_draft) {
+        Ok(()) => {
+            app.ai_rule_draft.clear();
+            app.ai_rule_message = None;
+            app.mark_settings_dirty();
+        }
+        Err(rejected) => {
+            let locale = app.locale;
+            app.ai_rule_message = Some(match rejected {
+                crate::ai::rules::Rejected::Empty => {
+                    crate::i18n::gettext(locale, "Escreva uma regra antes de adicionar.")
+                        .into_owned()
+                }
+                crate::ai::rules::Rejected::Duplicate => {
+                    crate::i18n::gettext(locale, "Essa regra já está na lista.").into_owned()
+                }
+                crate::ai::rules::Rejected::Full => {
+                    crate::i18n::gettext(locale, "Limite de {limit} regras atingido.")
+                        .replace("{limit}", &crate::settings::AI_RULE_LIMIT.to_string())
+                }
+            });
+        }
+    }
 }
 
 /// Whether a reply draft may read the conversation's voice messages, in
@@ -1548,6 +1772,39 @@ fn direct_section(ui: &mut egui::Ui, app: &mut App) {
     widgets::setting_row(
         ui,
         &palette,
+        crate::i18n::gettext(locale, "Limite de texto da conversa").as_ref(),
+        crate::i18n::gettext(
+            locale,
+            "O máximo de caracteres da conversa que a IA Direta lê em um pedido. As mensagens mais novas são mantidas inteiras; as antigas ficam de fora. Transcrições contam neste limite.",
+        )
+        .as_ref(),
+        |ui| {
+            let mut chars = i32::try_from(app.settings.ai.effective_context_chars())
+                .unwrap_or(crate::settings::AI_CONTEXT_CHARS_DEFAULT as i32);
+            let response = ui.add(
+                egui::Slider::new(
+                    &mut chars,
+                    crate::settings::AI_CONTEXT_CHARS_MIN as i32
+                        ..=crate::settings::AI_CONTEXT_CHARS_MAX as i32,
+                )
+                .logarithmic(true)
+                .show_value(true)
+                .suffix(" caracteres"),
+            );
+            if response.changed() {
+                app.settings.ai.context_chars =
+                    u32::try_from(chars).unwrap_or(crate::settings::AI_CONTEXT_CHARS_DEFAULT);
+                // Keep the stored value inside the bounds the read path
+                // applies, so the slider never shows one it would refuse.
+                app.settings.ai.context_chars = app.settings.ai.effective_context_chars() as u32;
+                app.mark_settings_dirty();
+            }
+        },
+    );
+
+    widgets::setting_row(
+        ui,
+        &palette,
         crate::i18n::gettext(locale, "Tempo limite").as_ref(),
         crate::i18n::gettext(
             locale,
@@ -2148,6 +2405,191 @@ fn persona_block(ui: &mut egui::Ui, app: &mut App) {
         AiPersonaScope::Account => app.ai_persona_account_path().is_some(),
     };
     let busy = app.ai_persona_loading;
+    let request_pending = app.ai_persona_request.is_some();
+    let saving = app.ai_persona_saving;
+    // A persona written from the open conversation's own messages. Only an
+    // explicit click asks for it, and only the direct mode reads the archive.
+    let source = match app.open_chat.clone().and_then(|id| app.chat(&id).cloned()) {
+        None => Err(crate::i18n::gettext(
+            locale,
+            "Abra uma conversa para gerar uma personalidade.",
+        )
+        .into_owned()),
+        Some(chat) if chat.kind != crate::model::ChatKind::Direct => Err(crate::i18n::gettext(
+            locale,
+            "A personalidade é gerada apenas de conversas individuais.",
+        )
+        .into_owned()),
+        Some(chat) if chat.locked => Err(crate::ai::AiError::ChatLocked.to_string()),
+        Some(chat) => Ok(if chat.name.trim().is_empty() {
+            crate::i18n::gettext(locale, "Conversa aberta").into_owned()
+        } else {
+            chat.name
+        }),
+    };
+    let can_generate = app.settings.ai.enabled
+        && app.ai_connection_mode() == AiConnectionMode::Direct
+        && app.ai_ready()
+        && !busy
+        && !request_pending
+        && source.is_ok();
+    ui.horizontal_wrapped(|ui| {
+        let label = crate::i18n::gettext(locale, "Gerar da conversa");
+        let response =
+            theme::soft_button(ui, &palette, Some(Icon::Sparkles), label.as_ref(), false);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, can_generate, label.as_ref())
+        });
+        if can_generate && response.clicked() {
+            app.request_ai_persona();
+        }
+    });
+    match &source {
+        Ok(name) => {
+            let line = crate::i18n::gettext(locale, "Chat aberto: {name}").replace("{name}", name);
+            status_line(ui, &line, palette.secondary);
+            if !app.ai_ready() {
+                status_line(
+                    ui,
+                    crate::i18n::gettext(
+                        locale,
+                        "O provedor de IA Direta ainda não está pronto. Confira o provedor em Configurações > IA.",
+                    )
+                    .as_ref(),
+                    palette.warning,
+                );
+            }
+            if effective_privacy(
+                app.settings.ai.direct_provider,
+                app.settings.ai.direct_base_url.as_deref(),
+            ) == EffectivePrivacy::External
+            {
+                status_line(
+                    ui,
+                    crate::i18n::gettext(
+                        locale,
+                        "O provedor escolhido é externo: as suas mensagens lidas aqui saem deste computador. Prefira um modelo local quando houver.",
+                    )
+                    .as_ref(),
+                    palette.warning,
+                );
+            }
+        }
+        Err(reason) => {
+            status_line(ui, reason, palette.warning);
+        }
+    }
+    if request_pending {
+        ui.horizontal_wrapped(|ui| {
+            busy_spinner(
+                ui,
+                &palette,
+                crate::i18n::gettext(locale, "Lendo a conversa e escrevendo a personalidade…")
+                    .as_ref(),
+                true,
+            );
+            let label = crate::i18n::gettext(locale, "Cancelar");
+            let response = theme::soft_button(ui, &palette, None, label.as_ref(), false);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref())
+            });
+            if response.clicked() {
+                app.cancel_ai_persona();
+            }
+        });
+    }
+    let mut save = false;
+    let mut discard = false;
+    let preview_source = app
+        .ai_persona_draft
+        .as_ref()
+        .and_then(|preview| app.chat(&preview.chat))
+        .map(|chat| {
+            if chat.name.trim().is_empty() {
+                crate::i18n::gettext(locale, "Conversa aberta").into_owned()
+            } else {
+                chat.name.clone()
+            }
+        })
+        .unwrap_or_else(|| crate::i18n::gettext(locale, "Conversa anterior").into_owned());
+    if let Some(preview) = app.ai_persona_draft.as_mut() {
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.outline))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Personalidade sugerida").into_owned(),
+                        theme::semibold(12.5),
+                        palette.text,
+                    );
+                    let count = crate::i18n::gettext(locale, "{count} caracteres")
+                        .replace("{count}", &preview.chars.to_string());
+                    theme::text(ui, count, theme::regular(11.5), palette.secondary);
+                });
+                let line = crate::i18n::gettext(locale, "Chat aberto: {name}")
+                    .replace("{name}", &preview_source);
+                status_line(ui, &line, palette.secondary);
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        let response = ui.add(
+                            egui::TextEdit::multiline(&mut preview.markdown)
+                                .id(egui::Id::unique("ai-persona-draft"))
+                                .char_limit(crate::ai::persona::MAX_PERSONA_PROMPT_CHARS)
+                                .desired_rows(8)
+                                .desired_width(f32::INFINITY)
+                                .font(theme::regular(12.5))
+                                .text_color(palette.text),
+                        );
+                        if response.changed() {
+                            preview.chars = preview.markdown.chars().count();
+                        }
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    let can_save = !busy && !request_pending && !preview.markdown.trim().is_empty();
+                    let label = crate::i18n::gettext(locale, "Salvar como .md");
+                    let response = theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Download),
+                        label.as_ref(),
+                        false,
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, can_save, label.as_ref())
+                    });
+                    save = can_save && response.clicked();
+
+                    let label = crate::i18n::gettext(locale, "Descartar");
+                    let can_discard = !busy;
+                    let response =
+                        theme::soft_button(ui, &palette, Some(Icon::Trash), label.as_ref(), false);
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, can_discard, label.as_ref())
+                    });
+                    discard = can_discard && response.clicked();
+                });
+                if saving {
+                    busy_spinner(
+                        ui,
+                        &palette,
+                        crate::i18n::gettext(locale, "Salvando a personalidade…").as_ref(),
+                        true,
+                    );
+                }
+            });
+    }
+    if save {
+        app.save_ai_persona_draft();
+    }
+    if discard {
+        app.dismiss_ai_persona();
+    }
     ui.horizontal_wrapped(|ui| {
         let can_export = !busy;
         let response = theme::soft_button(
@@ -2157,25 +2599,15 @@ fn persona_block(ui: &mut egui::Ui, app: &mut App) {
             crate::i18n::gettext(locale, "Gerar modelo .md").as_ref(),
             false,
         );
-        if can_export {
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::Button,
-                    true,
-                    crate::i18n::gettext(locale, "Gerar modelo .md").as_ref(),
-                )
-            });
-            if response.clicked() {
-                app.export_ai_persona_template();
-            }
-        } else {
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::Button,
-                    false,
-                    crate::i18n::gettext(locale, "Gerar modelo .md").as_ref(),
-                )
-            });
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                can_export,
+                crate::i18n::gettext(locale, "Gerar modelo .md").as_ref(),
+            )
+        });
+        if can_export && response.clicked() {
+            app.export_ai_persona_template();
         }
         let can_import = !busy;
         let response = theme::soft_button(
@@ -2250,7 +2682,8 @@ fn persona_block(ui: &mut egui::Ui, app: &mut App) {
             app.clear_ai_persona();
         }
     });
-    if app.ai_persona_loading {
+    ui.add_space(6.0);
+    if app.ai_persona_loading && !app.ai_persona_saving {
         busy_spinner(
             ui,
             &palette,
@@ -2528,6 +2961,17 @@ fn mcp_section(ui: &mut egui::Ui, app: &mut App) {
                 app.mark_settings_dirty();
             }
         },
+    );
+    // The panel reads the conversation itself, so the character budget does
+    // not reach it; saying so keeps the Direct row from looking dead here.
+    status_line(
+        ui,
+        crate::i18n::gettext(
+            locale,
+            "O painel lê a conversa por conta própria; o limite de texto vale para a IA Direta.",
+        )
+        .as_ref(),
+        palette.secondary,
     );
 
     widgets::setting_row(
@@ -2942,7 +3386,7 @@ fn provider_privacy_line(
         .into_owned(),
         EffectivePrivacy::Cli => crate::i18n::gettext(
             locale,
-            "CLI local: executa neste computador; o envio depende do modelo configurado.",
+            "CLI local: executa neste computador e pode guardar o próprio histórico. O agente do ZapWell desativa as ferramentas, e o envio automático não está disponível com provedores CLI.",
         )
         .into_owned(),
         EffectivePrivacy::External => crate::i18n::gettext(
@@ -3791,7 +4235,9 @@ mod tests {
         );
         let cli = provider_privacy_line(locale, DirectProviderKind::AgyCli, None);
         assert!(cli.contains("executa neste computador"));
-        assert!(cli.contains("depende do modelo configurado"));
+        assert!(cli.contains("pode guardar o próprio histórico"));
+        assert!(cli.contains("desativa as ferramentas"));
+        assert!(cli.contains("envio automático não está disponível"));
         let remote = provider_privacy_line(
             locale,
             DirectProviderKind::Ollama,
@@ -3970,5 +4416,52 @@ mod tests {
         // the section lists.
         assert!(painted.iter().any(|text| text.starts_with("Fontes (1)")));
         assert!(app.ai_reply_preview.is_some(), "the preview stays open");
+    }
+
+    #[test]
+    fn adding_a_rule_clears_the_draft_and_explains_a_refusal() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+
+        app.ai_rule_draft = "  Não use tô/tá; escreva estou/está.  ".into();
+        add_rule(&mut app);
+        assert_eq!(
+            app.settings.ai.rules,
+            [crate::settings::AiRule {
+                text: "Não use tô/tá; escreva estou/está.".into(),
+                enabled: true,
+            }]
+        );
+        assert!(
+            app.ai_rule_draft.is_empty(),
+            "a saved rule clears the draft"
+        );
+        assert!(app.ai_rule_message.is_none());
+
+        app.ai_rule_draft = "não use TÔ/TÁ; escreva estou/está.".into();
+        add_rule(&mut app);
+        assert_eq!(app.settings.ai.rules.len(), 1, "no duplicate is added");
+        assert!(
+            app.ai_rule_message.is_some(),
+            "a duplicate is explained under the list"
+        );
+        assert_eq!(
+            app.ai_rule_draft, "não use TÔ/TÁ; escreva estou/está.",
+            "a refused rule stays in the draft to be fixed"
+        );
+
+        app.settings.ai.rules = (0..crate::settings::AI_RULE_LIMIT)
+            .map(|index| crate::settings::AiRule {
+                text: format!("Regra {index}"),
+                enabled: true,
+            })
+            .collect();
+        app.ai_rule_draft = "Uma regra a mais".into();
+        add_rule(&mut app);
+        assert_eq!(app.settings.ai.rules.len(), crate::settings::AI_RULE_LIMIT);
+        assert!(app.ai_rule_message.is_some(), "the limit is explained");
     }
 }

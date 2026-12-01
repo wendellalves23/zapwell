@@ -101,6 +101,9 @@ const ON_DEMAND: i32 = 6;
 /// Voice messages one direct reply draft transcribes before it asks the
 /// model, so a long conversation does not wait on every audio upload.
 const AI_REPLY_AUDIO_LIMIT: usize = 3;
+/// How far back a persona generated from a conversation reads the reader's
+/// own messages. Older messages stay out of the document.
+const PERSONA_WINDOW_SECS: i64 = 90 * 24 * 60 * 60;
 
 /// Whether a history chunk of `sync_type` is the chat history a fresh link
 /// waits for, and so earns the "Loading chat history" banner.
@@ -1028,6 +1031,8 @@ pub async fn run(
         archive_requests: HashMap::new(),
         archive_sequence: 0,
         account_session: 0,
+        removal_in_progress: false,
+        keep_after_failed_deregistration: false,
         early_acks: HashMap::new(),
         pin_generation: HashMap::new(),
         withheld_pages: Vec::new(),
@@ -1079,6 +1084,7 @@ pub async fn run(
         ai_tasks: HashMap::new(),
         ai_cancels: HashMap::new(),
         ai_auto_tasks: HashMap::new(),
+        ai_auto_draft_only: HashSet::new(),
         auto_reply_paused: false,
         online_wanted: false,
         online_changed: Instant::now(),
@@ -1271,6 +1277,12 @@ impl Worker {
         first: RuntimeEvent,
         waiting: &mut mpsc::UnboundedReceiver<RuntimeEvent>,
     ) {
+        if is_logout_event(&first) {
+            // Unlinking clears the archive and VACUUMs it. Neither can run
+            // inside the batch the other events share.
+            self.runtime_event(first).await;
+            return;
+        }
         let batched = self.open_batch();
         self.runtime_event(first).await;
         let started = Instant::now();
@@ -1281,6 +1293,11 @@ impl Worker {
             let Ok(event) = waiting.try_recv() else {
                 break;
             };
+            if is_logout_event(&event) {
+                self.close_batch(batched);
+                self.runtime_event(event).await;
+                return;
+            }
             self.runtime_event(event).await;
         }
         self.close_batch(batched);
@@ -1327,6 +1344,16 @@ impl Worker {
 /// the longest a batch keeps the interface's commands waiting.
 const EVENT_BATCH: usize = 500;
 const EVENT_BATCH_TIME: Duration = Duration::from_millis(250);
+
+/// Whether this runtime event is the library's logout, which ends a session
+/// and must not share an open archive transaction.
+fn is_logout_event(event: &RuntimeEvent) -> bool {
+    matches!(
+        event,
+        RuntimeEvent::WhatsApp { event, .. }
+            if matches!(&**event, wa_events::Event::LoggedOut(_))
+    )
+}
 
 enum RuntimeEvent {
     /// A callback from a connection's event handler, under the session that
@@ -1386,6 +1413,92 @@ fn set_aside_unreadable_archive(dirs: &AccountDirs) -> std::io::Result<PathBuf> 
         }
     }
     Ok(kept)
+}
+
+/// Deletes one file that must be gone, treating "already missing" as success
+/// and naming the path when it could not be removed or is still there.
+fn remove_file_checked(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!("{} could not be removed: {error}", path.display()));
+        }
+    }
+    if path.try_exists().unwrap_or(true) {
+        return Err(format!("{} is still there", path.display()));
+    }
+    Ok(())
+}
+
+/// Deletes a directory tree that must be gone. "Already missing" is success:
+/// an interrupted earlier attempt is finished by this one.
+fn remove_directory_checked(path: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!("{} could not be removed: {error}", path.display()));
+        }
+    }
+    if path.try_exists().unwrap_or(true) {
+        return Err(format!("{} is still there", path.display()));
+    }
+    Ok(())
+}
+
+/// Deletes the device store and its SQLite side files, never reporting
+/// success while one remains.
+fn remove_session_files(dirs: &AccountDirs) -> Result<(), String> {
+    let session = dirs.session_db();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut path = session.clone().into_os_string();
+        path.push(suffix);
+        remove_file_checked(Path::new(&path))?;
+    }
+    Ok(())
+}
+
+/// Deletes the archive and its SQLite side files. The caller must have
+/// dropped its connection first, or Windows keeps the file open.
+fn remove_archive_files(dirs: &AccountDirs) -> Result<(), String> {
+    let archive = dirs.archive_db();
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut path = archive.clone().into_os_string();
+        path.push(suffix);
+        remove_file_checked(Path::new(&path))?;
+    }
+    Ok(())
+}
+
+/// Deletes both account folders: session, archive, stickers and settings in
+/// `state`, and avatars, media and transcripts in `cache`.
+fn remove_account_directories(dirs: &AccountDirs) -> Result<(), String> {
+    remove_directory_checked(&dirs.state)?;
+    remove_directory_checked(&dirs.cache)
+}
+
+/// Removes a linked account's local data in the safe order: the device store
+/// first (so a failure cannot leave usable keys behind), then the archive
+/// (after `close_archive` dropped its connection), then its keyring key, and
+/// only then the folders. Returns a warning when the files went but the
+/// keyring entry could not be deleted; `Err` means the account must be kept.
+fn remove_account_files(
+    dirs: &AccountDirs,
+    close_archive: impl FnOnce() -> Result<(), String>,
+    forget_key: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Option<String>, String> {
+    remove_session_files(dirs)?;
+    close_archive()?;
+    remove_archive_files(dirs)?;
+    let key_warning = match crate::archive::archive_key_identity(&dirs.archive_db()) {
+        Ok(identity) => forget_key(&identity).err(),
+        Err(error) => Some(format!(
+            "the archive key could not be identified: {error:#}"
+        )),
+    };
+    remove_account_directories(dirs)?;
+    Ok(key_warning)
 }
 
 /// A short explanation for a failed invite lookup or join. Protocol errors
@@ -1643,6 +1756,14 @@ struct Worker {
     /// group edit's) or ack from the old session is ignored rather than
     /// written to the next one.
     account_session: u64,
+    /// A RemoveAccount is handling this logout. The library sends LoggedOut
+    /// even when the phone did not confirm deregistration, and its unlink
+    /// cleanup must not run behind the removal's own fail-closed one.
+    removal_in_progress: bool,
+    /// Deregistration was not confirmed: keep the session, archive and caches
+    /// and restart the link so the reader can remove the device on the phone
+    /// and retry.
+    keep_after_failed_deregistration: bool,
     /// Description notices must outlive metadata requested before they arrived.
     description_generation: HashMap<String, u64>,
     /// Superseded metadata operations cannot update the archive or retry queue.
@@ -1683,6 +1804,9 @@ struct Worker {
     /// Automatic answers in flight, separate from `ai_tasks` so cancelling a
     /// manual request never stops one and pausing stops them all.
     ai_auto_tasks: HashMap<u64, tokio::task::AbortHandle>,
+    /// Automatic answers whose newest message the budget cut, so only a draft
+    /// may be stored and nothing is sent.
+    ai_auto_draft_only: HashSet<u64>,
     /// Every automatic answer is paused for this account.
     auto_reply_paused: bool,
     /// The stored phone setting could not be read at startup; it is read
@@ -2045,6 +2169,8 @@ struct AiReplyContext {
     /// How many voice messages already had a cached transcript, whose text
     /// was put in `messages` already.
     cached: usize,
+    /// Whether the newest message alone overflowed the budget and was cut.
+    newest_truncated: bool,
 }
 
 /// One voice message a direct reply draft may transcribe before it asks the
@@ -2059,20 +2185,45 @@ struct AiPendingAudio {
     path: Option<PathBuf>,
 }
 
+/// What one archived row contributes to a direct reply draft's audio state.
+enum AiAudioSlot {
+    /// Not a voice message, or transcription is off.
+    None,
+    /// Its cached transcript is already in the message body.
+    Cached,
+    /// It still waits for a transcript, with the downloaded file when known.
+    Pending { id: String, path: Option<PathBuf> },
+}
+
 /// Replaces the placeholders of the voice messages a direct reply draft can
 /// read with their fresh transcripts, reporting each one so its bubble
 /// catches up. At most [`AI_REPLY_AUDIO_LIMIT`] files are transcribed here,
-/// and a failure never stops the draft.
+/// and a failure never stops the draft. Newest first: a recent transcript
+/// that fills the budget stops older uploads, and a message the budget would
+/// drop is never sent to the transcription provider.
+struct AiAudioRun<'a> {
+    request_id: u64,
+    chat: &'a str,
+    events: &'a std::sync::mpsc::Sender<Event>,
+    waker: &'a Waker,
+    cancel: &'a crate::ai::local_whisper::Cancel,
+}
+
 async fn ai_reply_audio(
     context: AiReplyContext,
+    budget: usize,
     config: Option<&audio::AudioTranscriptionConfig>,
-    request_id: u64,
-    chat: &str,
-    events: &std::sync::mpsc::Sender<Event>,
-    waker: &Waker,
-    cancel: &crate::ai::local_whisper::Cancel,
+    run: AiAudioRun<'_>,
 ) -> (Vec<AiContextMessage>, Option<AiAudioSummary>) {
+    let AiAudioRun {
+        request_id,
+        chat,
+        events,
+        waker,
+        cancel,
+    } = run;
     let AiReplyContext {
+        chat_name,
         messages,
         audios,
         cached,
@@ -2086,13 +2237,21 @@ async fn ai_reply_audio(
         cached,
         ..AiAudioSummary::default()
     };
+    let mut pending = audios;
+    pending.sort_by_key(|pending| pending.index);
     let mut attempted = 0usize;
-    for pending in audios {
-        let AiPendingAudio { id, index, path } = pending;
+    while let Some(AiPendingAudio { id, index, path }) = pending.pop() {
+        if attempted >= AI_REPLY_AUDIO_LIMIT {
+            break;
+        }
         let Some(path) = path else {
             continue;
         };
-        if attempted >= AI_REPLY_AUDIO_LIMIT {
+        // Only a message the budget keeps whole may be uploaded, and a cut
+        // newest message never is.
+        let (kept, truncated) =
+            crate::ai::context::conversation_fit(&messages, chat_name.as_deref(), budget);
+        if truncated || index < messages.len() - kept {
             break;
         }
         attempted += 1;
@@ -2118,6 +2277,30 @@ async fn ai_reply_audio(
             result,
         });
         waker.wake();
+        // A transcript can be far longer than the placeholder it replaced, so
+        // the conversation is fitted again after every substitution.
+        let fit = crate::ai::context::fit_conversation(&mut messages, chat_name.as_deref(), budget);
+        if fit.dropped > index {
+            // The transcript pushed this message itself out, so every older
+            // one is out too and none may be uploaded.
+            pending.clear();
+            break;
+        }
+        if fit.dropped > 0 {
+            pending.retain(|older| older.index >= fit.dropped);
+            for older in &mut pending {
+                older.index -= fit.dropped;
+            }
+            log::debug!(
+                "ai context: {} messages, {} chars, {} dropped after transcription",
+                messages.len(),
+                fit.chars,
+                fit.dropped
+            );
+        }
+        if fit.truncated {
+            break;
+        }
     }
     let read = summary.transcribed + summary.cached + summary.in_progress + summary.failed;
     (messages, (read > 0).then_some(summary))
@@ -2211,6 +2394,23 @@ fn summary_message_limit(invocation: &Invocation, fallback: u16) -> u16 {
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(fallback)
         .clamp(5, 100)
+}
+
+/// What every summary is asked to keep: the material's own structure.
+const SUMMARY_STRUCTURE: &str = "Preserve os parágrafos e as quebras de linha do material. Use listas com marcadores quando houver itens.";
+
+/// The request a `/resumo` sends. A typed text is summarized on its own, so
+/// it never names the chat; a summary of the conversation does, with the
+/// bounded number of messages the command asked for. Either way the answer
+/// keeps the material's paragraphs, line breaks and lists.
+fn summary_request(text: String, chat: &str, limit: u16, typed: bool) -> AssistRequest {
+    let mut request = AssistRequest::new(AssistMode::Summarize, text);
+    request.instruction = Some(SUMMARY_STRUCTURE.to_owned());
+    if !typed {
+        request.jid = Some(chat.to_owned());
+        request.context_limit = Some(limit);
+    }
+    request
 }
 
 /// The conversation as text for a summary, named only by what the bubbles
@@ -2326,7 +2526,7 @@ async fn ai_slash_run(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
 /// assistant to research the subject. The hits ride along as sources.
 async fn slash_research(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
     let SlashRun {
-        chat,
+        chat: _,
         invocation,
         text,
         config,
@@ -2362,7 +2562,7 @@ async fn slash_research(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
         web::format_untrusted_web_block("pesquisa", &response.provider, &response.query, &body);
     let mut request = AssistRequest::new(AssistMode::Research, query.to_owned());
     request.web_context = Some(web_context);
-    request.jid = Some(chat.to_owned());
+    // Research reads the web, never the conversation.
     let reply = ai_assist(&config, &request).await?;
     let sources = response
         .results
@@ -2379,7 +2579,7 @@ async fn slash_research(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
 /// assistant about it. The page rides along as the draft's title and source.
 async fn slash_link(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
     let SlashRun {
-        chat,
+        chat: _,
         invocation,
         text,
         config,
@@ -2396,7 +2596,7 @@ async fn slash_link(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
     let web_context = web::format_untrusted_web_block("link", &page.url, &page.title, &page.text);
     let mut request = AssistRequest::new(AssistMode::Link, page.url.clone());
     request.web_context = Some(web_context);
-    request.jid = Some(chat.to_owned());
+    // Reading a link reads that page, never the conversation.
     let reply = ai_assist(&config, &request).await?;
     let title = optional_text(&page.title)
         .map(str::to_owned)
@@ -2422,36 +2622,43 @@ async fn slash_summary(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
         cancel,
         ..
     } = run;
+    let typed = optional_text(&invocation.argument).filter(|value| value.parse::<u16>().is_err());
     let limit = match &config {
         AiBackendConfig::Direct(direct) => summary_message_limit(invocation, direct.context_limit),
         AiBackendConfig::McpPanel(panel) => summary_message_limit(invocation, panel.context_limit),
     };
     let text = match &config {
-        AiBackendConfig::McpPanel(_) => optional_text(&invocation.argument)
-            .filter(|value| value.parse::<u16>().is_err())
+        AiBackendConfig::McpPanel(_) => typed
             .map(str::to_owned)
             .unwrap_or_else(|| "Resuma a conversa deste chat.".to_owned()),
         AiBackendConfig::Direct(direct) => {
-            let context = direct_context.unwrap_or_default();
-            let (messages, _summary) = ai_reply_audio(
-                context,
-                direct.audio.as_deref(),
-                request_id,
-                chat,
-                events,
-                waker,
-                cancel,
-            )
-            .await;
-            transcript_text(&messages)
+            if let Some(typed) = typed {
+                typed.to_owned()
+            } else {
+                let context = direct_context.unwrap_or_default();
+                let (messages, _summary) = ai_reply_audio(
+                    context,
+                    crate::ai::context::budget(direct.context_chars),
+                    direct.audio.as_deref(),
+                    AiAudioRun {
+                        request_id,
+                        chat,
+                        events,
+                        waker,
+                        cancel,
+                    },
+                )
+                .await;
+                transcript_text(&messages)
+            }
         }
     };
     if text.trim().is_empty() {
         return Err(AiError::MissingChat);
     }
-    let mut request = AssistRequest::new(AssistMode::Summarize, text);
-    request.jid = Some(chat.to_owned());
-    request.context_limit = Some(limit);
+    // A typed text is summarized as it is. Only a summary of the conversation
+    // names the chat and asks the panel to read it.
+    let request = summary_request(text, chat, limit, typed.is_some());
     let reply = ai_assist(&config, &request).await?;
     Ok(draft_from_assist(reply, Vec::new(), None))
 }
@@ -2460,7 +2667,7 @@ async fn slash_summary(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
 /// on, with the typed language or tone when there is one.
 async fn slash_assist(run: SlashRun<'_>, mode: AssistMode) -> Result<ReplyDraft, AiError> {
     let SlashRun {
-        chat,
+        chat: _,
         invocation,
         text,
         config,
@@ -2468,7 +2675,9 @@ async fn slash_assist(run: SlashRun<'_>, mode: AssistMode) -> Result<ReplyDraft,
     } = run;
     let text = optional_text(text).ok_or(AiError::Validation)?;
     let mut request = AssistRequest::new(mode, text.to_owned());
-    request.jid = Some(chat.to_owned());
+    // Rewriting, translating or correcting the text never needs the chat id.
+    // Only a summary of the conversation does, and that lives in
+    // `slash_summary`.
     match mode {
         AssistMode::Translate => {
             request.target_lang = optional_text(&invocation.argument).map(str::to_owned);
@@ -2503,12 +2712,15 @@ async fn slash_reply(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
             let chat_name = context.chat_name.take();
             let (messages, summary) = ai_reply_audio(
                 context,
+                crate::ai::context::budget(direct.context_chars),
                 direct.audio.as_deref(),
-                request_id,
-                chat,
-                events,
-                waker,
-                cancel,
+                AiAudioRun {
+                    request_id,
+                    chat,
+                    events,
+                    waker,
+                    cancel,
+                },
             )
             .await;
             let client = crate::ai::direct::DirectClient::new(direct.clone())?;
@@ -2542,12 +2754,15 @@ async fn auto_reply_draft(
             let chat_name = context.chat_name.take();
             let (messages, summary) = ai_reply_audio(
                 context,
+                crate::ai::context::budget(direct.context_chars),
                 direct.audio.as_deref(),
-                request_id,
-                chat,
-                events,
-                waker,
-                cancel,
+                AiAudioRun {
+                    request_id,
+                    chat,
+                    events,
+                    waker,
+                    cancel,
+                },
             )
             .await;
             let mut draft = client.reply(chat_name.as_deref(), &messages).await?;
@@ -3085,6 +3300,10 @@ impl Worker {
             if matches!(status, LinkStatus::Connected) {
                 // The phone may have history for us again.
                 self.prefetch.on_connected();
+                // A cancelled deregistration left this set while the link
+                // came back; a real logout from now on is not that attempt.
+                self.keep_after_failed_deregistration = false;
+                self.removal_in_progress = false;
             }
             // Dropping the link ends what was in flight. An idle list has
             // nothing new to tell the window.
@@ -3307,6 +3526,9 @@ impl Worker {
         chat: &str,
         result: Result<ReplyDraft, AiError>,
     ) {
+        // A budget that cut the newest message forces a draft, even when the
+        // chat's rule asks for an automatic send.
+        let draft_only = self.ai_auto_draft_only.remove(&request_id);
         if self.auto_reply_paused {
             self.emit(Event::AiAutoReplyDone {
                 request_id,
@@ -3350,7 +3572,12 @@ impl Worker {
                 return;
             }
         };
-        match rule.mode {
+        let mode = if draft_only {
+            ChatAutoReplyMode::Draft
+        } else {
+            rule.mode
+        };
+        match mode {
             ChatAutoReplyMode::Draft => {
                 let at = crate::util::now();
                 // Everything the guard saw may have changed while the answer
@@ -3455,6 +3682,15 @@ impl Worker {
         matches!(self.archive.chat(chat), Ok(Some(row)) if row.locked)
     }
 
+    /// Whether the chat is a one-to-one conversation, from the archive when
+    /// it knows the chat and from its id otherwise.
+    fn chat_is_direct(&self, chat: &str) -> bool {
+        match self.archive.chat(chat) {
+            Ok(Some(row)) => row.kind == ChatKind::Direct,
+            _ => ChatKind::from_id(chat) == ChatKind::Direct,
+        }
+    }
+
     /// Whether the chat is a group, from the archive when it knows the chat
     /// and from its id otherwise.
     fn chat_is_group(&self, chat: &str) -> bool {
@@ -3497,18 +3733,47 @@ impl Worker {
         });
     }
 
+    /// A name the AI may read. A chat or sender whose name is a phone number,
+    /// or carries a long digit run, is left out instead of being sent to a
+    /// model provider as context.
+    fn ai_safe_name(name: &str) -> Option<String> {
+        let name = name.trim();
+        if name.is_empty() || crate::util::international_phone(name).is_some() {
+            return None;
+        }
+        let longest_digits = name
+            .split(|character: char| !character.is_ascii_digit())
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        // Separators can split one number into short runs, as in
+        // "+55 11 91234-5678" or "55.11.91234-5678". Count the whole name,
+        // not only its longest run.
+        let total_digits = name.chars().filter(char::is_ascii_digit).count();
+        (longest_digits < 7 && total_digits < 7).then(|| name.to_owned())
+    }
+
     /// The conversation a direct reply draft reads: the chat's name, when the
-    /// archive knows one, and its last `limit` messages, oldest first. Media
-    /// becomes a placeholder and captions stay. With `transcribe` on, a voice
-    /// message whose transcript is cached here reads that text instead, and
-    /// one still without a transcript is handed back for the draft to make;
-    /// no attachment, phone number, or message body is logged here.
-    fn ai_reply_context(&self, chat: &str, limit: usize, transcribe: bool) -> AiReplyContext {
+    /// archive knows one, and its last `limit` messages, oldest first, kept
+    /// inside `budget` characters. Media becomes a placeholder and captions
+    /// stay. With `transcribe` on, a voice message whose transcript is cached
+    /// here reads that text instead, and one still without a transcript is
+    /// handed back for the draft to make; no attachment, phone number, or
+    /// message body is logged here.
+    ///
+    /// Only the newest messages that fit whole are kept. When the newest
+    /// alone overflows, it is the one message kept and its body is cut to the
+    /// budget; it is never offered for transcription, since the transcript
+    /// would not fit either.
+    fn ai_reply_context(
+        &self,
+        chat: &str,
+        limit: usize,
+        budget: usize,
+        transcribe: bool,
+    ) -> AiReplyContext {
         let chat_name = match self.archive.chat(chat) {
-            Ok(Some(row)) => {
-                let name = row.name.trim();
-                (!name.is_empty()).then(|| name.to_owned())
-            }
+            Ok(Some(row)) => Self::ai_safe_name(&row.name),
             Ok(None) => None,
             Err(error) => {
                 log::warn!("could not read a chat name for the AI draft: {error}");
@@ -3526,37 +3791,175 @@ impl Worker {
             }
         };
         let cache_dir = self.dirs.ai_transcript_cache_dir();
-        let mut context = AiReplyContext {
-            chat_name,
-            ..AiReplyContext::default()
-        };
+        // First pass: the readable form of every archived row, oldest first,
+        // so the budget can be measured before any transcript is made.
+        let mut prepared = Vec::with_capacity(rows.len());
         for row in &rows {
             let Some(mut message) = Self::ai_context_message(row) else {
                 continue;
             };
-            let index = context.messages.len();
-            let mut pending = None;
+            let mut audio = AiAudioSlot::None;
             if transcribe && let Content::Audio { media, .. } = &row.content {
                 match audio::load_cached_transcript(&cache_dir, chat, &row.id) {
                     Some(entry) => {
                         message.body = format!("[Áudio transcrito] {}", entry.text);
-                        context.cached += 1;
+                        audio = AiAudioSlot::Cached;
                     }
                     None => {
-                        pending = Some(AiPendingAudio {
+                        audio = AiAudioSlot::Pending {
                             id: row.id.clone(),
-                            index,
                             path: self.ai_audio_file(media),
-                        });
+                        };
+                    }
+                }
+            }
+            prepared.push((message, audio));
+        }
+        let costs: Vec<usize> = prepared
+            .iter()
+            .map(|(message, _)| crate::ai::context::message_cost(message))
+            .collect();
+        let remaining = budget.saturating_sub(crate::ai::context::conversation_overhead(
+            chat_name.as_deref(),
+        ));
+        let (kept, truncated) = crate::ai::context::newest_fit(&costs, remaining);
+        let dropped = prepared.len() - kept;
+        let chars = costs.iter().rev().take(kept).sum::<usize>()
+            + crate::ai::context::conversation_overhead(chat_name.as_deref());
+        // Second pass: only the kept rows become the context, oldest first.
+        let mut context = AiReplyContext {
+            chat_name,
+            newest_truncated: truncated,
+            ..AiReplyContext::default()
+        };
+        for (message, audio) in prepared.into_iter().skip(dropped) {
+            let index = context.messages.len();
+            // A cut newest message is never transcribed: the transcript would
+            // not fit, and its bubble is not what the draft read.
+            if !truncated {
+                match audio {
+                    AiAudioSlot::None => {}
+                    AiAudioSlot::Cached => context.cached += 1,
+                    AiAudioSlot::Pending { id, path } => {
+                        context.audios.push(AiPendingAudio { id, index, path })
                     }
                 }
             }
             context.messages.push(message);
-            if let Some(pending) = pending {
-                context.audios.push(pending);
+        }
+        log::debug!(
+            "ai context: {} messages, {} chars, {} dropped",
+            context.messages.len(),
+            chars,
+            dropped
+        );
+        context
+    }
+
+    /// The reader's own text messages a persona is generated from, oldest
+    /// first: at most `limit` of the newest archived rows, from the last 90
+    /// days, with media captions, forwards, quotes, mentions, reactions,
+    /// calls, and system rows left out. A message that carries a phone-like
+    /// number or a link with credentials is skipped whole. Every body is
+    /// capped at 500 characters and the list is fitted to `budget` after
+    /// escaping. No chat name, sender, JID, or attachment is read into the
+    /// result.
+    fn ai_persona_context(&self, chat: &str, limit: usize, budget: usize) -> Vec<AiContextMessage> {
+        let limit = limit.clamp(1, 100);
+        let rows = match self.archive.messages(chat, None, limit) {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("could not read a chat for the AI persona: {error}");
+                return Vec::new();
+            }
+        };
+        let cutoff = crate::util::now().saturating_sub(PERSONA_WINDOW_SECS);
+        let mut messages = Vec::with_capacity(limit);
+        // `archive.messages` is oldest first; walk from the newest so the
+        // newest eligible messages are kept.
+        for row in rows.iter().rev() {
+            if messages.len() == limit || row.timestamp < cutoff {
+                break;
+            }
+            if !row.from_me
+                || row.forwarded
+                || row.quoted.is_some()
+                || !row.mentions.is_empty()
+                || !row.reactions.is_empty()
+            {
+                continue;
+            }
+            let Content::Text { text, .. } = &row.content else {
+                continue;
+            };
+            let text = text.trim();
+            if text.is_empty() || !Self::persona_text_is_safe(text) {
+                continue;
+            }
+            messages.push(AiContextMessage {
+                sender: String::new(),
+                from_me: true,
+                timestamp: row.timestamp,
+                body: crate::ai::context::truncate_chars(
+                    text,
+                    crate::ai::direct::PERSONA_MESSAGE_CHARS,
+                ),
+            });
+        }
+        messages.reverse();
+        let messages = crate::ai::direct::fit_persona_messages(&messages, budget);
+        log::debug!("ai persona context: {} messages", messages.len());
+        messages
+    }
+
+    /// Whether one of the reader's messages may be sent to a model for a
+    /// persona: no phone-like number and no link carrying credentials.
+    fn persona_text_is_safe(text: &str) -> bool {
+        !Self::has_phone_like_number(text) && !Self::has_credential_url(text)
+    }
+
+    /// Whether `text` holds a run of seven or more digits, spaces, dashes,
+    /// dots, slashes and parentheses being read as one number. A JID, a phone
+    /// number, and an identification code all count; the message is left out.
+    fn has_phone_like_number(text: &str) -> bool {
+        let mut digits = 0usize;
+        let mut in_run = false;
+        for character in text.chars() {
+            if character.is_ascii_digit() {
+                digits += 1;
+                in_run = true;
+            } else {
+                if in_run && matches!(character, '+' | ' ' | '-' | '(' | ')' | '.' | '/') {
+                    // A separator keeps the same number open.
+                    continue;
+                }
+                if digits >= 7 {
+                    return true;
+                }
+                digits = 0;
+                in_run = false;
             }
         }
-        context
+        digits >= 7
+    }
+
+    /// Whether `text` holds a URL whose authority carries credentials, as in
+    /// `https://user:secret@host/`.
+    fn has_credential_url(text: &str) -> bool {
+        let mut rest = text;
+        while let Some(scheme) = rest.find("://") {
+            let authority = &rest[scheme + 3..];
+            let end = authority
+                .find(|character: char| {
+                    character.is_whitespace() || matches!(character, '/' | '?' | '#')
+                })
+                .unwrap_or(authority.len());
+            if authority[..end].contains('@') {
+                return true;
+            }
+            rest = &authority[end..];
+        }
+        false
     }
 
     /// The downloaded file of one attachment, from the path the archive names
@@ -3599,10 +4002,8 @@ impl Worker {
             message
                 .sender_name
                 .as_deref()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or("Contato")
-                .to_owned()
+                .and_then(Self::ai_safe_name)
+                .unwrap_or_else(|| "Contato".to_owned())
         };
         Some(AiContextMessage {
             sender,
@@ -4183,8 +4584,19 @@ impl Worker {
 
     async fn start_bot(&mut self) {
         let path = self.dirs.session_db();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        if let Some(parent) = path.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            self.set_status(LinkStatus::Failed(format!(
+                "Could not create the session folder: {error}"
+            )));
+            return;
+        }
+        if let Err(error) = crate::paths::private_session_file(&path) {
+            self.set_status(LinkStatus::Failed(format!(
+                "Could not restrict the device store: {error}"
+            )));
+            return;
         }
         let store = match device_store::open(&path).await {
             Ok(store) => store,
@@ -4195,6 +4607,14 @@ impl Worker {
                 return;
             }
         };
+        // SQLite creates its side files beside the store; keep them as
+        // private as the database itself.
+        if let Err(error) = crate::paths::restrict_session_files(&path) {
+            self.set_status(LinkStatus::Failed(format!(
+                "Could not restrict the device store: {error}"
+            )));
+            return;
+        }
         let sender = self.wa_sender.clone();
         let builder = host_owned_presence(Bot::builder().with_backend(store))
             .with_watched_ab_props([
@@ -5755,25 +6175,138 @@ impl Worker {
         self.emit(self.me_event());
     }
 
-    async fn on_logged_out(&mut self) {
-        self.stop_chat_export().await;
-        self.contact_generation = self.contact_generation.wrapping_add(1);
+    /// Removes an account for good after its phone has confirmed the linked
+    /// device is gone. If the phone does not confirm, nothing local is
+    /// deleted and the reader is told to remove the device on the phone and
+    /// try again.
+    async fn remove_account(&mut self) {
+        self.removal_in_progress = true;
+        self.keep_after_failed_deregistration = false;
+        if let Some(client) = self.client.clone() {
+            match tokio::time::timeout(Duration::from_secs(15), client.logout()).await {
+                Ok(report) => {
+                    if !matches!(
+                        report.deregistration,
+                        whatsapp_rust::DeregistrationOutcome::Confirmed
+                    ) {
+                        // The library still sends LoggedOut; `on_logged_out`
+                        // sees this flag and keeps every local file.
+                        self.keep_after_failed_deregistration = true;
+                        self.emit(Event::Error(
+                            "WhatsApp did not confirm removing this account. Remove the linked device on your phone, then try again."
+                                .to_owned(),
+                        ));
+                        return;
+                    }
+                }
+                Err(_) => {
+                    // The future was cancelled mid-logout. It may already
+                    // have queued LoggedOut, so the next logout event keeps
+                    // its files instead of running the unlink cleanup.
+                    self.keep_after_failed_deregistration = true;
+                    self.removal_in_progress = false;
+                    self.emit(Event::Error(
+                        "WhatsApp did not confirm removing this account. Remove the linked device on your phone, then try again."
+                            .to_owned(),
+                    ));
+                    self.stop_bot().await;
+                    self.account_session = self.account_session.wrapping_add(1);
+                    self.privacy_generation = self.privacy_generation.wrapping_add(1);
+                    self.start_bot().await;
+                    return;
+                }
+            }
+        }
+        match self.delete_local_account().await {
+            Ok(warning) => {
+                if let Some(warning) = warning {
+                    // The files are gone; the archive key could not be. The
+                    // account still leaves the roster, with the failure said.
+                    self.emit(Event::Error(format!(
+                        "The account was removed, but its key in the OS keyring could not be deleted: {warning}"
+                    )));
+                }
+                self.emit(Event::AccountRemoved);
+            }
+            Err(error) => {
+                self.set_status(LinkStatus::Failed(format!(
+                    "Could not remove this account's local data: {error}. Nothing else was removed; try again."
+                )));
+            }
+        }
+    }
+
+    /// Deletes a removed account's local files in the safe order. The archive
+    /// connection is dropped before its file is unlinked; the keyring entry
+    /// goes only after the archive file is gone; the folders go last. A
+    /// failure keeps the account, so this may be retried.
+    async fn delete_local_account(&mut self) -> Result<Option<String>, String> {
+        self.stop_bot().await;
+        // Nothing the old session still reports belongs to the account that
+        // is being removed.
+        self.account_session = self.account_session.wrapping_add(1);
         self.privacy_generation = self.privacy_generation.wrapping_add(1);
-        self.message_removals_in_flight.clear();
-        self.send_turns.clear();
+        let dirs = self.dirs.clone();
+        let empty = Archive::in_memory()
+            .map_err(|error| format!("the archive could not be released: {error}"))?;
+        remove_account_files(
+            &dirs,
+            || {
+                let archive = std::mem::replace(&mut self.archive, empty);
+                drop(archive);
+                Ok(())
+            },
+            |identity| {
+                if cfg!(test) {
+                    Ok(())
+                } else {
+                    crate::archive::forget_archive_key(identity)
+                        .map_err(|error| format!("{error:#}"))
+                }
+            },
+        )
+    }
+
+    async fn on_logged_out(&mut self) {
+        // A removal owns its logout. A phone that did not confirm it leaves
+        // every local file untouched; the reader may remove the device on the
+        // phone and retry. The library still sends LoggedOut in that case.
+        if self.keep_after_failed_deregistration {
+            self.keep_after_failed_deregistration = false;
+            self.removal_in_progress = false;
+            self.stop_bot().await;
+            self.account_session = self.account_session.wrapping_add(1);
+            self.privacy_generation = self.privacy_generation.wrapping_add(1);
+            self.start_bot().await;
+            return;
+        }
+        if self.removal_in_progress {
+            return;
+        }
+        self.stop_chat_export().await;
         // End any call the old account was on before its data is cleared. A runtime left standing
         // would keep running for an account that is gone, hold the next account's calls off, and
         // later write its record into the archive this logout is about to clear.
         self.shutdown_call().await;
+        self.stop_bot().await;
+        // One transaction, then the freed pages are overwritten, the WAL is
+        // folded in and the file rebuilt. A failed clear leaves the archive,
+        // its keyring key and the account exactly as they were.
+        if let Err(error) = self.archive.erase() {
+            self.set_status(LinkStatus::Failed(format!(
+                "Could not delete the chats stored here; this account and its files are kept: {error}"
+            )));
+            return;
+        }
+        self.contact_generation = self.contact_generation.wrapping_add(1);
+        self.privacy_generation = self.privacy_generation.wrapping_add(1);
+        self.message_removals_in_flight.clear();
+        self.send_turns.clear();
         self.edits.clear();
         self.sticker_download_failed.clear();
         self.sticker_clicked.clear();
         self.sticker_retried.clear();
         self.sticker_arrivals = 0;
-        self.stop_bot().await;
-        if let Err(error) = self.archive.clear() {
-            log::warn!("could not clear the archive: {error}");
-        }
         self.lid_to_pn.clear();
         self.contacts.clear();
         self.group_info_requested.clear();
@@ -5816,14 +6349,18 @@ impl Worker {
         self.pair_code = None;
         self.pairing_phone = None;
         self.set_syncing(false);
-        let session = self.dirs.session_db();
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut path = session.clone().into_os_string();
-            path.push(suffix);
-            let _ = std::fs::remove_file(path);
+        let session_error = remove_session_files(&self.dirs).err();
+        let mut cleanup_errors = Vec::new();
+        for dir in [
+            self.dirs.avatar_cache_dir(),
+            self.dirs.media_cache_dir(),
+            self.dirs.sticker_cache_dir(),
+            self.dirs.ai_transcript_cache_dir(),
+        ] {
+            if let Err(error) = remove_directory_checked(&dir) {
+                cleanup_errors.push(error);
+            }
         }
-        let _ = std::fs::remove_dir_all(self.dirs.avatar_cache_dir());
-        let _ = std::fs::remove_dir_all(self.dirs.media_cache_dir());
         self.emit(Event::Chats(Vec::new()));
         self.emit_labels();
         self.emit(Event::Drafts(Vec::new()));
@@ -5831,6 +6368,11 @@ impl Worker {
         for (_, handle) in self.ai_auto_tasks.drain() {
             handle.abort();
         }
+        for (_, handle) in self.ai_tasks.drain() {
+            handle.abort();
+        }
+        self.ai_cancels.clear();
+        self.ai_auto_draft_only.clear();
         self.auto_reply_paused = false;
         self.privacy_ready = false;
         self.privacy_confirmed = false;
@@ -5850,6 +6392,20 @@ impl Worker {
         self.privacy_warned = false;
         self.privacy_recovering = false;
         self.privacy_retry = Instant::now();
+        if let Some(error) = session_error {
+            // The chats are gone, but the old link is not: keep it visible so
+            // the reader can try again instead of being told it is unlinked.
+            self.set_status(LinkStatus::Failed(format!(
+                "Could not remove this computer's link: {error}"
+            )));
+            return;
+        }
+        if !cleanup_errors.is_empty() {
+            self.emit(Event::Error(format!(
+                "The chats were deleted, but these files could not be removed: {}",
+                cleanup_errors.join("; ")
+            )));
+        }
         self.set_status(LinkStatus::LoggedOut);
         // Recreate the store so the next connection starts linking.
         self.start_bot().await;
@@ -5893,13 +6449,14 @@ impl Worker {
     fn on_receipt(&mut self, receipt: &wa_events::Receipt) {
         self.learn_source(&receipt.source);
         let chat = self.canonical(&receipt.source.chat);
+        // Counts only: a chat id is a phone number and a message id is not
+        // needed in a log that ships.
         log::debug!(
-            "receipt {:?} from {} (chat {chat}, from me: {}, offline: {}) for {:?}",
+            "receipt {:?} (from me: {}, offline: {}) for {} messages",
             receipt.r#type,
-            receipt.source.sender,
             receipt.source.is_from_me,
             receipt.offline,
-            receipt.message_ids
+            receipt.message_ids.len()
         );
         let status = match receipt.r#type {
             ReceiptType::Delivered => Delivery::Delivered,
@@ -6020,7 +6577,7 @@ impl Worker {
             }
         }
         log::debug!(
-            "receipt moved {changed} of {} messages in {chat} to {status:?}",
+            "receipt moved {changed} of {} messages to {status:?}",
             message_ids.len()
         );
         // Read receipts advance all earlier messages.
@@ -8789,14 +9346,16 @@ impl Worker {
                 request_id,
                 mode,
                 text,
-                chat,
                 config,
             } => {
                 log::debug!("ai assist request {request_id} ({mode})");
                 self.spawn_ai(request_id, async move {
                     let result = match config {
                         AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
-                            Ok(client) => client.assist(mode, &text, Some(chat.as_str())).await,
+                            // A rewrite or completion reads only the text the
+                            // person typed. The panel must not receive a chat
+                            // id here, or it could read the conversation.
+                            Ok(client) => client.assist(mode, &text, None).await,
                             Err(error) => Err(error),
                         },
                         AiBackendConfig::Direct(direct) => {
@@ -8823,6 +9382,7 @@ impl Worker {
                     AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
                         chat.as_str(),
                         usize::from(direct.context_limit.clamp(5, 100)),
+                        crate::ai::context::budget(direct.context_chars),
                         direct.audio.is_some(),
                     )),
                 };
@@ -8842,12 +9402,15 @@ impl Worker {
                             let chat_name = context.chat_name.take();
                             let (messages, summary) = ai_reply_audio(
                                 context,
+                                crate::ai::context::budget(direct.context_chars),
                                 direct.audio.as_deref(),
-                                request_id,
-                                chat.as_str(),
-                                &events,
-                                &waker,
-                                &cancel,
+                                AiAudioRun {
+                                    request_id,
+                                    chat: chat.as_str(),
+                                    events: &events,
+                                    waker: &waker,
+                                    cancel: &cancel,
+                                },
                             )
                             .await;
                             match crate::ai::direct::DirectClient::new(direct) {
@@ -8865,6 +9428,69 @@ impl Worker {
                     Event::AiReplyDraft { request_id, result }
                 });
             }
+            Command::AiPersonaDraft {
+                request_id,
+                chat,
+                config,
+            } => {
+                log::debug!("ai persona request {request_id}");
+                // Only the direct mode can build the context from this
+                // account's archive, and it reads the author's own text
+                // messages alone.
+                let direct = match config {
+                    AiBackendConfig::Direct(direct) => direct,
+                    AiBackendConfig::McpPanel(_) => {
+                        self.emit(Event::AiPersonaDraft {
+                            request_id,
+                            chat,
+                            result: Err(AiError::Validation),
+                        });
+                        return;
+                    }
+                };
+                // A locked chat's contents are never read, even if it was
+                // unlocked when the request left the interface.
+                if self.chat_locked(&chat) {
+                    self.emit(Event::AiPersonaDraft {
+                        request_id,
+                        chat,
+                        result: Err(AiError::ChatLocked),
+                    });
+                    return;
+                }
+                if !self.chat_is_direct(&chat) {
+                    self.emit(Event::AiPersonaDraft {
+                        request_id,
+                        chat,
+                        result: Err(AiError::Validation),
+                    });
+                    return;
+                }
+                let messages = self.ai_persona_context(
+                    chat.as_str(),
+                    usize::from(direct.context_limit.clamp(1, 100)),
+                    crate::ai::context::budget(direct.context_chars),
+                );
+                if messages.is_empty() {
+                    self.emit(Event::AiPersonaDraft {
+                        request_id,
+                        chat,
+                        result: Err(AiError::MissingChat),
+                    });
+                    return;
+                }
+                self.spawn_ai(request_id, async move {
+                    let result = match crate::ai::direct::DirectClient::new(direct) {
+                        Ok(client) => client.persona_draft(&messages).await,
+                        Err(error) => Err(error),
+                    };
+                    Event::AiPersonaDraft {
+                        request_id,
+                        chat,
+                        result,
+                    }
+                });
+            }
             Command::AiSlashRun {
                 request_id,
                 chat,
@@ -8879,10 +9505,15 @@ impl Worker {
                     invocation.command.name
                 );
                 // A direct summary or reply reads the conversation here, on
-                // the worker's own archive, before the request leaves.
+                // the worker's own archive, before the request leaves. A
+                // `/resumo` with a typed text summarizes that text instead.
+                let typed_summary = invocation.command.name == "resumo"
+                    && optional_text(&invocation.argument)
+                        .is_some_and(|value| value.parse::<u16>().is_err());
                 let direct_context = match &config {
                     AiBackendConfig::Direct(direct)
-                        if matches!(invocation.command.name, "resumo" | "responder") =>
+                        if matches!(invocation.command.name, "resumo" | "responder")
+                            && !typed_summary =>
                     {
                         let limit = match invocation.command.name {
                             "resumo" => summary_message_limit(&invocation, direct.context_limit),
@@ -8891,6 +9522,7 @@ impl Worker {
                         Some(self.ai_reply_context(
                             chat.as_str(),
                             usize::from(limit.clamp(5, 100)),
+                            crate::ai::context::budget(direct.context_chars),
                             include_audio_transcripts && direct.audio.is_some(),
                         ))
                     }
@@ -8946,36 +9578,79 @@ impl Worker {
                 include_audio_transcripts,
             } => {
                 log::debug!("ai auto-reply request {request_id}");
-                let direct_context = match &config {
-                    AiBackendConfig::McpPanel(_) => None,
-                    AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
-                        chat.as_str(),
-                        usize::from(direct.context_limit.clamp(5, 100)),
-                        include_audio_transcripts && direct.audio.is_some(),
-                    )),
+                // The message was queued a moment ago; the rule, the pause
+                // and the chat's lock may all have changed since. Check them
+                // before reading the conversation at all.
+                let rule = match self.archive.auto_reply_rule(&chat) {
+                    Ok(Some(rule)) if rule.is_active() => Some(rule),
+                    Ok(_) => None,
+                    Err(_) => {
+                        log::warn!("could not read a chat's auto-reply rule");
+                        None
+                    }
                 };
-                let events = self.events.clone();
-                let waker = self.waker.clone();
-                let commands = self.commands.clone();
-                let cancel = self.ai_cancel_token(request_id);
-                self.spawn_auto_reply(request_id, async move {
-                    let result = auto_reply_draft(
-                        config,
-                        chat.as_str(),
-                        direct_context,
+                let allowed = !self.auto_reply_paused
+                    && !self.chat_locked(&chat)
+                    && rule.is_some_and(|rule| rule.allow_group || !self.chat_is_group(&chat));
+                if !allowed {
+                    self.emit(Event::AiAutoReplyDone {
                         request_id,
-                        &events,
-                        &waker,
-                        &cancel,
-                    )
-                    .await;
-                    let _ = commands.send(Command::AiAutoReplyReady {
-                        request_id,
-                        chat: chat.clone(),
-                        result,
+                        chat,
+                        sent: false,
+                        result: Err(AiError::Validation),
                     });
-                    let _ = commands.send(Command::AiAutoReplyFinished { request_id });
-                });
+                } else if config.is_cli() {
+                    // A command-line tool is never handed an automatic send,
+                    // and its conversation is not read here at all.
+                    log::debug!("ai auto-reply: refused for a command-line provider");
+                    self.emit(Event::AiAutoReplyDone {
+                        request_id,
+                        chat,
+                        sent: false,
+                        result: Err(AiError::CliAutoReplyUnavailable),
+                    });
+                } else {
+                    let direct_context = match &config {
+                        AiBackendConfig::McpPanel(_) => None,
+                        AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
+                            chat.as_str(),
+                            usize::from(direct.context_limit.clamp(5, 100)),
+                            crate::ai::context::budget(direct.context_chars),
+                            include_audio_transcripts && direct.audio.is_some(),
+                        )),
+                    };
+                    // A budget that cut the newest message makes a safe draft
+                    // for the reader, but never an automatic send.
+                    if rule.is_some_and(|rule| rule.mode == ChatAutoReplyMode::AutoSend)
+                        && direct_context
+                            .as_ref()
+                            .is_some_and(|context| context.newest_truncated)
+                    {
+                        self.ai_auto_draft_only.insert(request_id);
+                    }
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    let commands = self.commands.clone();
+                    let cancel = self.ai_cancel_token(request_id);
+                    self.spawn_auto_reply(request_id, async move {
+                        let result = auto_reply_draft(
+                            config,
+                            chat.as_str(),
+                            direct_context,
+                            request_id,
+                            &events,
+                            &waker,
+                            &cancel,
+                        )
+                        .await;
+                        let _ = commands.send(Command::AiAutoReplyReady {
+                            request_id,
+                            chat: chat.clone(),
+                            result,
+                        });
+                        let _ = commands.send(Command::AiAutoReplyFinished { request_id });
+                    });
+                }
             }
             Command::AiAutoReplyReady {
                 request_id,
@@ -8985,6 +9660,7 @@ impl Worker {
             Command::AiAutoReplyFinished { request_id } => {
                 self.ai_auto_tasks.remove(&request_id);
                 self.ai_cancels.remove(&request_id);
+                self.ai_auto_draft_only.remove(&request_id);
             }
             Command::AiTranscribeAudio {
                 request_id,
@@ -10457,6 +11133,10 @@ impl Worker {
                 }
             },
             Command::Unlink => {
+                // An explicit unlink is a fresh request: a failed removal
+                // above must not leave its gate blocking this cleanup.
+                self.removal_in_progress = false;
+                self.keep_after_failed_deregistration = false;
                 if let Some(client) = self.client.clone() {
                     // The logged-out event clears this side either way; a
                     // phone that never confirmed may still list the device.
@@ -10470,19 +11150,7 @@ impl Worker {
                     self.on_logged_out().await;
                 }
             }
-            Command::RemoveAccount => {
-                // A link that does not answer must not keep the account:
-                // the folders go once the backend stops either way.
-                if let Some(client) = self.client.clone()
-                    && tokio::time::timeout(Duration::from_secs(15), client.logout())
-                        .await
-                        .is_err()
-                {
-                    log::warn!("unlinking a removed account timed out");
-                }
-                self.stop_bot().await;
-                self.emit(Event::AccountRemoved);
-            }
+            Command::RemoveAccount => self.remove_account().await,
             Command::Reconnect => {
                 if let Some(client) = self.client.clone() {
                     tokio::spawn(async move { client.reconnect_immediately().await });
@@ -12442,7 +13110,8 @@ impl Worker {
                     let _ = commands.send(Command::AvatarFetched { id, full, path });
                 }
                 Err(error) => {
-                    log::debug!("no picture for {id} yet: {error}");
+                    // No chat id here: ids are phone numbers.
+                    log::debug!("no picture yet: {error}");
                     let _ = commands.send(Command::AvatarFailed { id, full });
                 }
             }
@@ -22103,6 +22772,8 @@ mod receipt_tests {
             archive_requests: HashMap::new(),
             archive_sequence: 0,
             account_session: 0,
+            removal_in_progress: false,
+            keep_after_failed_deregistration: false,
             early_acks: HashMap::new(),
             pin_generation: HashMap::new(),
             withheld_pages: Vec::new(),
@@ -22154,6 +22825,7 @@ mod receipt_tests {
             ai_tasks: HashMap::new(),
             ai_cancels: HashMap::new(),
             ai_auto_tasks: HashMap::new(),
+            ai_auto_draft_only: HashSet::new(),
             auto_reply_paused: false,
             online_wanted: false,
             online_changed: Instant::now(),
@@ -27725,6 +28397,35 @@ mod ai_audio_tests {
         }
     }
 
+    fn text_message(
+        id: &str,
+        chat: &str,
+        sender: &str,
+        sender_name: &str,
+        timestamp: i64,
+        body: &str,
+    ) -> Message {
+        Message {
+            id: id.to_owned(),
+            chat: chat.to_owned(),
+            sender: sender.to_owned(),
+            sender_name: Some(sender_name.to_owned()),
+            from_me: false,
+            timestamp,
+            history_order: None,
+            content: Content::text(body),
+            status: Delivery::Read,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        }
+    }
+
     fn entry(text: &str) -> audio::TranscriptCacheEntry {
         audio::TranscriptCacheEntry {
             version: audio::CACHE_VERSION,
@@ -27733,6 +28434,111 @@ mod ai_audio_tests {
             source: audio::SOURCE_WHISPER_API.to_owned(),
             created_at: 1,
         }
+    }
+
+    /// The final prompt cost of one text message from Ana, as the budget
+    /// measures it.
+    fn line_cost(body: &str) -> usize {
+        crate::ai::context::message_cost(&AiContextMessage {
+            sender: "Ana".into(),
+            from_me: false,
+            timestamp: 20,
+            body: body.into(),
+        })
+    }
+
+    /// The header overhead of the archived test chat, as the worker sees it.
+    fn chat_overhead(worker: &Worker) -> usize {
+        let chat_name = worker
+            .archive
+            .chat(CHAT)
+            .ok()
+            .flatten()
+            .and_then(|row| Worker::ai_safe_name(&row.name));
+        crate::ai::context::conversation_overhead(chat_name.as_deref())
+    }
+
+    /// A budget that leaves room for exactly these message bodies.
+    fn budget_for(worker: &Worker, bodies: &[&str]) -> usize {
+        chat_overhead(worker) + bodies.iter().map(|body| line_cost(body)).sum::<usize>()
+    }
+
+    #[test]
+    fn a_phone_number_is_not_sent_to_the_ai_as_a_name() {
+        assert_eq!(Worker::ai_safe_name("+55 11 99999-9999"), None);
+        assert_eq!(Worker::ai_safe_name("João +55 11 91234-5678"), None);
+        assert_eq!(Worker::ai_safe_name("011 91234-5678"), None);
+        assert_eq!(Worker::ai_safe_name("55.11.91234-5678"), None);
+        assert_eq!(Worker::ai_safe_name("1234567890"), None);
+        assert_eq!(Worker::ai_safe_name("Ana"), Some("Ana".to_owned()));
+        assert_eq!(
+            Worker::ai_safe_name("Equipe 2026"),
+            Some("Equipe 2026".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_summary_count_is_bounded_to_what_the_panel_reads() {
+        let count = |line: &str| {
+            let invocation = crate::ai::slash::parse_invocation(line).unwrap();
+            summary_message_limit(&invocation, 40)
+        };
+        assert_eq!(count("/resumo 20"), 20);
+        assert_eq!(count("/resumo"), 40);
+        assert_eq!(count("/resumo 1"), 5);
+        assert_eq!(count("/resumo 500"), 100);
+        // A typed text is not a count, so the configured limit stands.
+        assert_eq!(count("/resumo texto"), 40);
+    }
+
+    #[test]
+    fn a_typed_summary_never_names_the_chat() {
+        let typed = summary_request("texto".to_owned(), CHAT, 20, true);
+        assert!(typed.jid.is_none());
+        assert!(typed.context_limit.is_none());
+        assert_eq!(typed.instruction.as_deref(), Some(SUMMARY_STRUCTURE));
+
+        let conversation = summary_request("Resuma".to_owned(), CHAT, 20, false);
+        assert_eq!(conversation.jid.as_deref(), Some(CHAT));
+        assert_eq!(conversation.context_limit, Some(20));
+        assert_eq!(conversation.instruction.as_deref(), Some(SUMMARY_STRUCTURE));
+    }
+
+    #[test]
+    fn a_group_summary_reads_each_member_by_name_and_keeps_paragraphs() {
+        const GROUP: &str = "120363000000000000@g.us";
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(GROUP, "Equipe").unwrap();
+        worker.store_message(
+            text_message(
+                "a",
+                GROUP,
+                "5511999990001@s.whatsapp.net",
+                "Ana",
+                10,
+                "Bom dia\nPodemos fechar às 10?",
+            ),
+            None,
+            None,
+        );
+        worker.store_message(
+            text_message(
+                "b",
+                GROUP,
+                "5511999990002@s.whatsapp.net",
+                "Bruno",
+                20,
+                "Fechado",
+            ),
+            None,
+            None,
+        );
+
+        let context = worker.ai_reply_context(GROUP, 20, 8_000, false);
+        assert_eq!(
+            transcript_text(&context.messages),
+            "Ana: Bom dia\nPodemos fechar às 10?\nBruno: Fechado"
+        );
     }
 
     #[test]
@@ -27756,7 +28562,7 @@ mod ai_audio_tests {
         )
         .unwrap();
 
-        let context = worker.ai_reply_context(CHAT, 20, true);
+        let context = worker.ai_reply_context(CHAT, 20, 8_000, true);
         assert_eq!(context.cached, 1);
         assert_eq!(context.messages.len(), 2);
         // The archive hands them oldest first.
@@ -27771,10 +28577,269 @@ mod ai_audio_tests {
         );
 
         // With transcription off nothing is read, downloaded or not.
-        let plain = worker.ai_reply_context(CHAT, 20, false);
+        let plain = worker.ai_reply_context(CHAT, 20, 8_000, false);
         assert_eq!(plain.cached, 0);
         assert!(plain.audios.is_empty());
         assert_eq!(plain.messages[0].body, "[Áudio]");
+    }
+
+    #[test]
+    fn a_small_budget_keeps_the_newest_messages_oldest_first() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        for (id, timestamp, body) in [("a", 10, "um"), ("b", 20, "dois"), ("c", 30, "três")] {
+            worker.store_message(
+                text_message(id, CHAT, CHAT, "Ana", timestamp, body),
+                None,
+                None,
+            );
+        }
+        // "dois" and "três" fill the budget exactly; "um" is left out.
+        let context =
+            worker.ai_reply_context(CHAT, 20, budget_for(&worker, &["dois", "três"]), false);
+        assert_eq!(
+            context
+                .messages
+                .iter()
+                .map(|message| message.body.as_str())
+                .collect::<Vec<_>>(),
+            ["dois", "três"]
+        );
+        // A budget that only the newest fits keeps just it.
+        let newest = worker.ai_reply_context(CHAT, 20, budget_for(&worker, &["três"]), false);
+        assert_eq!(newest.messages.len(), 1);
+        assert_eq!(newest.messages[0].body, "três");
+    }
+
+    #[test]
+    fn an_oversized_newest_is_kept_alone_and_marked_for_cutting() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker.store_message(
+            text_message("a", CHAT, CHAT, "Ana", 10, "antiga"),
+            None,
+            None,
+        );
+        worker.store_message(
+            text_message("b", CHAT, CHAT, "Ana", 20, &"🤖".repeat(500)),
+            None,
+            None,
+        );
+        let budget =
+            crate::ai::context::conversation_overhead(Some("Ana")) + line_cost("uma linha");
+        let context = worker.ai_reply_context(CHAT, 20, budget, false);
+        assert_eq!(context.messages.len(), 1);
+        assert_eq!(context.messages[0].body, "🤖".repeat(500));
+        assert!(
+            context.newest_truncated,
+            "the newest line is left to the direct prompt to cut"
+        );
+    }
+
+    #[test]
+    fn a_dropped_audio_message_gets_no_pending_transcript() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let downloaded = directory.path().join("voice.ogg");
+        std::fs::write(&downloaded, b"ogg").unwrap();
+        worker.store_message(
+            text_message("a", CHAT, CHAT, "Ana", 10, "antiga"),
+            None,
+            None,
+        );
+        worker.store_message(voice("voice", 20, Some(downloaded)), None, None);
+        worker.store_message(text_message("b", CHAT, CHAT, "Ana", 30, "nova"), None, None);
+        let context = worker.ai_reply_context(CHAT, 20, budget_for(&worker, &["nova"]), true);
+        assert_eq!(context.messages.len(), 1);
+        assert_eq!(context.messages[0].body, "nova");
+        assert!(context.audios.is_empty());
+    }
+
+    #[test]
+    fn a_cut_voice_message_is_not_offered_for_transcription() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let downloaded = directory.path().join("voice.ogg");
+        std::fs::write(&downloaded, b"ogg").unwrap();
+        worker.store_message(voice("voice", 10, Some(downloaded)), None, None);
+        // Too small for even the "[Áudio]" placeholder line, so the newest is
+        // cut before its audio could be uploaded.
+        let budget = chat_overhead(&worker) + 2;
+        let context = worker.ai_reply_context(CHAT, 20, budget, true);
+        assert_eq!(context.messages.len(), 1);
+        assert!(context.newest_truncated);
+        assert!(
+            context.audios.is_empty(),
+            "a cut message is not transcribed"
+        );
+        assert_eq!(context.cached, 0);
+    }
+
+    #[test]
+    fn a_cached_transcript_counts_against_the_budget() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker.store_message(voice("cached", 10, None), None, None);
+        worker.store_message(text_message("b", CHAT, CHAT, "Ana", 20, "nova"), None, None);
+        audio::save_cached_transcript(
+            &worker.dirs.ai_transcript_cache_dir(),
+            CHAT,
+            "cached",
+            &entry(&"fala ".repeat(20)),
+        )
+        .unwrap();
+        let context = worker.ai_reply_context(CHAT, 20, budget_for(&worker, &["nova"]), true);
+        assert_eq!(context.messages.len(), 1);
+        assert_eq!(context.messages[0].body, "nova");
+        assert_eq!(context.cached, 0, "the transcript did not fit the budget");
+    }
+
+    #[test]
+    fn the_message_count_limit_is_applied_before_the_budget() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        for (id, timestamp, body) in [("a", 10, "um"), ("b", 20, "dois"), ("c", 30, "três")] {
+            worker.store_message(
+                text_message(id, CHAT, CHAT, "Ana", timestamp, body),
+                None,
+                None,
+            );
+        }
+        let context = worker.ai_reply_context(CHAT, 1, 8_000, false);
+        assert_eq!(context.messages.len(), 1);
+        assert_eq!(context.messages[0].body, "três");
+    }
+
+    #[tokio::test]
+    async fn an_automatic_answer_reads_nothing_when_its_rule_was_turned_off() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker.store_message(text_message("a", CHAT, CHAT, "Ana", 10, "oi"), None, None);
+        worker
+            .archive
+            .set_auto_reply_rule(CHAT, &ChatAutoReplyRule::default(), 0)
+            .unwrap();
+        worker
+            .handle_command(Command::AiAutoReplyRun {
+                request_id: 7,
+                chat: CHAT.to_owned(),
+                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                include_audio_transcripts: false,
+            })
+            .await;
+        let (request_id, sent, result) = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                Event::AiAutoReplyDone {
+                    request_id,
+                    sent,
+                    result,
+                    ..
+                } => Some((request_id, sent, result)),
+                _ => None,
+            })
+            .expect("the refusal is reported");
+        assert_eq!(request_id, 7);
+        assert!(!sent);
+        assert_eq!(result, Err(AiError::Validation));
+        assert!(
+            worker.ai_auto_tasks.is_empty(),
+            "no answer was started, so nothing was read"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cli_provider_is_refused_for_an_automatic_answer_before_reading_the_chat() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker.store_message(text_message("a", CHAT, CHAT, "Ana", 10, "oi"), None, None);
+        worker
+            .archive
+            .set_auto_reply_rule(
+                CHAT,
+                &ChatAutoReplyRule {
+                    mode: ChatAutoReplyMode::AutoSend,
+                    allow_group: false,
+                    cooldown_secs: None,
+                },
+                0,
+            )
+            .unwrap();
+        worker
+            .handle_command(Command::AiAutoReplyRun {
+                request_id: 8,
+                chat: CHAT.to_owned(),
+                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                include_audio_transcripts: false,
+            })
+            .await;
+        let (request_id, sent, result) = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                Event::AiAutoReplyDone {
+                    request_id,
+                    sent,
+                    result,
+                    ..
+                } => Some((request_id, sent, result)),
+                _ => None,
+            })
+            .expect("the refusal is reported");
+        assert_eq!(request_id, 8);
+        assert!(!sent);
+        assert_eq!(result, Err(AiError::CliAutoReplyUnavailable));
+        assert!(
+            worker.ai_auto_tasks.is_empty(),
+            "a CLI provider must not start reading the conversation"
+        );
+    }
+
+    #[test]
+    fn a_cut_trigger_turns_an_automatic_send_into_a_draft() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .set_auto_reply_rule(
+                CHAT,
+                &ChatAutoReplyRule {
+                    mode: ChatAutoReplyMode::AutoSend,
+                    allow_group: false,
+                    cooldown_secs: None,
+                },
+                0,
+            )
+            .unwrap();
+        worker.ai_auto_draft_only.insert(9);
+        worker.finish_auto_reply(
+            9,
+            CHAT,
+            Ok(ReplyDraft {
+                draft: "Combinado.".into(),
+                analysis: String::new(),
+                size: "curta".into(),
+                chat_name: "Ana".into(),
+                audio_summary: None,
+                sources: Vec::new(),
+                title: None,
+            }),
+        );
+        match events.try_recv().expect("the outcome is reported") {
+            Event::AiAutoReplyDone { sent, result, .. } => {
+                assert!(!sent, "a cut trigger is never answered automatically");
+                assert!(result.is_ok(), "the draft may still be stored");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert!(
+            worker
+                .archive
+                .drafts()
+                .unwrap()
+                .iter()
+                .any(|(chat, text)| chat == CHAT && text == "Combinado."),
+            "the draft is stored for the reader"
+        );
     }
 
     #[tokio::test]
@@ -27816,6 +28881,332 @@ mod ai_audio_tests {
                 source: audio::SOURCE_WHISPER_API.to_owned(),
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod ai_persona_tests {
+    use super::*;
+    use crate::model::{CallStatus, MediaState};
+
+    const CHAT: &str = receipt_tests::PEER;
+
+    fn message(id: &str, from_me: bool, timestamp: i64, content: Content) -> Message {
+        Message {
+            id: id.to_owned(),
+            chat: CHAT.to_owned(),
+            sender: if from_me {
+                "me".to_owned()
+            } else {
+                CHAT.to_owned()
+            },
+            sender_name: Some("Nome que não deve viajar".to_owned()),
+            from_me,
+            timestamp,
+            history_order: None,
+            content,
+            status: Delivery::Read,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        }
+    }
+
+    fn worker_with_chat() -> Worker {
+        let (worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Título secreto").unwrap();
+        worker
+    }
+
+    fn test_media(mime: &str) -> Media {
+        Media {
+            mime: mime.to_owned(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: MediaState::Idle,
+        }
+    }
+
+    fn bodies(messages: &[AiContextMessage]) -> Vec<&str> {
+        messages
+            .iter()
+            .map(|message| message.body.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_persona_context_carries_only_the_authors_plain_text() {
+        let mut worker = worker_with_chat();
+        let now = crate::util::now();
+        worker.store_message(
+            message("own", true, now - 9, Content::text("minha frase")),
+            None,
+            None,
+        );
+        worker.store_message(
+            message(
+                "incoming",
+                false,
+                now - 8,
+                Content::text("fala de outra pessoa"),
+            ),
+            None,
+            None,
+        );
+        worker.store_message(
+            message(
+                "image",
+                true,
+                now - 7,
+                Content::Image {
+                    caption: Some("legenda".into()),
+                    media: test_media("image/jpeg"),
+                    motion: None,
+                },
+            ),
+            None,
+            None,
+        );
+        let mut forwarded = message("forwarded", true, now - 6, Content::text("repassada"));
+        forwarded.forwarded = true;
+        worker.store_message(forwarded, None, None);
+        let mut quoted = message("quoted", true, now - 5, Content::text("com citação"));
+        quoted.quoted = Some(Quoted {
+            chat: None,
+            id: "parent".into(),
+            sender: CHAT.into(),
+            sender_name: Some("Outra".into()),
+            summary: "resposta".into(),
+            labelled: None,
+            mentions: Vec::new(),
+        });
+        worker.store_message(quoted, None, None);
+        let mut mentioned = message("mentioned", true, now - 4, Content::text("com menção"));
+        mentioned.mentions = vec![crate::model::MentionRef {
+            user: "outro@s.whatsapp.net".into(),
+            id: "outro".into(),
+        }];
+        worker.store_message(mentioned, None, None);
+        let mut reacted = message("reacted", true, now - 3, Content::text("com reação"));
+        reacted.reactions = vec![Reaction {
+            sender: CHAT.into(),
+            from_me: false,
+            emoji: "👍".into(),
+        }];
+        worker.store_message(reacted, None, None);
+        worker.store_message(
+            message(
+                "call",
+                true,
+                now - 2,
+                Content::Call {
+                    video: false,
+                    status: CallStatus::Answered,
+                    duration: 1,
+                    group: false,
+                    participants: None,
+                },
+            ),
+            None,
+            None,
+        );
+        worker.store_message(
+            message(
+                "timer",
+                true,
+                now - 1,
+                Content::DisappearingTimer { seconds: 0 },
+            ),
+            None,
+            None,
+        );
+
+        let messages = worker.ai_persona_context(CHAT, 40, 8_000);
+        assert_eq!(bodies(&messages), ["minha frase"]);
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message.body.contains("Título secreto"))
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message.body.contains("Nome que não"))
+        );
+        assert!(!messages.iter().any(|message| message.body.contains(CHAT)));
+    }
+
+    #[test]
+    fn a_persona_context_keeps_the_newest_messages_and_the_last_ninety_days() {
+        let mut worker = worker_with_chat();
+        let now = crate::util::now();
+        let old = now - PERSONA_WINDOW_SECS - 1;
+        worker.store_message(
+            message("too-old", true, old, Content::text("antiga demais")),
+            None,
+            None,
+        );
+        for index in 0..5 {
+            worker.store_message(
+                message(
+                    &format!("m{index}"),
+                    true,
+                    now - 10 + index,
+                    Content::text(format!("mensagem {index}")),
+                ),
+                None,
+                None,
+            );
+        }
+        assert_eq!(
+            bodies(&worker.ai_persona_context(CHAT, 3, 8_000)),
+            ["mensagem 2", "mensagem 3", "mensagem 4"]
+        );
+        assert!(
+            !worker
+                .ai_persona_context(CHAT, 40, 8_000)
+                .iter()
+                .any(|message| message.body.as_str() == "antiga demais")
+        );
+    }
+
+    #[test]
+    fn a_persona_context_leaves_out_numbers_and_credential_links() {
+        let mut worker = worker_with_chat();
+        let now = crate::util::now();
+        for (id, body) in [
+            ("phone", "meu número é +55 11 91234-5678"),
+            ("jid", "5511999999999@s.whatsapp.net"),
+            ("credentials", "https://user:segredo@example.com/relatorio"),
+            ("safe", "Combinado para 2026."),
+        ] {
+            worker.store_message(message(id, true, now, Content::text(body)), None, None);
+        }
+        assert_eq!(
+            bodies(&worker.ai_persona_context(CHAT, 40, 8_000)),
+            ["Combinado para 2026."]
+        );
+        assert!(!Worker::persona_text_is_safe("vale 1234567"));
+        assert!(Worker::persona_text_is_safe("vale 12 reais"));
+        assert!(Worker::persona_text_is_safe(
+            "https://example.com/relatorio"
+        ));
+    }
+
+    #[test]
+    fn a_persona_context_caps_each_message_and_the_total() {
+        let mut worker = worker_with_chat();
+        let now = crate::util::now();
+        worker.store_message(
+            message("long", true, now - 1, Content::text("x".repeat(900))),
+            None,
+            None,
+        );
+        let capped = worker.ai_persona_context(CHAT, 40, 8_000);
+        assert_eq!(capped.len(), 1);
+        assert_eq!(capped[0].body.chars().count(), 500);
+        assert!(capped[0].body.ends_with('…'));
+
+        let mut worker = worker_with_chat();
+        worker.store_message(
+            message("escaped", true, now - 1, Content::text("<".repeat(500))),
+            None,
+            None,
+        );
+        let fitted = worker.ai_persona_context(CHAT, 40, 600);
+        assert_eq!(fitted.len(), 1);
+        assert!(fitted[0].body.chars().count() < 500);
+        assert!(fitted[0].body.ends_with('…'));
+    }
+
+    #[tokio::test]
+    async fn a_persona_request_refuses_a_locked_chat_and_a_group() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker.archive.set_locked(CHAT, true).unwrap();
+        worker
+            .handle_command(Command::AiPersonaDraft {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+            })
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::AiPersonaDraft {
+                request_id: 1,
+                chat: _,
+                result: Err(AiError::ChatLocked),
+            })
+        ));
+
+        const GROUP: &str = "120363000000000000@g.us";
+        worker.archive.set_locked(CHAT, false).unwrap();
+        worker.archive.ensure_chat(GROUP, "Equipe").unwrap();
+        worker
+            .handle_command(Command::AiPersonaDraft {
+                request_id: 2,
+                chat: GROUP.into(),
+                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+            })
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::AiPersonaDraft {
+                request_id: 2,
+                chat: _,
+                result: Err(AiError::Validation),
+            })
+        ));
+
+        worker
+            .handle_command(Command::AiPersonaDraft {
+                request_id: 3,
+                chat: CHAT.into(),
+                config: AiBackendConfig::McpPanel(crate::ai::AiConfig {
+                    base_url: crate::ai::DEFAULT_BASE_URL.into(),
+                    panel_token: crate::ai::PanelToken::new("token"),
+                    account_slug: "conta".into(),
+                    model: None,
+                    context_limit: 40,
+                    context_chars: 8_000,
+                    rules: Vec::new(),
+                    timeout_secs: 5,
+                }),
+            })
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::AiPersonaDraft {
+                request_id: 3,
+                chat: _,
+                result: Err(AiError::Validation),
+            })
+        ));
+
+        worker
+            .handle_command(Command::AiPersonaDraft {
+                request_id: 4,
+                chat: CHAT.into(),
+                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+            })
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::AiPersonaDraft {
+                request_id: 4,
+                chat: _,
+                result: Err(AiError::MissingChat),
+            })
+        ));
     }
 }
 
@@ -29939,5 +31330,281 @@ mod extended_poll_tests {
         let mut message = wa::Message::default();
         message.poll_creation_message_v5 = MessageField::some(poll());
         assert!(matches!(classify(&message), Some(Content::Poll { .. })));
+    }
+}
+
+#[cfg(test)]
+mod account_cleanup_tests {
+    use super::receipt_tests::{PEER, own_message, worker};
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    fn fixture_dirs() -> (tempfile::TempDir, AccountDirs) {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = crate::paths::AppDirs::under(root.path()).as_account();
+        dirs.ensure().unwrap();
+        (root, dirs)
+    }
+
+    fn write_fixture(path: &Path) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, b"fixture").unwrap();
+    }
+
+    fn session_paths(dirs: &AccountDirs) -> Vec<PathBuf> {
+        let session = dirs.session_db();
+        ["", "-wal", "-shm", "-journal"]
+            .into_iter()
+            .map(|suffix| {
+                let mut path = session.clone().into_os_string();
+                path.push(suffix);
+                PathBuf::from(path)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn removing_the_session_verifies_every_side_file() {
+        let (_root, dirs) = fixture_dirs();
+        for path in session_paths(&dirs) {
+            write_fixture(&path);
+        }
+        remove_session_files(&dirs).unwrap();
+        for path in session_paths(&dirs) {
+            assert!(!path.exists(), "{} remains", path.display());
+        }
+    }
+
+    #[test]
+    fn a_session_file_that_cannot_be_unlinked_names_its_path_and_keeps_the_archive() {
+        let (_root, dirs) = fixture_dirs();
+        // A directory in the file's place makes remove_file fail.
+        std::fs::create_dir_all(dirs.session_db()).unwrap();
+        write_fixture(&dirs.archive_db());
+        let forgot = Cell::new(false);
+
+        let result = remove_account_files(
+            &dirs,
+            || Ok(()),
+            |_| {
+                forgot.set(true);
+                Ok(())
+            },
+        );
+
+        let error = result.unwrap_err();
+        assert!(error.contains(&dirs.session_db().display().to_string()));
+        assert!(!forgot.get(), "the key is never forgotten first");
+        assert!(dirs.archive_db().exists(), "the archive is kept");
+    }
+
+    #[test]
+    fn account_files_go_in_order_after_the_archive_and_before_the_folders() {
+        let (_root, dirs) = fixture_dirs();
+        for path in session_paths(&dirs) {
+            write_fixture(&path);
+        }
+        write_fixture(&dirs.archive_db());
+        write_fixture(&dirs.state.join("stickers/fixture.webp"));
+        write_fixture(&dirs.media_cache_dir().join("fixture.jpg"));
+        write_fixture(&dirs.ai_transcript_cache_dir().join("fixture.json"));
+        let calls = RefCell::new(Vec::new());
+
+        let warning = remove_account_files(
+            &dirs,
+            || {
+                assert!(
+                    !dirs.session_db().exists(),
+                    "the session goes before the archive"
+                );
+                calls.borrow_mut().push("close archive");
+                Ok(())
+            },
+            |_| {
+                let held = calls.borrow();
+                assert_eq!(held.len(), 1);
+                assert_eq!(held[0], "close archive");
+                drop(held);
+                assert!(!dirs.session_db().exists());
+                assert!(!dirs.archive_db().exists());
+                assert!(dirs.state.exists(), "the folders are deleted last");
+                calls.borrow_mut().push("forget key");
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(warning, None);
+        assert_eq!(
+            calls.into_inner(),
+            vec!["close archive".to_owned(), "forget key".to_owned()]
+        );
+        assert!(!dirs.state.exists());
+        assert!(!dirs.cache.exists());
+    }
+
+    #[test]
+    fn a_keyring_failure_is_reported_after_the_files_go() {
+        let (_root, dirs) = fixture_dirs();
+        for path in session_paths(&dirs) {
+            write_fixture(&path);
+        }
+        write_fixture(&dirs.archive_db());
+        let warning = remove_account_files(
+            &dirs,
+            || Ok(()),
+            |_| Err("the keyring is locked".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(warning.as_deref(), Some("the keyring is locked"));
+        assert!(!dirs.state.exists());
+        assert!(!dirs.cache.exists());
+    }
+
+    #[tokio::test]
+    async fn a_failed_unlink_keeps_the_archive_session_and_caches() {
+        let (mut worker, events, _, _) = worker();
+        worker.dirs.ensure().unwrap();
+        write_fixture(&worker.dirs.session_db());
+        write_fixture(&worker.dirs.sticker_cache_dir().join("fixture.webp"));
+        write_fixture(&worker.dirs.ai_transcript_cache_dir().join("fixture.json"));
+        worker.archive.ensure_chat(PEER, "Fixture").unwrap();
+        worker
+            .archive
+            .insert_message(&own_message("fixture", 1), None)
+            .unwrap();
+        crate::archive::tests::reject_clear(&worker.archive);
+
+        worker.on_logged_out().await;
+
+        assert!(worker.dirs.session_db().exists());
+        assert!(
+            worker
+                .dirs
+                .sticker_cache_dir()
+                .join("fixture.webp")
+                .exists()
+        );
+        assert!(
+            worker
+                .dirs
+                .ai_transcript_cache_dir()
+                .join("fixture.json")
+                .exists()
+        );
+        assert!(worker.archive.chat(PEER).unwrap().is_some());
+        assert!(matches!(worker.status, LinkStatus::Failed(_)));
+        assert!(
+            events
+                .try_iter()
+                .any(|event| matches!(event, Event::Link(LinkStatus::Failed(_))))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_successful_unlink_clears_the_archive_and_its_caches() {
+        let (mut worker, events, _, _) = worker();
+        worker.dirs.ensure().unwrap();
+        write_fixture(&worker.dirs.session_db());
+        write_fixture(&worker.dirs.sticker_cache_dir().join("fixture.webp"));
+        write_fixture(&worker.dirs.ai_transcript_cache_dir().join("fixture.json"));
+        write_fixture(&worker.dirs.avatar_cache_dir().join("fixture.jpg"));
+        write_fixture(&worker.dirs.media_cache_dir().join("fixture.jpg"));
+        worker.archive.ensure_chat(PEER, "Fixture").unwrap();
+        worker
+            .archive
+            .insert_message(&own_message("fixture", 1), None)
+            .unwrap();
+
+        worker.on_logged_out().await;
+
+        assert_eq!(worker.archive.count_messages_for_test().unwrap(), 0);
+        assert!(worker.archive.chat(PEER).unwrap().is_none());
+        for dir in [
+            worker.dirs.sticker_cache_dir(),
+            worker.dirs.ai_transcript_cache_dir(),
+            worker.dirs.avatar_cache_dir(),
+            worker.dirs.media_cache_dir(),
+        ] {
+            assert!(!dir.exists(), "{} remains", dir.display());
+        }
+        assert!(
+            events
+                .try_iter()
+                .any(|event| matches!(event, Event::Link(LinkStatus::LoggedOut)))
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_an_unlinked_account_deletes_its_files_and_reports_it() {
+        let (mut worker, events, _, _) = worker();
+        worker.dirs.ensure().unwrap();
+        write_fixture(&worker.dirs.session_db());
+        write_fixture(&worker.dirs.archive_db());
+        write_fixture(&worker.dirs.sticker_cache_dir().join("fixture.webp"));
+        write_fixture(&worker.dirs.ai_transcript_cache_dir().join("fixture.json"));
+
+        worker.handle_command(Command::RemoveAccount).await;
+
+        assert!(!worker.dirs.state.exists());
+        assert!(!worker.dirs.cache.exists());
+        assert!(
+            events
+                .try_iter()
+                .any(|event| matches!(event, Event::AccountRemoved))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_cannot_be_deleted_keeps_the_archive_and_the_account() {
+        let (mut worker, events, _, _) = worker();
+        worker.dirs.ensure().unwrap();
+        // A directory where the session file belongs makes its deletion fail.
+        std::fs::create_dir_all(worker.dirs.session_db()).unwrap();
+        write_fixture(&worker.dirs.archive_db());
+
+        worker.handle_command(Command::RemoveAccount).await;
+
+        assert!(worker.dirs.session_db().is_dir());
+        assert!(worker.dirs.archive_db().exists());
+        assert!(matches!(worker.status, LinkStatus::Failed(_)));
+        assert!(
+            !events
+                .try_iter()
+                .any(|event| matches!(event, Event::AccountRemoved))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deregistration_that_does_not_confirm_keeps_every_local_file() {
+        let (mut worker, events, _, _) = worker();
+        worker.dirs.ensure().unwrap();
+        write_fixture(&worker.dirs.session_db());
+        write_fixture(&worker.dirs.sticker_cache_dir().join("fixture.webp"));
+        worker.archive.ensure_chat(PEER, "Fixture").unwrap();
+        worker.removal_in_progress = true;
+        worker.keep_after_failed_deregistration = true;
+
+        worker.on_logged_out().await;
+
+        assert!(worker.dirs.session_db().exists());
+        assert!(
+            worker
+                .dirs
+                .sticker_cache_dir()
+                .join("fixture.webp")
+                .exists()
+        );
+        assert!(worker.archive.chat(PEER).unwrap().is_some());
+        assert!(!worker.keep_after_failed_deregistration);
+        assert!(!worker.removal_in_progress);
+        assert!(!matches!(worker.status, LinkStatus::LoggedOut));
+        assert!(
+            !events
+                .try_iter()
+                .any(|event| matches!(event, Event::Link(LinkStatus::LoggedOut)))
+        );
     }
 }

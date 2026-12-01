@@ -43,8 +43,8 @@ pub const COMMANDS: [SlashCommand; 10] = [
     },
     SlashCommand {
         name: "resumo",
-        usage: "/resumo [mensagens]",
-        description: "Resumir a conversa",
+        usage: "/resumo [N | texto]",
+        description: "Resumir a conversa, as últimas N mensagens, ou o texto digitado",
         aliases: &["resumir", "summarize"],
     },
     SlashCommand {
@@ -475,6 +475,7 @@ mod tests {
             ("/pesquisa clima hoje", "pesquisa", "clima hoje"),
             ("/link https://e.com/a", "link", "https://e.com/a"),
             ("/resumo 20", "resumo", "20"),
+            ("/resumo um texto", "resumo", "um texto"),
             ("/audio", "audio", ""),
             ("/traduzir inglês", "traduzir", "inglês"),
             ("/tom profissional", "tom", "profissional"),

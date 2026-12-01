@@ -337,14 +337,13 @@ impl Account {
 
     /// The taskbar count: unarchived, unmuted, unlocked chats that look
     /// unread. WhatsApp counts chats here, not the messages inside them.
+    /// Channels are left out, as the Unread chip leaves them out.
     pub fn unread_chat_count(&self) -> u32 {
         let now = crate::util::now();
         let chats = self
             .chats
             .iter()
-            .filter(|chat| {
-                !chat.archived && !chat.locked && !chat.muted(now) && chat.looks_unread()
-            })
+            .filter(|chat| chat.counts_unread(now))
             .count();
         u32::try_from(chats).unwrap_or(u32::MAX)
     }

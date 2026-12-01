@@ -89,6 +89,10 @@ pub struct Notifications {
     /// What unit tests would have shown, recorded instead of shown on the
     /// desktop. Always empty outside tests.
     pub shown: Vec<Shown>,
+    /// Receivers a unit test keeps alive so a registered notification is not
+    /// treated as cancelled before the test inspects it.
+    #[cfg(test)]
+    test_cancelled: Vec<tokio::sync::oneshot::Receiver<Stop>>,
 }
 
 /// A notification a unit test asked for.
@@ -242,6 +246,17 @@ impl Notifications {
         self.pending.clear();
     }
 
+    /// How many notifications are still waiting for one account. A test hook:
+    /// the desktop side is not reached in unit tests.
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(&self, account: &crate::model::AccountId) -> usize {
+        self.pending
+            .iter()
+            .filter(|((id, _), _)| id.as_str() == account.as_str())
+            .map(|(_, entries)| entries.len())
+            .sum()
+    }
+
     /// Shows a notification; platform delivery runs outside the interface thread.
     #[expect(clippy::too_many_arguments)]
     pub fn show(
@@ -273,6 +288,8 @@ impl Notifications {
                 picture,
                 sound,
             });
+            #[cfg(test)]
+            self.test_cancelled.push(cancelled);
             return;
         }
         let undo = Arc::new(Mutex::new(Some(failed)));
@@ -387,18 +404,22 @@ pub fn play_sound(sound: NotificationSound) {
 trait ReadSeek: std::io::Read + std::io::Seek + Send + Sync {}
 impl<T: std::io::Read + std::io::Seek + Send + Sync> ReadSeek for T {}
 
+/// The one line that stands in for who wrote and what, while the app lock is
+/// on or notification content is turned off: the tray says it too instead of
+/// naming a chat.
+pub fn hidden_line(locale: crate::i18n::Locale) -> String {
+    // Translators: the body of a notification that hides who wrote and
+    // what: a message has arrived.
+    crate::i18n::pgettext(locale, "notification", "New message").into_owned()
+}
+
 /// The title and body of a notification while the app lock is on, or with
 /// notification content turned off, which name neither the chat nor the
 /// sender and carry none of the message. The body has a context of its own:
 /// without one, catalogs gave it the composer placeholder's translation
 /// ("Type a message").
 pub fn locked_lines(locale: crate::i18n::Locale) -> (String, String) {
-    (
-        "ZapWell".to_owned(),
-        // Translators: the body of a notification that hides who wrote and
-        // what: a message has arrived.
-        crate::i18n::pgettext(locale, "notification", "New message").into_owned(),
-    )
+    ("ZapWell".to_owned(), hidden_line(locale))
 }
 
 /// Builds the notification title and body, including the group sender.
@@ -814,6 +835,38 @@ mod tests {
             false,
         );
         std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn clearing_an_account_takes_only_its_waiting_notifications() {
+        let mut notifications = Notifications::default();
+        let first = account("1");
+        let second = account("2");
+        for (account, chat) in [(&first, "one"), (&second, "two")] {
+            notifications.show(
+                "Fixture".into(),
+                "Fixture".into(),
+                None,
+                NotificationSound::None,
+                NotificationTarget {
+                    account: account.clone(),
+                    chat: chat.into(),
+                    message: Some("m1".into()),
+                },
+                Default::default(),
+                || {},
+                false,
+            );
+        }
+        assert_eq!(notifications.pending_for_test(&first), 1);
+        assert_eq!(notifications.pending_for_test(&second), 1);
+        notifications.clear_account(&first);
+        assert_eq!(notifications.pending_for_test(&first), 0);
+        assert_eq!(
+            notifications.pending_for_test(&second),
+            1,
+            "the other account keeps its notification"
+        );
     }
 
     #[test]

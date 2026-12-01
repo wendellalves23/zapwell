@@ -564,11 +564,78 @@ When someone else records a voice message, a microphone replaces the typing dots
 A voice message or audio file whose download fails says why in its player and
 retries when clicked, and the message keeps its width.
 
-With **Assistente de IA** on, a voice message shows a **Transcrever** link
-under its player. The text appears there and stays cached, so a later reply
-draft reads it without asking again. The included engine transcribes on this
-computer, offline; it needs no key and sends the audio nowhere. The first
-transcription loads a base model of about 57 MB, which every install carries.
+With **Assistente de IA** on and **Ler áudios transcritos** enabled, a voice
+message shows a **Transcrever** link under its player. The text appears there
+and stays cached, so a later reply draft can read it without asking again.
+Audio transcription is off by default: turn on **Ler áudios transcritos** in
+**Settings > Assistant** before a reply draft may read voice messages. The
+included engine transcribes on this computer, offline; it needs no key and
+sends the audio nowhere. With **Automático**, ZapWell may try a configured
+Whisper endpoint or a multimodal model before the included engine; choose
+**Neste computador** to keep the audio local. The first local transcription
+loads a base model of about 57 MB, which every install carries.
+
+## AI assistant
+
+The assistant is off by default; turn it on in **Settings > Assistant**. With
+**Painel MCP (token)**, **Sugerir resposta** and a summary of the whole
+conversation (`/resumo` without text) send the chat id, and the panel reads
+that conversation to write the answer.
+
+**Revisar texto**, **Completar**, `/corrigir`, `/tom` and `/traduzir` send only
+the text they work on, not the chat id. `/pesquisa` and `/link` send the search
+query or the page they read, and do not ask the panel for the conversation.
+
+**Regras da IA** in **Settings > Assistant** holds up to 20 rules of 500
+characters each. Add a rule, edit it in place, switch it off to keep it without
+using it, or remove it. Rules apply to every account and go with every request
+to the provider or panel. In **IA Direta**, ZapWell always puts them after its
+own protections and the task and before the persona. A panel receives them as
+a separate `rules` array and applies them if it supports that field; an older
+panel ignores it. The rules are stored in plain text in `settings.json`. Use
+generic examples: do not paste real messages, names, phone numbers or keys.
+The list warns when a rule looks like it holds a phone number or a key.
+
+**Limite de texto da conversa** in **IA Direta** sets how much conversation
+text one request may read: from 500 to 40,000 characters, 8,000 by default.
+The newest messages are kept whole, and the newest one alone may be cut at the
+limit, with an ellipsis. Audio transcripts count against the limit. The limit
+is applied before a new transcription, so a message left out is not
+transcribed for that request. `/resumo 20` still reads 20 messages, and the
+text limit caps the total. In panel mode, the panel reads the conversation by
+its own message count; the app also sends `context_chars` as an optional field
+when the request names a conversation, for a panel that supports it.
+
+`/resumo` summarizes the open conversation, a direct chat or a group.
+`/resumo 20` reads the last 20 messages instead of the configured number.
+`/resumo` followed by text summarizes that text alone, without reading the
+conversation or its voice messages. A summary keeps the material's paragraphs,
+line breaks and lists. ZapWell leaves a chat or sender name that is a phone
+number, or contains a long run of digits, out of the context it sends to the
+AI.
+
+### Writing a persona from a chat
+
+With **IA Direta**, **Gerar da conversa**, in the **Personalidade (.md)**
+block under **Settings > Assistant**, asks the provider to write a persona
+from the open one-to-one chat. It reads only your own text messages from the
+last 90 days, within the message and character limits above. Groups, other
+people's messages, media captions, quotes, mentions, forwards, and messages
+carrying a phone-like number or a link with credentials are left out. The
+answer appears as an editable preview. Nothing is saved until you click
+**Salvar como .md** and choose a file; the saved document then becomes the
+persona for the chosen scope. A locked chat, the assistant turned off, panel
+mode, or a provider that is not ready leaves the button unavailable.
+
+### Command-line providers
+
+A command-line provider such as **OpenCode CLI** runs on this computer, and
+the tool may keep its own session history. ZapWell runs it with its
+`zapwell-safe` agent, which disables tools, plugins and MCP servers, so the
+request cannot read files, run commands or browse. A command-line provider
+cannot answer automatically: ZapWell neither writes a draft in the background
+nor sends one. Use **Sugerir resposta** in the chat. For automatic replies,
+choose a panel or an API provider.
 
 ## Calls
 
@@ -1016,6 +1083,22 @@ not quit, so `Ctrl+Alt+Q` / `AltGr+Q` stays available for typing `@` on
 keyboard layouts that use it. On every platform, `zapwell quit` in a terminal or a script quits
 the running copy the same way, and does nothing when none runs. A copy from
 before this command is left running, and the command says so and fails.
+
+Fedora Workstation and other GNOME desktops do not show StatusNotifierItem
+tray icons without the AppIndicator extension. On Fedora, install and enable
+it with:
+
+```sh
+sudo dnf install gnome-shell-extension-appindicator
+gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
+```
+
+Log out and back in if the icon does not appear. KDE Plasma shows it without
+the extension. Until a panel shows the icon, closing the window quits instead
+of hiding it, since nothing could bring it back. A start at login waits up to
+30 seconds for a panel; if none appears, it opens the window instead of
+staying hidden.
+
 With several numbers linked, a notification's title also names the number it
 came to. The tray icon shows how many chats are unread, up to 9+. It is white on a dark
 panel and black on a light one: on Windows it follows the taskbar, and on Linux
@@ -1048,10 +1131,19 @@ With several numbers linked, turning a mouse wheel over your picture moves to
 the next or previous number. The bell beside a number in the account switcher
 mutes all of that number's notifications while it stays connected, and leaves
 its unread chats out of the app icon's badge, as a muted chat's are.
+
+The tray menu lists the six newest unread chats by name, across every number
+whose notifications are on. Clicking one opens that chat in its number and
+brings the window up. When more unread chats remain, **More unread chats**
+opens the chat list on its **Unread** chip. Archived, locked, muted, and
+channel chats are not listed; the unread badge leaves out the same chats.
+
 To keep messages off the screen, turn off **Show message content in
-notifications** in Settings: notifications then say only "New message".
+notifications** in Settings: notifications then say only "New message", and
+the tray menu's unread section shows only "New message", with no names or
+**More unread chats**. The same happens while ZapWell is locked.
 To hear less from busy chats, set **Limit repeat notifications** in
-**Settings > Notifications** to direct messages, groups, or both: a chat then
+**Settings > Chats > Notifications** to direct messages, groups, or both: a chat then
 sends one notification, then stays quiet for 10 minutes or until you read it,
 here or on another device. In a group, a mention of you or a reply to you always notifies.
 

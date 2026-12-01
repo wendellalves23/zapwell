@@ -1,6 +1,7 @@
 //! User preferences stored in JSON.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -500,6 +501,13 @@ impl DirectProviderKind {
         )
     }
 
+    /// Whether the provider is a command-line tool on this computer. Such a
+    /// tool keeps its own history, and its conversation runs never answer
+    /// automatically.
+    pub const fn is_cli(&self) -> bool {
+        matches!(self, Self::OpenCodeCli | Self::AgyCli)
+    }
+
     /// Whether the provider cannot answer without an API key.
     pub const fn needs_api_key(&self) -> bool {
         matches!(
@@ -683,6 +691,47 @@ impl ChatAutoReplyRule {
     }
 }
 
+/// The most permanent AI rules the reader may keep.
+pub const AI_RULE_LIMIT: usize = 20;
+/// The most characters one permanent AI rule may carry.
+pub const AI_RULE_CHARS: usize = 500;
+/// The shortest and longest conversation text one AI request may read.
+pub const AI_CONTEXT_CHARS_MIN: u32 = 500;
+pub const AI_CONTEXT_CHARS_MAX: u32 = 40_000;
+/// The conversation text one AI request reads until the reader changes it.
+pub const AI_CONTEXT_CHARS_DEFAULT: u32 = 8_000;
+
+/// One permanent rule for the AI: a free-text preference every request
+/// follows, before the persona and after ZapWell's own protections.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiRule {
+    pub text: String,
+    pub enabled: bool,
+}
+
+impl Default for AiRule {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl fmt::Debug for AiRule {
+    /// A rule is the reader's own writing; it never reaches a log.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AiRule")
+            .field(
+                "text",
+                &format_args!("<{} chars>", self.text.chars().count()),
+            )
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
 /// The personal AI assist's connection to the local persona panel. The panel
 /// token is not here: it lives in the OS keyring ([`crate::ai`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -707,6 +756,9 @@ pub struct AiSettings {
     /// own.
     #[serde(default)]
     pub persona_path: Option<String>,
+    /// The permanent rules every request follows, in the reader's order.
+    #[serde(default)]
+    pub rules: Vec<AiRule>,
     /// The loopback address the panel listens on.
     pub base_url: String,
     /// The panel account whose conversations and models are used.
@@ -715,6 +767,9 @@ pub struct AiSettings {
     pub model: Option<String>,
     /// How many messages of the conversation a reply draft may read.
     pub context_limit: u16,
+    /// How many characters of that conversation one request may read. Media
+    /// placeholders and transcripts count; older messages are left out whole.
+    pub context_chars: u32,
     /// How long one panel request may take.
     pub timeout_secs: u16,
     /// Whether a reply draft may read the text of the conversation's voice
@@ -756,12 +811,14 @@ impl Default for AiSettings {
             direct_base_url: None,
             direct_model: None,
             persona_path: None,
+            rules: Vec::new(),
             base_url: crate::ai::DEFAULT_BASE_URL.to_owned(),
             account_slug: None,
             model: None,
             context_limit: 40,
+            context_chars: AI_CONTEXT_CHARS_DEFAULT,
             timeout_secs: 180,
-            include_audio_transcripts: true,
+            include_audio_transcripts: false,
             audio_transcription_mode: AudioTranscriptionMode::Auto,
             audio_whisper_base_url: String::new(),
             audio_whisper_model: String::new(),
@@ -772,6 +829,24 @@ impl Default for AiSettings {
             auto_reply_max_per_hour: 12,
             auto_reply_sync_mcp: true,
         }
+    }
+}
+
+impl AiSettings {
+    /// The enabled permanent rules, normalized and deduplicated, in the
+    /// reader's order.
+    pub fn effective_rules(&self) -> Vec<String> {
+        crate::ai::rules::effective(&self.rules)
+    }
+
+    /// How many characters of the conversation one request may read, kept
+    /// inside the bounds Settings offers.
+    pub fn effective_context_chars(&self) -> usize {
+        usize::try_from(
+            self.context_chars
+                .clamp(AI_CONTEXT_CHARS_MIN, AI_CONTEXT_CHARS_MAX),
+        )
+        .unwrap_or(AI_CONTEXT_CHARS_MIN as usize)
     }
 }
 
@@ -1088,12 +1163,12 @@ impl Settings {
     /// Waits for the disk, so never on the thread that draws the window:
     /// there, [`Self::save_to`].
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        fastframe_file::write(path, self.contents()?)
+        fastframe_file::write_private(path, self.contents()?)
     }
 
     /// Hands the settings file to `files`, which replaces it off this thread.
     pub fn save_to(&self, files: &fastframe_file::Writer, path: &Path) -> std::io::Result<()> {
-        files.write(path, self.contents()?, fastframe_file::Access::Default);
+        files.write(path, self.contents()?, fastframe_file::Access::Private);
         Ok(())
     }
 
@@ -1131,6 +1206,7 @@ impl Settings {
                 self.dark_wallpaper_color = WallpaperColor::Theme;
             }
         }
+        crate::ai::rules::sanitize(&mut self.ai.rules);
         self.version = self.version.max(SETTINGS_VERSION);
     }
 
@@ -1491,7 +1567,9 @@ mod tests {
         assert_eq!(settings.ai.account_slug, None);
         assert_eq!(settings.ai.model, None);
         assert_eq!(settings.ai.context_limit, 40);
+        assert_eq!(settings.ai.context_chars, AI_CONTEXT_CHARS_DEFAULT);
         assert_eq!(settings.ai.timeout_secs, 180);
+        assert!(settings.ai.rules.is_empty());
 
         // A block written by an older or partial version keeps its values and
         // takes the defaults for the rest.
@@ -1501,6 +1579,112 @@ mod tests {
         assert_eq!(partial.ai.account_slug.as_deref(), Some("casa"));
         assert_eq!(partial.ai.base_url, "http://127.0.0.1:8787");
         assert_eq!(partial.ai.context_limit, 40);
+        assert_eq!(partial.ai.context_chars, AI_CONTEXT_CHARS_DEFAULT);
+        assert!(partial.ai.rules.is_empty());
+    }
+
+    #[test]
+    fn the_reader_rules_round_trip_and_a_missing_switch_loads_enabled() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"ai":{"rules":[{"text":"Não use tô/tá.","enabled":false},{"text":"Sem gírias."}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            settings.ai.rules,
+            vec![
+                AiRule {
+                    text: "Não use tô/tá.".into(),
+                    enabled: false,
+                },
+                AiRule {
+                    text: "Sem gírias.".into(),
+                    enabled: true,
+                },
+            ]
+        );
+        assert_eq!(settings.ai.effective_rules(), ["Sem gírias."]);
+
+        let stored = serde_json::to_value(&settings).unwrap();
+        assert_eq!(stored["ai"]["rules"][0]["enabled"], false);
+        assert_eq!(settings, serde_json::from_value(stored).unwrap());
+    }
+
+    #[test]
+    fn loading_sanitizes_the_reader_rules() {
+        let mut rules = vec![
+            r#"{"text":"   ","enabled":true}"#.to_owned(),
+            format!(r#"{{"text":"{}"}}"#, "x".repeat(2_000)),
+        ];
+        rules.extend((0..25).map(|index| format!(r#"{{"text":"regra {index}"}}"#)));
+        let contents = format!(r#"{{"ai":{{"rules":[{}]}}}}"#, rules.join(","));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, contents).unwrap();
+        let settings = Settings::load(&path);
+        assert_eq!(settings.ai.rules.len(), AI_RULE_LIMIT);
+        assert_eq!(settings.ai.rules[0].text.chars().count(), AI_RULE_CHARS);
+        assert!(settings.ai.rules[0].text.ends_with('…'));
+        assert!(settings.ai.rules[0].enabled);
+        assert_eq!(settings.ai.rules[1].text, "regra 0");
+        assert!(
+            settings
+                .ai
+                .rules
+                .iter()
+                .all(|rule| !rule.text.trim().is_empty())
+        );
+    }
+
+    #[test]
+    fn the_effective_context_budget_keeps_the_settings_bounds() {
+        let mut settings = AiSettings::default();
+        assert_eq!(settings.effective_context_chars(), 8_000);
+        for (stored, effective) in [
+            (0, AI_CONTEXT_CHARS_MIN as usize),
+            (499, AI_CONTEXT_CHARS_MIN as usize),
+            (500, 500),
+            (8_000, 8_000),
+            (40_000, 40_000),
+            (40_001, AI_CONTEXT_CHARS_MAX as usize),
+        ] {
+            settings.context_chars = stored;
+            assert_eq!(settings.effective_context_chars(), effective, "{stored}");
+        }
+    }
+
+    #[test]
+    fn a_rule_text_never_reaches_a_debug_output() {
+        let settings = Settings {
+            ai: AiSettings {
+                rules: vec![AiRule {
+                    text: "segredo da família".into(),
+                    enabled: true,
+                }],
+                ..AiSettings::default()
+            },
+            ..Settings::default()
+        };
+        for shown in [
+            format!("{settings:?}"),
+            format!("{:?}", settings.ai),
+            format!("{:?}", settings.ai.rules[0]),
+        ] {
+            assert!(!shown.contains("segredo"), "{shown}");
+        }
+        // The rule is only hidden from a log, never from the file.
+        let stored = serde_json::to_string(&settings).unwrap();
+        assert!(stored.contains("segredo da família"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_file_is_written_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        Settings::default().save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "settings.json must not be world readable");
     }
 
     /// The audio transcription mode is saved by name, and a file written
@@ -1604,7 +1788,7 @@ mod tests {
     #[test]
     fn an_older_ai_block_gets_the_audio_defaults_and_they_round_trip() {
         let older: Settings = serde_json::from_str(r#"{"ai":{"enabled":true}}"#).unwrap();
-        assert!(older.ai.include_audio_transcripts);
+        assert!(!older.ai.include_audio_transcripts);
         assert_eq!(
             older.ai.audio_transcription_mode,
             AudioTranscriptionMode::Auto
@@ -2095,6 +2279,20 @@ mod tests {
         assert!(DirectProviderKind::Ollama.is_local());
         assert!(!DirectProviderKind::OpenAi.is_local());
         assert!(!DirectProviderKind::CustomOpenAi.is_local());
+        assert!(DirectProviderKind::OpenCodeCli.is_cli());
+        assert!(DirectProviderKind::AgyCli.is_cli());
+        for http in [
+            DirectProviderKind::OpenCodeServe,
+            DirectProviderKind::Ollama,
+            DirectProviderKind::LmStudio,
+            DirectProviderKind::OpenAi,
+            DirectProviderKind::Anthropic,
+            DirectProviderKind::Gemini,
+            DirectProviderKind::OpenRouter,
+            DirectProviderKind::CustomOpenAi,
+        ] {
+            assert!(!http.is_cli(), "{http:?}");
+        }
         for cloud in [
             DirectProviderKind::OpenAi,
             DirectProviderKind::Anthropic,

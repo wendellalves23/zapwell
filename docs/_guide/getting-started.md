@@ -58,7 +58,7 @@ The packaged desktop entry is `packaging/applications/zapwell.desktop`;
 ## Link with your phone
 
 On first launch, ZapWell follows your system appearance. Choose another theme
-in **Settings > Appearance**; ZapWell remembers your choice.
+in **Settings > General > Appearance**; ZapWell remembers your choice.
 
 ZapWell links as a companion device, like WhatsApp Web. Start it and either:
 

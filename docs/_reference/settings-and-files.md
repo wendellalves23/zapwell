@@ -53,12 +53,12 @@ message offers the download again, without a restart.
 A download is reported as complete only after its local path is recorded in
 the archive. If that write fails, the attachment shows a failure instead;
 the downloaded file is kept in its destination.
-**Settings > Files > Storage used** shows how much space the account on screen
+**Settings > System > Files > Storage used** shows how much space the account on screen
 has in its media cache, split into images, videos and GIFs, stickers, and other
 files. **Clear…** there deletes that account's cached attachments after asking:
 its messages, its other caches, and the other accounts' files stay, and so do
 files in a download folder you chose.
-**Settings > Files > Change…** sends new downloads to another folder, leaving
+**Settings > System > Files > Change…** sends new downloads to another folder, leaving
 earlier ones in place. New downloads use one fixed layout inside that folder:
 `<account>/<chat name>/file`, where the account folder is the account's phone
 number, such as `+15550001111` (`Account 1` until the number is known). Chat
@@ -97,8 +97,10 @@ session, ZapWell uses it and leaves any older files beside it alone; an older
 ZapWell still installed can leave such files.
 
 On Linux and macOS, ZapWell restricts its configuration, state, and cache
-directories to your user (`0700`) and stops at startup if it cannot. Windows
-uses the permissions inherited from your user profile.
+directories to your user (`0700`) and stops at startup if it cannot. It writes
+`settings.json` readable only by your user (`0600`), since it holds the AI
+rules in plain text. Windows uses the permissions inherited from your user
+profile.
 
 ## Archive encryption
 
@@ -217,7 +219,8 @@ name or description, in the interface language or in English.
   notification says only "New message" from ZapWell, without the chat, the
   sender, the text, or a picture, as behind the app lock, and plays only the
   message sound. Clicking one still opens the message. Applies to every
-  account.
+  account. The tray menu's unread section follows this setting and the app
+  lock; see [Notifications and the tray](/using-zapwell/#notifications-and-the-tray).
 - **Message sound** and **Mention sound**: Pidgin's sounds, the system sound,
   none, or an audio file. On macOS, Pidgin's sounds and the system sound play
   with the notification, so Do Not Disturb, Focus, and the notification
@@ -250,7 +253,9 @@ name or description, in the interface language or in English.
 
 - **Keep running when the window closes** (Linux and Windows): keep ZapWell
   linked in the tray. With this off ZapWell has no tray icon; an icon already
-  there leaves at the next start.
+  there leaves at the next start. On GNOME desktops without AppIndicator
+  support, the icon needs the extension; see
+  [Notifications and the tray](/using-zapwell/#notifications-and-the-tray).
 - **Show in the menu bar** (macOS): the menu bar icon. Closing the window
   always keeps ZapWell running in the Dock, which reopens it; **Quit**
   (Command+Q) quits. With this off ZapWell has no menu bar icon; an icon
@@ -279,9 +284,62 @@ name or description, in the interface language or in English.
   `ZAPWELL_GIPHY_KEY` at compile time to include a default key. The earlier
   `FASTSAPP_GIPHY_KEY` remains a fallback for existing builds.
 
+**Assistente de IA**
+
+The assistant is off by default. Actions other than **Sugerir resposta** and a
+summary of the whole conversation work on their own text, query or page.
+ZapWell leaves a chat or sender name that is a phone number, or contains a long
+digit run, out of the context it sends to the AI.
+
+- **Ler áudios transcritos**: off by default. When on, a reply draft may read
+  the text of the conversation's voice messages, and a voice message shows
+  **Transcrever**. See [AI assistant](/using-zapwell/#ai-assistant).
+- **Modo do assistente**: **Painel MCP (token)** or **IA Direta**. The panel
+  mode sends the chat id for **Sugerir resposta** and a conversation summary,
+  so the panel reads that chat. **IA Direta** reads the conversation here and
+  sends its messages to the provider you chose.
+- **Regras da IA**: up to 20 free-text rules of 500 characters each, added,
+  edited, switched off or removed here. They apply to every account and go
+  with every request to the provider or panel. In **IA Direta** they come
+  after ZapWell's own protections and the task and before the persona; the
+  panel receives them as a separate `rules` array and applies them if it
+  supports that field. They are stored as plain text in `settings.json`, so
+  use generic examples and never paste real messages, names, phone numbers or
+  keys. See [AI assistant](/using-zapwell/#ai-assistant).
+- **Provedor de IA** (**IA Direta**): a command-line tool, a local server, or
+  an API. A command-line tool or a server on this computer keeps the
+  conversation here unless its model runs in the cloud. A command-line
+  provider may keep its own session history, and automatic replies are not
+  available with it; choose a panel or an API provider for those. See
+  [Command-line providers](/using-zapwell/#command-line-providers).
+- **Limite de contexto**: how many messages of the conversation a request may
+  read, from 5 to 100. In panel mode the panel reads this many; in **IA
+  Direta** the text limit below also caps the total.
+- **Limite de texto da conversa** (**IA Direta**): from 500 to 40,000
+  characters, 8,000 by default. The newest messages are kept whole, and the
+  newest one alone may be cut at the limit, with an ellipsis. Audio
+  transcripts count, and `/resumo N` still reads N messages while this limit
+  caps the total. A panel request that names a conversation also carries
+  `context_chars`, which a panel that supports it applies to its own read.
+- **Personalidade (.md)**: a Markdown document with how you write, read for
+  assistant requests in **IA Direta**. It can be global or for one account.
+  **Gerar da conversa** writes one from the open one-to-one chat. See
+  [Writing a persona from a chat](/using-zapwell/#writing-a-persona-from-a-chat).
+
 **Account** edits your WhatsApp name, About, and picture, and unlinks this
-computer. **Files** shows the archive, the downloads folder (which you can
+computer. **System > Files** shows the archive, the downloads folder (which you can
 change; earlier downloads stay where they are), and this run's log.
+
+**Remove this account** is available for every number, including the last one.
+It first asks your phone to remove this linked device. If the phone does not
+confirm, nothing stored here is deleted, and you can remove the device on the
+phone and try again. Once confirmed it deletes the session keys, archive,
+stickers, per-number settings, attachments, avatars and transcripts, then the
+archive's keyring key. **Unlink this computer** keeps the archive file and its
+keyring key, but clears every chat from it and deletes the session keys,
+attachments, avatars, sticker cache and transcripts; linking again starts a
+fresh local history. Connecting this computer again never restores messages
+WhatsApp no longer has.
 
 Some choices are made where they are used and remembered in `settings.json`:
 the shortcut hints bar under the composer (its × hides it, and **Show shortcut
@@ -351,7 +409,7 @@ the new one.
 
 Each run starts `zapwell.log` afresh and records warnings and errors, never
 message contents, phone numbers, or keys. Include the end of this file when
-reporting an issue. **Settings > Files > Log > Open** shows it. The run before
+reporting an issue. **Settings > System > Files > Log > Open** shows it. The run before
 is kept beside it as `zapwell.previous.log`: if ZapWell froze and you had to
 restart it, that file holds what happened.
 

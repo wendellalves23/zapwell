@@ -139,13 +139,34 @@ fn legacy_key(
 
 /// Deletes the keyring entry of an archive folder that is gone for good,
 /// such as a removed account's. Never call it while the archive exists.
+///
+/// Both this app's service and ZapFast's legacy one are tried: an archive
+/// adopted from ZapFast keeps its key under the legacy name until it is
+/// copied, and forgetting only the current one would leave that secret behind.
 pub fn forget_archive_key(identity: &str) -> Result<()> {
-    let entry = platform_store()?
-        .build(SERVICE, identity, None)
-        .map_err(keyring_error)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-        Err(error) => Err(keyring_error(error)),
+    forget_archive_key_in(identity, &*platform_store()?)
+}
+
+fn forget_archive_key_in(identity: &str, store: &dyn CredentialStoreApi) -> Result<()> {
+    let mut first_error = None;
+    for service in [SERVICE, LEGACY_SERVICE] {
+        let entry = match store.build(service, identity, None) {
+            Ok(entry) => entry,
+            Err(error) => {
+                first_error.get_or_insert_with(|| keyring_error(error));
+                continue;
+            }
+        };
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => {}
+            Err(error) => {
+                first_error.get_or_insert_with(|| keyring_error(error));
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
@@ -440,6 +461,51 @@ mod tests {
                 .contains("Unlock")
         );
         assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn forgetting_an_archive_key_removes_both_services() {
+        let store = keyring_core::mock::Store::new().unwrap();
+        let identity = "archive-fixture";
+        for service in [SERVICE, LEGACY_SERVICE] {
+            let entry = store.build(service, identity, None).unwrap();
+            entry.set_secret(&[3; 32]).unwrap();
+        }
+        forget_archive_key_in(identity, store.as_ref()).unwrap();
+        for service in [SERVICE, LEGACY_SERVICE] {
+            assert!(matches!(
+                store.build(service, identity, None).unwrap().get_secret(),
+                Err(keyring_core::Error::NoEntry)
+            ));
+        }
+    }
+
+    #[test]
+    fn forgetting_an_archive_key_surfaces_a_locked_store() {
+        let store = keyring_core::mock::Store::new().unwrap();
+        let identity = "archive-fixture";
+        let failed = store.build(SERVICE, identity, None).unwrap();
+        failed
+            .as_any()
+            .downcast_ref::<keyring_core::mock::Cred>()
+            .unwrap()
+            .set_error(keyring_core::Error::PlatformFailure(Box::new(
+                std::io::Error::other("locked"),
+            )));
+        let legacy = store.build(LEGACY_SERVICE, identity, None).unwrap();
+        legacy.set_secret(&[3; 32]).unwrap();
+
+        assert!(forget_archive_key_in(identity, store.as_ref()).is_err());
+        assert!(
+            matches!(
+                store
+                    .build(LEGACY_SERVICE, identity, None)
+                    .unwrap()
+                    .get_secret(),
+                Err(keyring_core::Error::NoEntry)
+            ),
+            "the other service is still tried before the error is returned"
+        );
     }
 
     /// Stands in for the Windows store's private error type, whose text for

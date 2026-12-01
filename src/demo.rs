@@ -2010,6 +2010,9 @@ fn starred_sample(app: &mut App, menu: Option<&str>) {
     app.open_list_menu = menu.map(|id| (chat, id.to_owned()));
 }
 
+/// The synthetic persona preview the AI settings scenes show.
+const DEMO_PERSONA_MARKDOWN: &str = "# Personalidade\n\n## Quem escreve\nFalo de forma direta e cordial, com frases curtas.\n\n## Prioridades\n1. Ser claro.\n2. Confirmar o combinado.\n3. Avisar quando algo mudar.\n\n## Como decide\nPrefiro confirmar antes de prometer e peço detalhes quando faltam.\n\n## Sob pressão\nMantenho a calma, reconheço o problema e proponho o próximo passo.\n\n## Cede / não cede\nCedo em preferências de estilo; não cedo em fatos nem em compromissos.\n\n## Estilo\n### Registros\nInformal no dia a dia, mais formal quando o assunto pede.\n### Tamanho\nUma a três frases por mensagem.\n### Forma\nSem listas, sem títulos e sem assinatura.\n### Vocabulário\nPortuguês do Brasil, palavras simples e sem jargão.\n### Exemplos\nFrases curtas e diretas, como nesta conversa.\n### Evitar\nExcesso de exclamações e emojis em série.\n";
+
 /// Enables the synthetic local AI panel used by the composer popup and settings.
 fn ai_demo(app: &mut App) {
     app.settings.ai.enabled = true;
@@ -2029,6 +2032,21 @@ fn ai_demo(app: &mut App) {
     );
     app.settings.ai.account_slug = Some("pessoal".into());
     app.settings.ai.context_limit = 40;
+    app.settings.ai.context_chars = 8_000;
+    app.settings.ai.rules = vec![
+        crate::settings::AiRule {
+            text: "Não use tô/tá; escreva estou/está.".into(),
+            enabled: true,
+        },
+        crate::settings::AiRule {
+            text: "Sem gírias nem exclamações em série.".into(),
+            enabled: true,
+        },
+        crate::settings::AiRule {
+            text: "Assinar como a empresa.".into(),
+            enabled: false,
+        },
+    ];
     app.settings.ai.model = None;
     app.account_mut().settings.ai_account_slug = Some("pessoal".into());
     app.ai_panel_accounts = vec![
@@ -2126,6 +2144,22 @@ fn ai_demo(app: &mut App) {
         ffmpeg: Some("/usr/bin/ffmpeg".into()),
         whisper: Some("/usr/local/bin/whisper-cli".into()),
     });
+}
+
+/// The direct mode with a local provider already chosen.
+fn ai_direct_demo(app: &mut App) {
+    app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+    app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+    app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
+    app.settings.ai.direct_model = Some("qwen3:8b".into());
+    app.ai_direct_key = None;
+    app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+    app.ai_direct_key_loaded = true;
+    app.ai_models = vec![crate::ai::ProviderModels {
+        id: "ollama".into(),
+        models: vec!["qwen3:8b".into(), "llama3.2".into()],
+    }];
+    app.ai_models_loaded = true;
 }
 
 /// Configures synthetic offline demo states and appearance for tests and screenshots.
@@ -2432,6 +2466,48 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.page = Page::Settings;
                 app.settings_search = "Assistente de IA".into();
             }
+            // The persona block with a generated preview ready to edit.
+            "settings-ai-persona" => {
+                ai_demo(app);
+                ai_direct_demo(app);
+                app.ai_persona_target = crate::app::AiPersonaScope::Account;
+                app.ai_persona_draft = Some(crate::app::AiPersonaPreview {
+                    chat: app
+                        .open_chat
+                        .clone()
+                        .unwrap_or_else(|| SAMPLES[0].id.into()),
+                    chars: DEMO_PERSONA_MARKDOWN.chars().count(),
+                    markdown: DEMO_PERSONA_MARKDOWN.into(),
+                });
+                app.page = Page::Settings;
+                app.settings_search = "Assistente de IA".into();
+            }
+            // The same preview while its file is being written: saving is
+            // disabled and the spinner says so.
+            "settings-ai-persona-saving" => {
+                ai_demo(app);
+                ai_direct_demo(app);
+                app.ai_persona_draft = Some(crate::app::AiPersonaPreview {
+                    chat: app
+                        .open_chat
+                        .clone()
+                        .unwrap_or_else(|| SAMPLES[0].id.into()),
+                    chars: DEMO_PERSONA_MARKDOWN.chars().count(),
+                    markdown: DEMO_PERSONA_MARKDOWN.into(),
+                });
+                app.ai_persona_loading = true;
+                app.ai_persona_saving = true;
+                app.page = Page::Settings;
+                app.settings_search = "Assistente de IA".into();
+            }
+            // No open chat: the generation action is disabled and says why.
+            "settings-ai-persona-empty" => {
+                ai_demo(app);
+                ai_direct_demo(app);
+                app.open_chat = None;
+                app.page = Page::Settings;
+                app.settings_search = "Assistente de IA".into();
+            }
             // The direct mode with a cloud provider and a stored key.
             "settings-ai-key" => {
                 ai_demo(app);
@@ -2465,6 +2541,29 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.ai_direct_key_status = None;
                 app.page = Page::Settings;
                 app.settings_search = "Transcrição de áudio".into();
+            }
+            // The permanent rules: none, a few, and the list at its limit.
+            "settings-ai-rules-empty" => {
+                ai_demo(app);
+                app.settings.ai.rules.clear();
+                app.page = Page::Settings;
+                app.settings_search = "Regras da IA".into();
+            }
+            "settings-ai-rules" => {
+                ai_demo(app);
+                app.page = Page::Settings;
+                app.settings_search = "Regras da IA".into();
+            }
+            "settings-ai-rules-full" => {
+                ai_demo(app);
+                app.settings.ai.rules = (0..crate::settings::AI_RULE_LIMIT)
+                    .map(|index| crate::settings::AiRule {
+                        text: format!("Regra permanente número {}.", index + 1),
+                        enabled: index % 4 != 0,
+                    })
+                    .collect();
+                app.page = Page::Settings;
+                app.settings_search = "Regras da IA".into();
             }
             // One voice note transcribed, the other one failed to download.
             "audio-transcripts" => {
@@ -9909,8 +10008,16 @@ mod tests {
             "settings-ai",
             "settings-ai-direct",
             "settings-ai-direct,light",
+            "settings-ai-persona",
+            "settings-ai-persona,light",
+            "settings-ai-persona-saving",
+            "settings-ai-persona-empty",
             "settings-ai-key",
             "settings-ai-audio",
+            "settings-ai-rules",
+            "settings-ai-rules,light",
+            "settings-ai-rules-empty",
+            "settings-ai-rules-full",
             "audio-transcripts",
             "locked",
             "locked-open",
@@ -10165,6 +10272,27 @@ mod tests {
             apply_flags(&mut app, Some(page));
             render(&mut app, &ctx);
             assert!(!app.is_linked());
+        }
+    }
+
+    /// The permanent-rules block lays out with no rule, one, and the list at
+    /// its limit; the search reaches it through its own words.
+    #[test]
+    fn the_ai_rules_block_lays_out_empty_single_and_full() {
+        let ctx = egui::Context::default();
+        for (page, count) in [
+            ("settings-ai-rules-empty", 0),
+            ("settings-ai-rules", 1),
+            ("settings-ai-rules-full", crate::settings::AI_RULE_LIMIT),
+        ] {
+            let mut app = app();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            if page == "settings-ai-rules" {
+                app.settings.ai.rules.truncate(1);
+            }
+            assert_eq!(app.settings.ai.rules.len(), count, "{page}");
+            render(&mut app, &ctx);
         }
     }
 

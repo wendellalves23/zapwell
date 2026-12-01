@@ -7,6 +7,7 @@
 //! The HTTP probes are brief and parallel, and they never take a proxy: an
 //! address on this computer is reached directly.
 
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -68,6 +69,15 @@ pub struct CliOutput {
     pub status_code: Option<i32>,
 }
 
+/// The private working directory and minimal environment one conversation
+/// run needs. The environment is applied after `env_clear`, so no variable of
+/// this process reaches the tool by inheritance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliEnvironment {
+    pub current_dir: PathBuf,
+    pub vars: Vec<(OsString, OsString)>,
+}
+
 /// The full path of `name` when it is one of the known tools and is
 /// installed. `name` is an allowlist entry, not a path.
 pub fn find_binary(name: &str) -> Option<PathBuf> {
@@ -83,6 +93,18 @@ pub async fn run_cli_with_timeout(
     args: &[String],
     timeout: Duration,
 ) -> Result<CliOutput, AiError> {
+    run_cli_in_with_timeout(path, args, None, timeout).await
+}
+
+/// Runs one command-line tool in `environment`'s directory with only its
+/// variables set. The child inherits nothing else, so provider keys, proxy
+/// credentials and configuration pointers stay here.
+pub async fn run_cli_in_with_timeout(
+    path: &Path,
+    args: &[String],
+    environment: Option<CliEnvironment>,
+    timeout: Duration,
+) -> Result<CliOutput, AiError> {
     if !is_allowed_binary(path) {
         return Err(AiError::Setup);
     }
@@ -93,9 +115,11 @@ pub async fn run_cli_with_timeout(
     // the child instead.
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancelled));
-    tokio::task::spawn_blocking(move || run_cli_blocking(&path, &args, timeout, &cancelled))
-        .await
-        .map_err(|_| AiError::Setup)?
+    tokio::task::spawn_blocking(move || {
+        run_cli_blocking(&path, &args, environment.as_ref(), timeout, &cancelled)
+    })
+    .await
+    .map_err(|_| AiError::Setup)?
 }
 
 /// Whether `path` names one of the command-line tools this app may start.
@@ -260,20 +284,35 @@ fn is_executable(path: &Path) -> bool {
 fn run_cli_blocking(
     path: &Path,
     args: &[String],
+    environment: Option<&CliEnvironment>,
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<CliOutput, AiError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(AiError::Timeout);
     }
-    let child = Command::new(path)
+    let mut command = Command::new(path);
+    command
         .args(args)
-        .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| AiError::Setup)?;
+        .stderr(Stdio::piped());
+    match environment {
+        Some(environment) => {
+            command.current_dir(&environment.current_dir);
+            command.env_clear();
+            command.envs(
+                environment
+                    .vars
+                    .iter()
+                    .map(|(name, value)| (name.as_os_str(), value.as_os_str())),
+            );
+        }
+        None => {
+            command.current_dir(std::env::temp_dir());
+        }
+    }
+    let child = command.spawn().map_err(|_| AiError::Setup)?;
     // From here on every early return kills and reaps the child.
     let mut child = KillOnDrop {
         child,
@@ -980,9 +1019,22 @@ mod tests {
     async fn a_command_runs_in_the_temporary_directory() {
         let dir = tempfile::tempdir().unwrap();
         let path = mock_script(dir.path(), "opencode", "pwd -P\n");
-        let output = run_cli_with_timeout(&path, &[], Duration::from_secs(5))
-            .await
-            .unwrap();
+        // A loaded machine can refuse a transient fork. Retry only that
+        // setup failure, then report the real error.
+        let mut output = None;
+        for attempt in 0..5 {
+            match run_cli_with_timeout(&path, &[], Duration::from_secs(5)).await {
+                Ok(found) => {
+                    output = Some(found);
+                    break;
+                }
+                Err(AiError::Setup) if attempt < 4 => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(error) => panic!("the command did not run: {error:?}"),
+            }
+        }
+        let output = output.expect("the command did not run after retries");
         let reported = PathBuf::from(output.stdout.trim());
         assert_eq!(
             std::fs::canonicalize(reported).unwrap(),
