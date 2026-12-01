@@ -30,4 +30,4 @@ jobs:
   # (docs/_includes/jekyll_vitepress/head_end.html), so a local
   # `jekyll serve` does not report visits.
   docs:
-    uses: crmne/jekyll-vitepress-theme/.github/workflows/publish-docs.yml@v1
+    uses: crmne/jekyll-vitepress-theme/.github/workflows/publish-docs.yml@cb37d4cc4a3d1b663d7029f37da5c3f276780e15 # v1

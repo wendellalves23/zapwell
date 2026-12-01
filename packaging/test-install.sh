@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash packaging/test-install.sh ubuntu:24.04 native-packages-output
-# The compiler runs on the host so it cannot supply missing runtime libraries.
+# Usage: bash packaging/test-install.sh ubuntu:24.04 PACKAGE_DIRECTORY
+# PACKAGE_DIRECTORY is a native-packages output tree or a flat directory of
+# release packages. The compiler runs on the host so it cannot supply missing
+# runtime libraries.
 set -euo pipefail
 image=${1:?Supply an Ubuntu, Debian, Fedora or openSUSE container image}
 packages=$(realpath "${2:?Supply a native-packages output directory}")
 case "$(uname -m)" in
-  x86_64) target=linux-amd64 ;;
-  aarch64) target=linux-arm64 ;;
+  x86_64) target=linux-amd64; deb_arch=amd64; rpm_arch=x86_64 ;;
+  aarch64) target=linux-arm64; deb_arch=arm64; rpm_arch=aarch64 ;;
   *) echo 'Unsupported test architecture' >&2; exit 1 ;;
 esac
 case "$image" in
@@ -15,11 +17,34 @@ case "$image" in
   opensuse/*) format=rpm installer=zypper ;;
   *) echo 'Unsupported test distribution' >&2; exit 1 ;;
 esac
-package_dir="$packages/packages/$target/$format"
+staging=
+if [ -d "$packages/packages/$target/$format" ]; then
+  package_dir="$packages/packages/$target/$format"
+else
+  # A flat directory, as the release workflow builds. Select this runner's
+  # architecture before the container sees it, because a published directory
+  # holds both.
+  case "$format" in
+    deb) pattern="*_${deb_arch}.deb" ;;
+    rpm) pattern="*.${rpm_arch}.rpm" ;;
+  esac
+  selected=$(find "$packages" -maxdepth 1 -type f -name "$pattern" -print -quit)
+  if [ -z "$selected" ]; then
+    echo "No $format package for $target in $packages" >&2
+    exit 1
+  fi
+  staging=$(mktemp -d)
+  package_dir=$staging
+  cp "$selected" "$package_dir/"
+fi
 test -d "$package_dir"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 checks=$(mktemp -d)
-trap 'rm -rf -- "$checks"' EXIT
+cleanup() {
+  [ -z "$staging" ] || rm -rf -- "$staging"
+  rm -rf -- "$checks"
+}
+trap cleanup EXIT
 cc -std=c99 -Wall -Wextra -Werror "$script_dir/check-runtime-libs.c" -ldl -o "$checks/check-runtime-libs"
 docker run --rm \
   --volume "$package_dir:/packages:ro" \

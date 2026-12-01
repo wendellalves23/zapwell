@@ -28,11 +28,12 @@ engine. In our Linux test it opens in under a second and uses about 200 MB of
 idle RAM, against 1.13 GB for WhatsApp Web.
 [See the measurements](https://zapwell.systo.com.br/benchmarks/).
 
-> **ZapWell is a fork of [ZapFast](https://github.com/crmne/zapfast)** by
-> Carmine Paolino, renamed and maintained by Wendell Alves. It is not
+> **ZapWell is an independent project based on
+> [ZapFast](https://github.com/crmne/zapfast)**, the WhatsApp client by
+> Carmine Paolino. It is renamed and maintained by Wendell Alves, and is not
 > affiliated with or endorsed by ZapFast, WhatsApp LLC or Meta. The original
-> project is MIT licensed; see [LICENSE](LICENSE). The in-app updater is off by
-> default, because this fork's releases are not signed with ZapFast's
+> project is MIT licensed; see [LICENSE](LICENSE). The in-app updater is off
+> by default, because this project's releases are not signed with ZapFast's
 > publisher key. Documentation lives at `zapwell.systo.com.br`; the pages
 > under `docs/` are the same guide.
 

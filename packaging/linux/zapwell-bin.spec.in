@@ -1,0 +1,57 @@
+# A binary RPM built from the release tarball by
+# packaging/linux/build-packages.sh. The source spec in packaging/rpm/zapwell.spec
+# builds from source for COPR and OBS; this one packs the release binary.
+Name:           zapwell
+Version:        @VERSION@
+Release:        1
+Summary:        Fast native WhatsApp client
+License:        MIT
+URL:            https://zapwell.systo.com.br
+BuildArch:      @ARCH@
+# The payload is already built; nothing compiles or extracts debuginfo here.
+%global debug_package %{nil}
+%global _build_id_links none
+# ZapWell opens these libraries while running (OpenGL, the window system and
+# the keyboard), so rpmbuild cannot see them. They are required by library
+# name, which Fedora and openSUSE share, not by package name, which they do
+# not (libX11 and libX11-6).
+Requires:       libGL.so.1()(64bit)
+Requires:       libEGL.so.1()(64bit)
+Requires:       libxkbcommon.so.0()(64bit)
+Requires:       libxkbcommon-x11.so.0()(64bit)
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libwayland-cursor.so.0()(64bit)
+Requires:       libwayland-egl.so.1()(64bit)
+Requires:       libX11.so.6()(64bit)
+Requires:       libX11-xcb.so.1()(64bit)
+Requires:       libXcursor.so.1()(64bit)
+Requires:       libXi.so.6()(64bit)
+Requires:       libXrandr.so.2()(64bit)
+Recommends:     google-noto-color-emoji-fonts
+Recommends:     xdg-desktop-portal
+Provides:       fastsapp = %{version}-%{release}
+Obsoletes:      fastsapp < %{version}-%{release}
+
+%description
+ZapWell is a native WhatsApp client for the desktop, written in Rust with
+egui: no browser engine, about 200 MB of memory when idle. It links as a
+companion device of your phone and keeps your chats in an encrypted local
+archive.
+
+%install
+cp -a "@STAGE@/." %{buildroot}/
+
+%files
+/usr/bin/zapwell
+/usr/share/applications/zapwell.desktop
+/usr/share/icons/hicolor/scalable/apps/zapwell.svg
+%license /usr/share/licenses/zapwell/LICENSE
+%doc /usr/share/doc/zapwell/README.md
+/usr/share/doc/zapwell/THIRD-PARTY-NOTICES.md
+/usr/share/zapwell/omarchy/zapwell.json.tpl
+/usr/share/zapwell/omarchy/zapwell-theme
+/usr/share/zapwell/models/ggml-base-q5_1.bin
+
+%changelog
+* @DATE@ Wendell Alves <72266731+wendellalves23@users.noreply.github.com> - @VERSION@-1
+- ZapWell @TAG@: https://github.com/wendellalves23/zapwell/releases/tag/@TAG@

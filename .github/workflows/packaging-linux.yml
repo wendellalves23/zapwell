@@ -1,0 +1,65 @@
+name: Linux packaging
+
+# The release workflow builds its DEB, RPM and AppImage packages with the
+# scripts under packaging/linux. This checks those scripts and the release
+# asset verifier on pull requests, without waiting for a tag. It runs on both
+# architectures the release matrix supports.
+on:
+  pull_request:
+    paths:
+      - packaging/linux/**
+      - packaging/applications/**
+      - packaging/icons/**
+      - packaging/verify-release-assets.sh
+      - packaging/test-release-assets.sh
+      - packaging/test-install.sh
+      - packaging/check-runtime-libs.c
+      - contrib/omarchy/**
+      - .github/workflows/packaging-linux.yml
+      - .github/workflows/release.yml
+  push:
+    branches: [main]
+    paths:
+      - packaging/linux/**
+      - packaging/applications/**
+      - packaging/icons/**
+      - packaging/verify-release-assets.sh
+      - packaging/test-release-assets.sh
+      - packaging/test-install.sh
+      - packaging/check-runtime-libs.c
+      - contrib/omarchy/**
+      - .github/workflows/packaging-linux.yml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-linux-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Packaging scripts (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl file rpm
+      - name: Build and check synthetic packages
+        run: bash packaging/linux/test-packages.sh
+      - name: Check release asset verification
+        run: bash packaging/test-release-assets.sh

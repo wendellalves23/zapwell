@@ -19,7 +19,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Generate offline Cargo sources
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -28,7 +28,7 @@ jobs:
           PATH="/tmp/flatpak-generator/bin:$PATH" python3 packaging/flatpak/test-packaging.py
           PATH="/tmp/flatpak-generator/bin:$PATH" packaging/flatpak/flathub.sh HEAD /tmp/zapwell-flathub
           cp /tmp/zapwell-flathub/cargo-sources.json packaging/flatpak/
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           manifest-path: packaging/flatpak/app.zapwell.ZapWell.yml
           bundle: zapwell-test-x86_64.flatpak

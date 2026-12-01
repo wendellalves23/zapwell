@@ -11,13 +11,15 @@ seo:
 {% assign app = site.release_app_name %}
 {% assign base = "https://github.com/wendellalves23/zapwell/releases/download/v" | append: v %}
 
-ZapWell is a renamed fork of ZapFast, which was previously called FastsApp.
-Version 0.13.0 of the original introduced the package and executable names
-ZapFast used. ZapWell moves an existing ZapFast or FastsApp session and local
-data on first start; quit the other app before upgrading.
+ZapWell is a standalone project, not a fork of ZapFast. It continues the app
+formerly called ZapFast, and before that FastsApp, so a copy of either moves
+its session and local data on first start; quit the other app before upgrading.
 
-The current version is **v{{ v }}**. SHA-256 checksums are in
-[checksums.txt]({{ base }}/checksums.txt). Older versions are on the
+The current version is **v{{ v }}**. Every release publishes DEB, RPM and
+AppImage packages for Linux x86_64 and aarch64, a Flatpak bundle, the portable
+tarballs, Windows zip and MSI packages, and the macOS DMG. SHA-256 checksums
+for every asset are in [checksums.txt]({{ base }}/checksums.txt). Older
+versions are on the
 [releases page](https://github.com/wendellalves23/zapwell/releases).
 
 ZapWell's releases live in a **private** GitHub repository, so the commands
@@ -27,6 +29,12 @@ account that can read it:
 ```sh
 gh auth login
 ```
+
+Automatic updates are unavailable while the repository is private: the in-app
+updater cannot read private releases, update checks stay off, and each new
+version is installed by hand the same way. There is no signed update metadata
+in these releases. To check downloads, fetch every asset into one directory and
+run `sha256sum --check checksums.txt` there.
 
 Until a release is published, build from source (below); the same commands
 work unchanged after the first tag.
@@ -87,7 +95,7 @@ sed -i "s|^Exec={{ name }}|Exec=$HOME/.local/bin/{{ name }}|" ~/.local/share/app
 - [{{ name }}-v{{ v }}-x86_64-unknown-linux-gnu.tar.gz]({{ base }}/{{ name }}-v{{ v }}-x86_64-unknown-linux-gnu.tar.gz)
 - [{{ name }}-v{{ v }}-aarch64-unknown-linux-gnu.tar.gz]({{ base }}/{{ name }}-v{{ v }}-aarch64-unknown-linux-gnu.tar.gz)
 
-With [Flatpak](https://flatpak.org), install the bundle. It runs in Flatpak's
+With [Flatpak](https://flatpak.org) on x86_64, install the bundle. It runs in Flatpak's
 sandbox: it reaches the network, sound, your devices (the camera and
 microphone for calls), the keyring and notifications, but not your files,
 which you attach through the system's file picker:
@@ -99,9 +107,9 @@ flatpak install --user ~/Downloads/{{ name }}-v{{ v }}-x86_64.flatpak
 
 - [{{ name }}-v{{ v }}-x86_64.flatpak]({{ base }}/{{ name }}-v{{ v }}-x86_64.flatpak)
 
-These packages do not add a repository, so {{ app }} tells you when a release
-is out and you install the new package the same way. {{ app }} is not on
-Flathub.
+These packages do not add a repository, and {{ app }} cannot check a private
+repository for updates. Watch the releases page and install each new package
+the same way. {{ app }} is not on Flathub.
 
 ### Build from source
 

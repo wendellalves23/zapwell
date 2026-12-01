@@ -1,9 +1,15 @@
 # Packaging
 
-[`native-packages.yaml`](native-packages.yaml) is the packaging configuration:
-it pins the shared CLI and nFPM versions and declares Linux amd64/arm64 inputs,
-DEB/RPM/AppImage contents, dependencies, recipe templates and downstream repositories.
-Application assets and native recipes stay in `packaging/`.
+ZapWell is a standalone, private project. Its releases publish build outputs as
+GitHub release assets, installed by hand; nothing in this repository pushes to
+AUR, Homebrew, winget or another public registry.
+
+[`native-packages.yaml`](native-packages.yaml) remains the shared configuration
+for the Windows MSI and the macOS DMG, and the source of the AUR and Homebrew
+recipes; the winget manifests stay under `packaging/winget/`. Linux release packages are built by
+[`packaging/linux/build-packages.sh`](packaging/linux/build-packages.sh) from
+the portable tarball, without native-packages and without a published release
+to download from. Application assets and native recipes stay in `packaging/`.
 
 Version 0.13.0 introduces the ZapWell name and `zapwell` binary. Its AUR recipes
 provide and replace the corresponding FastsApp packages. The GitHub repository is
@@ -11,28 +17,33 @@ provide and replace the corresponding FastsApp packages. The GitHub repository i
 configuration from the matching tag to rebuild an older FastsApp release.
 Existing release files keep their original names.
 
+The commands below rebuild packages with the shared CLI from a local checkout.
+They are useful for the Windows and macOS artifacts and for a future public
+release; the private release workflow does not call them for Linux packages.
+
 ```sh
-gem install native-packages --version 0.8.1
+gem install native-packages --version 0.11.0
 native-packages validate
 native-packages doctor --target linux-amd64 --target linux-arm64
-native-packages build --release v1.2.3 --target linux-amd64 --target linux-arm64
 ```
 
-Replace `v1.2.3` with an existing stable application release. Local use also
-requires nFPM 2.47.0, `bsdtar`, `readelf` and, for the AppImage,
-`mksquashfs` (squashfs-tools); AUR generation needs `makepkg`
-or Docker. CI installs its tooling. To package local release archives, put
-every configured input and recipe asset under `dist/`, then run
-`native-packages build --version 1.2.3 --target linux-amd64 --target linux-arm64`. Outputs go to
-`dist/packages/1.2.3`; use `--output` for a fresh destination when rebuilding.
+Local use also requires nFPM 2.47.0, `bsdtar`, `readelf` and, for the AppImage,
+`mksquashfs` (squashfs-tools); AUR generation needs `makepkg` or Docker. CI
+installs its tooling. To package local release archives, put every configured
+input and recipe asset under `dist/`, then run
+`native-packages build --version 1.2.3 --target linux-amd64 --target linux-arm64`.
+Outputs go to `dist/packages/1.2.3`; use `--output` for a fresh destination when
+rebuilding. This is separate from the release workflow's Linux packages below.
 
-Stable tags run the existing native build jobs first. After binaries and
-`checksums.txt` are published, the shared workflow verifies their hashes,
-builds the configured packages, and attaches them to the GitHub release.
-Configured recipes are attached as an archive. Package checksums are separate
-from the original binary checksums. PR validation never publishes.
+Stable tags build the binaries, the Windows and macOS packages, the Flatpak
+bundle and the Linux DEB, RPM and AppImage packages, then publish all of them
+with one `checksums.txt`. The release workflow does not call
+`.github/workflows/packaging.yml`, so it does not publish packages, recipes or
+updates to any registry. The reusable workflow stays in the repository for
+public projects.
 
-Review or publish an existing build with the same installed CLI:
+Review or publish an existing native-packages build with the same installed CLI
+when a public release needs it:
 
 ```sh
 native-packages publish --from dist/packages/1.2.3 --to github
@@ -47,12 +58,12 @@ publish with `native-packages publish TARGET`. These destinations use ignored
 managed Git clones, recorded in this application's YAML configuration.
 AUR automation needs `PUBLISH_AUR=true`, `AUR_SSH_KEY` and `AUR_KNOWN_HOSTS`;
 Homebrew automation needs `PUBLISH_HOMEBREW=true` and
-`HOMEBREW_TAP_GITHUB_TOKEN`. Enable only configured destinations.
+`HOMEBREW_TAP_GITHUB_TOKEN`. This private repository enables none of them.
 
 The native macOS configuration, Windows and Flatpak build steps remain responsible
 for their native artifacts. Additional nFPM formats require suitable platform
 inputs and dependencies; adding a format does not port the application.
-See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.8.1)
+See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.11.0)
 for commands and supported formats.
 
 To upgrade the tool, change `tool.version` in `native-packages.yaml`, the matching immutable workflow reference, and any release-job gem installation
@@ -80,7 +91,7 @@ secrets, which the job exposes as environment variables:
 A complete set enables notarization automatically. An incomplete set fails;
 no values retain local builds without Developer ID signing. Application inputs
 and the user's normal keychains remain unchanged. See the shared
-[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.8.1/docs/apple-notarization.md).
+[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.11.0/docs/apple-notarization.md).
 
 After preparing `dist/macos-input` on a Mac, test packaging without publishing:
 
@@ -92,22 +103,52 @@ native-packages build \
 Secret configuration applies to future builds. Existing published DMGs retain
 their original signatures; this setup does not replace release assets.
 
-Linux releases build in a Debian 12 container, so the binaries need glibc 2.36
-or newer and the packages install on Debian 12, Ubuntu 22.10 and Fedora 37
-onwards. Ubuntu 22.04 is not supported: its libpipewire is older than the
-0.3.53 fastframe-audio's PipeWire output builds against. native-packages derives the `libc6`/`glibc` floor from the binary; do
-not declare one. DEB/RPM recipes declare runtime-loaded Wayland, X11 and EGL
+## Linux release packages
+
+The release workflow builds the Linux packages in Debian 12 with
+`packaging/linux/build-packages.sh` from the same portable tarball the release
+publishes. The binary needs glibc 2.36 or newer, so the packages install on
+Debian 12, Ubuntu 22.10, Fedora 37 and newer. Ubuntu 22.04 is not supported:
+its libpipewire is older than the 0.3.53 fastframe-audio's PipeWire output
+builds against. DEB and RPM declare runtime-loaded Wayland, X11 and EGL
 libraries as well as ALSA (`libasound2t64 | libasound2`, the package's name
 before and after the 64-bit time transition) and libpipewire
-(`libpipewire-0.3-0t64 | libpipewire-0.3-0`, `pipewire-libs`). Sound goes to
-PipeWire or PulseAudio directly, so ALSA's PulseAudio plugin is not needed.
-Packaging CI builds both architectures from the published v0.13.1 fixture on
-PRs; release runs use their own tag. Clean Ubuntu, Debian and Fedora containers
-install and remove each package, check GUI libraries loaded with `dlopen`, and
-verify desktop and theme assets. Run the same check locally with
-`bash packaging/test-install.sh ubuntu:24.04 /path/to/native-packages-output`. The macOS job selects `macos-universal`
-from the same configuration with `--defer-recipes`, leaving Linux inputs and AUR
-recipe generation to the Linux packaging job after release assets exist.
+(`libpipewire-0.3-0t64 | libpipewire-0.3-0`). Sound goes to PipeWire or
+PulseAudio directly, so ALSA's PulseAudio plugin is not needed.
+
+For each architecture the script writes:
+
+- `zapwell_X.Y.Z_amd64.deb` and `zapwell_X.Y.Z_arm64.deb`;
+- `zapwell-X.Y.Z-1.x86_64.rpm` and `zapwell-X.Y.Z-1.aarch64.rpm`;
+- `zapwell-X.Y.Z-x86_64.AppImage` and `zapwell-X.Y.Z-aarch64.AppImage`.
+
+Each package installs the binary, desktop entry, icon, Omarchy theme helper and
+the bundled speech model. They deliberately omit `zapwell-portable.txt`, so the
+app treats them as package-managed copies. The script uses `dpkg-deb` and
+`rpmbuild`, downloads appimagetool 1.9.1 and the type-2 runtime at pinned
+versions, checks their SHA-256 values, and extracts the static tool, so the
+build needs neither FUSE nor squashfs-tools. It writes no AppImage update
+information.
+
+Build locally in Debian 12, or on a system with `dpkg-deb`, `rpmbuild`, `curl`
+and coreutils:
+
+```sh
+packaging/linux/build-packages.sh \
+  zapwell-v1.2.3-x86_64-unknown-linux-gnu.tar.gz dist/packages
+```
+
+The tarball name supplies the version and architecture. Prerelease hyphens
+become tildes in DEB and RPM versions, so `v1.2.3-rc.1` sorts before `v1.2.3`.
+`packaging/linux/test-packages.sh` builds a synthetic tarball and checks all
+three formats without compiling. `packaging/verify-release-assets.sh` checks the
+expected asset names and writes `checksums.txt` before the GitHub release is
+published.
+
+`packaging/test-install.sh` installs and removes the packages in clean Ubuntu,
+Debian, Fedora and openSUSE containers. It accepts native-packages output or
+the release workflow's flat package directory; the `linux-install` job runs it
+against each release before publishing.
 
 ## Windows installer
 
@@ -189,7 +230,10 @@ in `checksums.txt`. No existing release files are replaced by this change.
 
 ## Fedora COPR and openSUSE OBS
 
-`packaging/rpm/zapwell.spec` builds ZapWell from its release source for the
+These are public distribution channels and are not used by this private
+repository: neither service can read the private source or release assets.
+They remain documented for a future public release. The `packaging/rpm/zapwell.spec`
+file builds ZapWell from its release source for the
 [paolino/zapwell](https://copr.fedorainfracloud.org/coprs/paolino/zapwell/) COPR
 and the `home:paolino` OBS project. Fill in `@VERSION@` and `@DATE@` (in RPM
 changelog form, such as `Tue Nov 03 2026`), then build a source RPM and submit
@@ -209,6 +253,10 @@ copr-cli build paolino/zapwell ~/rpmbuild/SRPMS/zapwell-X.Y.Z-1.*.src.rpm
 ```
 
 ## winget
+
+This is a public distribution channel and is not used by this private
+repository. The MSI is published as a release asset only. The manifests remain
+documented for a future public release.
 
 `packaging/winget/` holds the manifests for the `wendellalves23.ZapWell` package in
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). They install

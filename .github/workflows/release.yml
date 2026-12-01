@@ -18,7 +18,7 @@ jobs:
     name: tag is on main
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Require the release commit on main
@@ -28,16 +28,28 @@ jobs:
             echo "Release tags must point to a commit already on origin/main." >&2
             exit 1
           fi
+      # The policy check keeps these in step on every commit; checking again
+      # at the tag means a release cannot publish a docs or Flatpak version
+      # that disagrees with Cargo.toml.
+      - name: Check every version reference
+        run: python3 .github/scripts/check-version.py
+      - name: Tag matches the package version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version." >&2
+            exit 1
+          fi
 
   model:
     name: speech model
     needs: release-source
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch the bundled speech model
         run: bash packaging/fetch-whisper-model.sh --dest model
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: whisper-model
           path: model/ggml-base-q5_1.bin
@@ -46,6 +58,10 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     needs: [release-source, model]
+    # GitHub grants these to every step in the job, not per step. Windows
+    # Azure login and artifact attestation need them; splitting Azure signing
+    # into a Windows-only job would remove them from the Linux matrix rows,
+    # but also moves packaging, attestation and upload (a larger change).
     permissions:
       contents: read
       id-token: write
@@ -55,12 +71,6 @@ jobs:
     # registration that trusts only this environment, which deploys only
     # from v* tags (PACKAGING.md, "Windows signing").
     environment: ${{ startsWith(matrix.os, 'windows') && 'windows-signing' || '' }}
-    # The Artifact Signing account native-packages signs with; empty
-    # outside the windows-signing environment, which leaves builds unsigned.
-    env:
-      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
     # Linux builds run in Debian 12: the binary needs the glibc it was built
     # against or newer (2.36), and bookworm's libpipewire (0.3.65) meets the
     # PipeWire output's 0.3.53, which Ubuntu 22.04's does not. The packages
@@ -96,8 +106,8 @@ jobs:
             ca-certificates curl git build-essential pkg-config \
             libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
             libpipewire-0.3-dev clang libclang-dev cmake perl
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: whisper-model
           path: model
@@ -106,8 +116,12 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           test "$GITHUB_REF_NAME" = "v$version"
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned to a master commit, not the stable branch head: action refs
+      # outside master history can be garbage-collected, so toolchain is
+      # explicit here instead of relying on the stable branch's default.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       # The repository pins its toolchain; add the cross-target's standard
       # library to the toolchain the pin actually resolves to.
@@ -138,6 +152,12 @@ jobs:
       - name: Sign the binaries
         if: runner.os == 'Windows' && vars.AZURE_SIGNING_PROFILE != ''
         shell: pwsh
+        # The Artifact Signing account native-packages signs with; empty
+        # outside the windows-signing environment, which leaves builds unsigned.
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
         run: native-packages sign-windows target\${{ matrix.target }}\release\zapwell.exe
 
       - name: Package
@@ -171,6 +191,10 @@ jobs:
       - name: Windows Installer package
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
         run: |
           dotnet tool install --global wix --version 5.0.2
           wix extension add --global WixToolset.Util.wixext/5.0.2
@@ -197,7 +221,7 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.msi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.target }}
           path: |
@@ -214,22 +238,19 @@ jobs:
       id-token: write
       attestations: write
     runs-on: macos-latest
-    env:
-      # Complete Apple credentials enable native-packages signing/notarization.
-      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    # Create this environment with required reviewers and a v* tag deployment
+    # policy, and keep the Apple credentials there as environment secrets. The
+    # job still builds unsigned without them; the signing step alone sees them.
+    environment: macos-signing
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: whisper-model
           path: model
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       # No compiler cache, as in the build job above.
@@ -250,7 +271,7 @@ jobs:
           rm -rf target
           df -h "$RUNNER_TEMP"
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
         with:
           ruby-version: '4.0'
       - name: Install native packaging
@@ -266,6 +287,15 @@ jobs:
           cp README.md LICENSE THIRD-PARTY-NOTICES.md dist/macos-input/
 
       - name: Package, sign and notarize macOS app
+        # Complete Apple credentials enable native-packages signing/notarization.
+        # They live on this step, not the job, so no other step can read them.
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           native-packages build \
             --version "${GITHUB_REF_NAME#v}" --target macos-universal --defer-recipes \
@@ -279,11 +309,121 @@ jobs:
         uses: crmne/native-packages/.github/actions/attest@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
         with:
           subject-path: dist/*.dmg
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-universal
           path: dist/*.dmg
           if-no-files-found: error
+
+  # The formats Linux users install by hand. Each package is built from the
+  # same tarball the release publishes, on the runner's native architecture,
+  # in Debian 12 so the binary's glibc floor stays the release's. dpkg-deb and
+  # rpmbuild are the distribution tools; appimagetool and its runtime are
+  # pinned and checksummed by packaging/linux/build-packages.sh.
+  linux-packages:
+    name: Linux packages (${{ matrix.arch }})
+    needs: [release-source, build]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    runs-on: ${{ matrix.os }}
+    container: debian:12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: arm64
+    steps:
+      # Before checkout: the bare image has no curl, git or certificates.
+      - name: Packaging tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl file git rpm \
+            libasound2 libegl1 libgl1 libpipewire-0.3-0 libstdc++6 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 \
+            libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcursor1 libxi6 libxrandr2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist
+      - name: Build DEB, RPM and AppImage
+        run: |
+          bash packaging/linux/build-packages.sh \
+            "dist/zapwell-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" \
+            dist/packages
+      # The AppImage carries no libraries of its own. The container supplies
+      # them, and no FUSE is needed: the runtime extracts itself to run.
+      - name: Run the AppImage
+        run: |
+          set -- dist/packages/*.AppImage
+          test "$#" -eq 1
+          chmod 0755 "$1"
+          version=$("$1" --appimage-extract-and-run --version)
+          printf '%s\n' "$version"
+          printf '%s\n' "$version" | grep -Eq '^zapwell [0-9]+\.[0-9]+\.[0-9]+'
+      - name: Attest Linux packages
+        uses: crmne/native-packages/.github/actions/attest@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
+        with:
+          subject-path: dist/packages/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: dist/packages/*
+          if-no-files-found: error
+
+  # Install and remove the release packages in clean distributions before the
+  # release is published. The source build runs in Debian 12, so these are the
+  # oldest and newest systems its glibc and libraries support, plus openSUSE's
+  # differently named RPM dependencies.
+  linux-install:
+    name: Install (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: linux-packages
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+            image: debian:12-slim
+          - os: ubuntu-24.04
+            arch: amd64
+            image: ubuntu:24.04
+          - os: ubuntu-24.04
+            arch: amd64
+            image: fedora:41
+          - os: ubuntu-24.04
+            arch: amd64
+            image: opensuse/leap:16.0
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            image: debian:12-slim
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            image: ubuntu:24.04
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            image: fedora:41
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: dist/packages
+      - name: Install and check runtime libraries in a clean container
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash packaging/test-install.sh "$IMAGE" dist/packages
 
   # The Linux build packaged as a Flatpak bundle: the same binary, in the
   # sandbox packaging/flatpak describes, so nothing compiles twice. Flathub
@@ -300,8 +440,8 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: x86_64-unknown-linux-gnu
           path: dist
@@ -309,7 +449,7 @@ jobs:
         run: |
           tar xzf dist/zapwell-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz -C packaging/flatpak
           mv packaging/flatpak/zapwell-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu packaging/flatpak/built
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           manifest-path: packaging/flatpak/app.zapwell.ZapWell.bundle.yml
           bundle: zapwell-${{ github.ref_name }}-x86_64.flatpak
@@ -319,7 +459,7 @@ jobs:
         uses: crmne/native-packages/.github/actions/attest@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
         with:
           subject-path: "*.flatpak"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flatpak
           path: "*.flatpak"
@@ -327,9 +467,8 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [build, macos, flatpak]
+    needs: [build, macos, flatpak, linux-packages, linux-install]
     runs-on: ubuntu-latest
-    environment: release-signing
     permissions:
       contents: write
     steps:
@@ -340,17 +479,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - uses: ruby/setup-ruby@a0102e0972be65f351c307e2d64b9314a57c8073 # v1
-        with:
-          ruby-version: '4.0'
-      - name: Sign update manifest
-        uses: crmne/native-packages/.github/actions/sign-release@25a4214d2f203357c84b069f39de7c17c0be6253 # v0.11.0
-        with:
-          directory: dist
-          public-key: assets/update-public-key.hex
-          key-env: ZAPWELL_UPDATE_SIGNING_KEY
-        env:
-          ZAPWELL_UPDATE_SIGNING_KEY: ${{ secrets.ZAPWELL_UPDATE_SIGNING_KEY }}
+      # The speech model is a build input, already inside the tarballs and
+      # packages. It is not a release asset of its own.
+      - name: Drop the build-only speech model
+        run: rm -f dist/ggml-base-q5_1.bin && rm -rf dist/model
+      # Private releases have no signed update manifest: the in-app updater
+      # stays off and cannot read a private repository anyway. Manual installs
+      # are checked with this plain SHA-256 file (UPDATE_SIGNING.md).
+      - name: Verify assets and write checksums
+        run: bash packaging/verify-release-assets.sh dist "${GITHUB_REF_NAME}"
       # Publish the reviewed notes committed before the tag, never a
       # generated summary. A stable tag without them stops here; a
       # prerelease without them gets a short placeholder.
@@ -375,12 +512,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ !contains(github.ref_name, '-') }}
 
-  packaging:
-    permissions:
-      contents: write
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
-    needs: publish
-    uses: ./.github/workflows/packaging.yml
-    with:
-      version: ${{ github.ref_name }}
-    secrets: inherit
+  # AUR, Homebrew, winget and the shared packaging workflow are deliberately
+  # not called: this repository is private, and nothing in it may push to a
+  # public registry. The recipes under packaging/ remain manual references.
+  # Linux packages are built above and published as release assets.
