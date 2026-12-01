@@ -1319,3 +1319,58 @@ fn g_lands_on_the_replied_message_in_the_next_frame() {
         }
     }
 }
+
+/// Choosing a revision, a completion or a reply in the assistant's popup
+/// leaves it open: the request runs under its spinner and Cancel button
+/// instead of the popup vanishing the moment it is asked for.
+#[test]
+fn the_ai_popup_stays_open_when_an_action_is_chosen() {
+    let mut app = app();
+    super::apply_flags(&mut app, Some("ai"));
+    let mut trace = Trace::new(app);
+    let row = crate::ui::focus::named_button(&trace.ctx, "Revisar texto").expect("the action row");
+    let rect = trace.ctx.read_response(row).expect("the row").rect;
+    pointer_click(&mut trace, "review", rect.center());
+    assert!(trace.app.ai_pending.is_some(), "the revision started");
+    assert!(trace.app.ai_popup_open, "the popup stays open");
+}
+
+/// The model list is a popup of its own; choosing a model there must not
+/// take the assistant's popup down with it.
+#[test]
+fn the_ai_popup_stays_open_when_a_model_is_chosen() {
+    let mut app = app();
+    super::apply_flags(&mut app, Some("ai"));
+    let mut trace = Trace::new(app);
+    let combo =
+        crate::ui::focus::named_button(&trace.ctx, "ai-popup-model").expect("the model control");
+    let combo_rect = trace
+        .ctx
+        .read_response(combo)
+        .expect("the model control")
+        .rect;
+    pointer_click(&mut trace, "open the model list", combo_rect.center());
+    assert!(
+        trace.app.ai_popup_open,
+        "opening the model list keeps the popup open"
+    );
+    let list = combo.with("popup");
+    assert!(
+        egui::Popup::is_id_open(&trace.ctx, list),
+        "the model list opened"
+    );
+    let list_rect = trace.ctx.read_response(list).expect("the model list").rect;
+    pointer_click(
+        &mut trace,
+        "pick a model",
+        list_rect.left_top() + egui::vec2(20.0, 20.0),
+    );
+    assert!(
+        !egui::Popup::is_id_open(&trace.ctx, list),
+        "the click reached the model list"
+    );
+    assert!(
+        trace.app.ai_popup_open,
+        "choosing a model keeps the popup open"
+    );
+}

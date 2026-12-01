@@ -176,15 +176,36 @@ pub fn composer_button(app: &mut App, chat: &Chat, button: &egui::Response) {
         // by `width` as well, or the popup would grow on each layout pass.
         let max_w = (button.ctx.content_rect().width() - 24.0).max(180.0);
         let width = 340.0_f32.min(max_w);
-        egui::Popup::from_response(button)
+        // A click inside the popup is not a click outside it: the action
+        // rows, the model control and the warning's buttons must not dismiss
+        // the assistant.
+        let mut shown_open = true;
+        let shown = egui::Popup::from_response(button)
             .id(button.id.with("ai-popup"))
-            .open_bool(&mut open)
+            .open_bool(&mut shown_open)
             .align(egui::RectAlign::TOP_START)
             .width(width)
             .frame(popup_frame(&palette))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 close = popup_contents(app, ui, width);
             });
+        // The model list is a popup of its own, on a layer above this one, so
+        // egui reads a click on a model as a click outside and closes the
+        // assistant. Keep it open when the click landed on a layer at or
+        // above the assistant's own.
+        if !shown_open
+            && let Some(shown) = &shown
+            && button.ctx.input(|i| i.pointer.any_click())
+            && let Some(pos) = button.ctx.input(|i| i.pointer.interact_pos())
+            && button
+                .ctx
+                .layer_id_at(pos)
+                .is_some_and(|layer| layer.order >= shown.response.layer_id.order)
+        {
+            shown_open = true;
+        }
+        open = shown_open;
     }
     if close {
         open = false;
@@ -2622,6 +2643,8 @@ fn model_combo(ui: &mut egui::Ui, app: &mut App, width: f32, id_salt: &str) {
             }
         });
     theme::reveal_focus(&response.response);
+    #[cfg(any(test, feature = "demo"))]
+    crate::ui::focus::name_button(ui.ctx(), id_salt, response.response.id);
 }
 
 /// A vertical control column in a settings row, as wide as the row leaves it.
