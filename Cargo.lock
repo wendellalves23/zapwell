@@ -9232,7 +9232,7 @@ dependencies = [
 
 [[package]]
 name = "zapwell"
-version = "0.21.3"
+version = "0.22.0"
 dependencies = [
  "aes 0.9.3",
  "anyhow",
