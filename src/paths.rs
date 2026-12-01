@@ -404,6 +404,11 @@ impl AccountDirs {
         self.cache.join("stickers")
     }
 
+    /// Transcripts of this account's voice messages, in the direct mode.
+    pub fn ai_transcript_cache_dir(&self) -> PathBuf {
+        self.cache.join("ai_transcripts")
+    }
+
     pub fn saved_sticker_dir(&self) -> PathBuf {
         self.state.join("stickers")
     }

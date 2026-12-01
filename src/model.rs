@@ -3062,6 +3062,14 @@ pub enum Action {
         message: String,
         starred: bool,
     },
+    /// Asks for one voice message's audio to be transcribed. In the direct
+    /// mode the file is downloaded first when it is not on disk. `force`
+    /// ignores the cached transcript and asks again.
+    TranscribeAudio {
+        chat: ChatId,
+        message: String,
+        force: bool,
+    },
     /// Opens the attachment picker for the current chat. With `documents`
     /// the picked files go as documents, pictures included.
     Attach {
@@ -3107,6 +3115,22 @@ pub enum Action {
         end: usize,
     },
     CloseMentions,
+    /// Replaces an active `/` query with the selected command's completion.
+    InsertSlashCompletion {
+        start: usize,
+        end: usize,
+        text: String,
+    },
+    /// Runs one of the composer's `/` commands, with its argument text.
+    RunSlashCommand(String),
+    /// Chooses what the assistant does with new messages in a chat.
+    SetChatAutoReply {
+        chat: ChatId,
+        mode: crate::settings::ChatAutoReplyMode,
+        allow_group: bool,
+    },
+    /// Pauses or resumes every automatic answer on this account.
+    ToggleAutoReplyPaused,
     SendSticker(PathBuf),
     /// Saves a sticker for the picker.
     SaveSticker(PathBuf),

@@ -2013,9 +2013,93 @@ fn starred_sample(app: &mut App, menu: Option<&str>) {
 /// Enables the synthetic local AI panel used by the composer popup and settings.
 fn ai_demo(app: &mut App) {
     app.settings.ai.enabled = true;
+    app.settings.ai.web_search_enabled = true;
+    app.settings.ai.auto_reply_paused = false;
+    app.settings.ai.auto_reply_sync_mcp = true;
+    app.account_mut().ai_auto_reply_rules.insert(
+        SAMPLES[0].id.into(),
+        crate::settings::ChatAutoReplyRule {
+            mode: crate::settings::ChatAutoReplyMode::Draft,
+            allow_group: false,
+            cooldown_secs: Some(90),
+        },
+    );
     app.settings.ai.account_slug = Some("pessoal".into());
     app.settings.ai.context_limit = 40;
     app.settings.ai.model = None;
+    app.account_mut().settings.ai_account_slug = Some("pessoal".into());
+    app.ai_panel_accounts = vec![
+        crate::ai::AiPanelAccount {
+            slug: "pessoal".into(),
+            display_name: "Pessoal".into(),
+            enabled: true,
+            self_jid: Some("5511999999999@s.whatsapp.net".into()),
+            self_lid: None,
+            owner_jid: Some("5511999999999@s.whatsapp.net".into()),
+            phone_masked: Some("+55 11 ****-9999".into()),
+            mode: "opencode".into(),
+            model: Some("opencode/modelo-a".into()),
+            has_custom_persona: true,
+        },
+        crate::ai::AiPanelAccount {
+            slug: "trabalho".into(),
+            display_name: "Trabalho".into(),
+            enabled: true,
+            self_jid: Some("5511888888888@s.whatsapp.net".into()),
+            self_lid: None,
+            owner_jid: Some("5511888888888@s.whatsapp.net".into()),
+            phone_masked: Some("+55 11 ****-8888".into()),
+            mode: "opencode".into(),
+            model: None,
+            has_custom_persona: false,
+        },
+    ];
+    app.ai_bootstrap_loaded = true;
+    app.ai_bootstrap_error = None;
+    app.ai_test_status = None;
+    app.ai_capabilities = crate::ai::AiCapabilities {
+        audio_transcription: true,
+        web_search: true,
+        ai_test: true,
+        chat_auto_reply: true,
+    };
+    app.ai_detected_providers = vec![
+        crate::ai::DetectedProvider {
+            kind: crate::settings::DirectProviderKind::OpenCodeCli,
+            available: true,
+            detail: "Comando encontrado".into(),
+            base_url: None,
+            binary_path: Some("/usr/local/bin/opencode".into()),
+            models: vec!["opencode/modelo-a".into()],
+        },
+        crate::ai::DetectedProvider {
+            kind: crate::settings::DirectProviderKind::Ollama,
+            available: true,
+            detail: "2 modelos".into(),
+            base_url: Some("http://127.0.0.1:11434".into()),
+            binary_path: None,
+            models: vec!["qwen3:8b".into(), "llama3.2".into()],
+        },
+        crate::ai::DetectedProvider {
+            kind: crate::settings::DirectProviderKind::OpenCodeServe,
+            available: false,
+            detail: "Nada em 127.0.0.1:4096".into(),
+            base_url: None,
+            binary_path: None,
+            models: Vec::new(),
+        },
+    ];
+    app.ai_detect_loaded = true;
+    app.ai_detect_error = None;
+    app.settings.ai.persona_path = Some("personalidade-zapwell.md".into());
+    app.ai_persona_status = Some(crate::app::AiPersonaStatus {
+        path: std::path::PathBuf::from("personalidade-zapwell.md"),
+        char_count: 1_253,
+        truncated: false,
+    });
+    app.ai_persona_loaded = true;
+    app.ai_persona_error = None;
+    app.ai_persona_message = None;
     app.ai_token = Some(crate::ai::PanelToken::new("demo-panel-token"));
     app.ai_token_loaded = true;
     app.ai_token_status = None;
@@ -2031,6 +2115,14 @@ fn ai_demo(app: &mut App) {
     ];
     app.ai_models_loaded = true;
     app.ai_models_error = None;
+    app.ai_whisper_key = Some(crate::ai::PanelToken::new("demo-whisper-key"));
+    app.ai_whisper_key_loaded = true;
+    app.ai_whisper_key_input.clear();
+    app.ai_whisper_key_error = None;
+    app.ai_audio_tools = Some(crate::ai::audio::AudioToolsDetected {
+        ffmpeg: Some("/usr/bin/ffmpeg".into()),
+        whisper: Some("/usr/local/bin/whisper-cli".into()),
+    });
 }
 
 /// Configures synthetic offline demo states and appearance for tests and screenshots.
@@ -2272,6 +2364,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.ai_popup_open = true;
                 app.ai_popup_chat = app.open_chat.clone();
             }
+            // The composer popup with the direct mode's local provider.
+            "ai-direct" => {
+                ai_demo(app);
+                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+                app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
+                app.settings.ai.direct_model = Some("qwen3:8b".into());
+                app.ai_direct_key = None;
+                app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+                app.ai_direct_key_loaded = true;
+                app.ai_models = vec![crate::ai::ProviderModels {
+                    id: "ollama".into(),
+                    models: vec!["qwen3:8b".into(), "llama3.2".into()],
+                }];
+                app.ai_models_loaded = true;
+                app.composer = "Amanhã eu confirmo o horário".into();
+                app.ai_popup_open = true;
+                app.ai_popup_chat = app.open_chat.clone();
+            }
             "ai-reply" => {
                 ai_demo(app);
                 app.ai_reply_chat = app.open_chat.clone();
@@ -2281,12 +2392,98 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     analysis: "A pessoa pediu confirmação; a resposta fecha o combinado e promete o aviso.".into(),
                     size: "curta".into(),
                     chat_name: "Ada Lovelace".into(),
+                    audio_summary: Some(crate::ai::AiAudioSummary {
+                        transcribed: 2,
+                        cached: 1,
+                        in_progress: 0,
+                        failed: 0,
+                    }),
+                    sources: vec![crate::ai::web::WebSource {
+                        title: "Horários de trem".into(),
+                        url: "https://exemplo.com/horarios".into(),
+                    }],
+                    title: Some("Resposta sugerida".into()),
                 });
             }
             "settings-ai" => {
                 ai_demo(app);
+                app.settings.ai.auto_reply_paused = true;
                 app.page = Page::Settings;
                 app.settings_search = "Assistente de IA".into();
+            }
+            // The direct mode with a local provider already chosen.
+            "settings-ai-direct" => {
+                ai_demo(app);
+                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+                app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
+                app.settings.ai.direct_model = Some("qwen3:8b".into());
+                app.ai_direct_key = None;
+                app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+                app.ai_direct_key_loaded = true;
+                app.ai_models = vec![crate::ai::ProviderModels {
+                    id: "ollama".into(),
+                    models: vec!["qwen3:8b".into(), "llama3.2".into()],
+                }];
+                app.ai_models_loaded = true;
+                app.page = Page::Settings;
+                app.settings_search = "Assistente de IA".into();
+            }
+            // The direct mode with a cloud provider and a stored key.
+            "settings-ai-key" => {
+                ai_demo(app);
+                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
+                app.settings.ai.direct_base_url = None;
+                app.settings.ai.direct_model = Some("gpt-5".into());
+                app.ai_direct_key = Some(crate::ai::PanelToken::new("demo-direct-key"));
+                app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::OpenAi);
+                app.ai_direct_key_loaded = true;
+                app.ai_direct_key_status = None;
+                app.page = Page::Settings;
+                app.settings_search = "Assistente de IA".into();
+            }
+            // The direct mode's audio transcription section, with a key and
+            // the local tools already found.
+            "settings-ai-audio" => {
+                ai_demo(app);
+                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
+                app.settings.ai.direct_base_url = None;
+                app.settings.ai.direct_model = Some("gpt-5".into());
+                app.settings.ai.include_audio_transcripts = true;
+                app.settings.ai.audio_transcription_mode =
+                    crate::settings::AudioTranscriptionMode::WhisperApi;
+                app.settings.ai.audio_whisper_base_url.clear();
+                app.settings.ai.audio_whisper_model = "whisper-1".into();
+                app.ai_direct_key = Some(crate::ai::PanelToken::new("demo-direct-key"));
+                app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::OpenAi);
+                app.ai_direct_key_loaded = true;
+                app.ai_direct_key_status = None;
+                app.page = Page::Settings;
+                app.settings_search = "Transcrição de áudio".into();
+            }
+            // One voice note transcribed, the other one failed to download.
+            "audio-transcripts" => {
+                ai_demo(app);
+                app.settings.ai.include_audio_transcripts = true;
+                let chat = app
+                    .open_chat
+                    .clone()
+                    .unwrap_or_else(|| SAMPLES[0].id.to_owned());
+                app.account_mut().ai_transcripts.insert(
+                    (chat.clone(), "ada-voice".into()),
+                    crate::ai::audio::AiTranscriptState::Ready {
+                        text: "Combinei de mandar as três páginas revisadas amanhã cedo.".into(),
+                        source: "whisper-api".into(),
+                    },
+                );
+                app.account_mut().ai_transcripts.insert(
+                    (chat, "you-voice".into()),
+                    crate::ai::audio::AiTranscriptState::Failed(
+                        "O áudio não pôde ser baixado.".into(),
+                    ),
+                );
             }
             "locked" => {
                 app.chats[0].locked = true;
@@ -3567,6 +3764,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.composer = "hello :gri".to_owned();
                 app.emoji_start = Some(6);
                 app.emoji_selected = 0;
+                app.focus_composer = true;
+            }
+            // The slash-command popup, listing every command at the composer.
+            "slash-commands" => {
+                ai_demo(app);
+                app.open_chat = Some(SAMPLES[0].id.to_owned());
+                app.composer = "/".to_owned();
+                app.slash_start = Some(0);
+                app.slash_index = 0;
                 app.focus_composer = true;
             }
             // The strips above the composer: a reply, an edit, and a voice
@@ -9688,9 +9894,16 @@ mod tests {
             "meta-ai",
             "ai",
             "ai,light",
+            "ai-direct",
+            "ai-direct,light",
             "ai-reply",
             "ai-reply,light",
             "settings-ai",
+            "settings-ai-direct",
+            "settings-ai-direct,light",
+            "settings-ai-key",
+            "settings-ai-audio",
+            "audio-transcripts",
             "locked",
             "locked-open",
             "locked-prompt",
@@ -9861,6 +10074,8 @@ mod tests {
             "mention",
             "mention-everyone",
             "emoji-complete",
+            "slash-commands",
+            "slash-commands,light",
             "reply",
             "private-reply",
             "private-reply,light",

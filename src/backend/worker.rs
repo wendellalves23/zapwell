@@ -70,6 +70,13 @@ use super::{
     Command, Event, GroupEdit, LinkStatus, MessageRemovalOutcome, Refusal, SendTurn, Unsent, Waker,
     read_sync::ReadSync,
 };
+use crate::ai::audio::{self, AiTranscriptState};
+use crate::ai::slash::Invocation;
+use crate::ai::web::{self, WebPageContent, WebSearchResponse, WebSource};
+use crate::ai::{
+    AiAudioSummary, AiBackendConfig, AiClient, AiContextMessage, AiError, AssistMode,
+    AssistRequest, ReplyDraft,
+};
 use crate::app::PAGE;
 use crate::archive::Archive;
 use crate::model::UploadGate;
@@ -79,6 +86,7 @@ use crate::model::{
 };
 use crate::paths::AccountDirs;
 use crate::privacy::{self, PrivacyChoice, PrivacyKind};
+use crate::settings::{ChatAutoReplyMode, ChatAutoReplyRule};
 
 /// Delay after the last history chunk before sync is complete.
 const SYNC_QUIET: Duration = Duration::from_secs(20);
@@ -90,6 +98,9 @@ const PHONE_PATIENCE: Duration = Duration::from_secs(30);
 const PHONE_BATCH: i32 = 50;
 /// `HistorySync.sync_type` for on-demand history responses.
 const ON_DEMAND: i32 = 6;
+/// Voice messages one direct reply draft transcribes before it asks the
+/// model, so a long conversation does not wait on every audio upload.
+const AI_REPLY_AUDIO_LIMIT: usize = 3;
 
 /// Whether a history chunk of `sync_type` is the chat history a fresh link
 /// waits for, and so earns the "Loading chat history" banner.
@@ -1065,6 +1076,9 @@ pub async fn run(
         link_previews_unknown,
         link_previews_reading: false,
         preview_fetch: None,
+        ai_tasks: HashMap::new(),
+        ai_auto_tasks: HashMap::new(),
+        auto_reply_paused: false,
         online_wanted: false,
         online_changed: Instant::now(),
         online_sent: None,
@@ -1660,6 +1674,13 @@ struct Worker {
     link_previews_reading: bool,
     /// The composer's page fetch in flight; a newer request aborts it.
     preview_fetch: Option<tokio::task::JoinHandle<()>>,
+    /// Local AI requests in flight, by request id, so a cancel can stop one.
+    ai_tasks: HashMap<u64, tokio::task::AbortHandle>,
+    /// Automatic answers in flight, separate from `ai_tasks` so cancelling a
+    /// manual request never stops one and pausing stops them all.
+    ai_auto_tasks: HashMap<u64, tokio::task::AbortHandle>,
+    /// Every automatic answer is paused for this account.
+    auto_reply_paused: bool,
     /// The stored phone setting could not be read at startup; it is read
     /// again when needed, and chats stay archived until it is.
     phone_unarchive_unread: bool,
@@ -2009,6 +2030,519 @@ fn archive_range(jid: &Jid, last: Option<&Message>) -> whatsapp_rust::SyncAction
     whatsapp_rust::message_range(last.timestamp, None, key.map(|key| (key, last.timestamp)))
 }
 
+/// The conversation a direct reply draft reads: its name, its readable
+/// messages, and the voice messages still waiting on a transcript.
+#[derive(Default)]
+struct AiReplyContext {
+    chat_name: Option<String>,
+    messages: Vec<AiContextMessage>,
+    /// Voice messages without a cached transcript, in conversation order.
+    audios: Vec<AiPendingAudio>,
+    /// How many voice messages already had a cached transcript, whose text
+    /// was put in `messages` already.
+    cached: usize,
+}
+
+/// One voice message a direct reply draft may transcribe before it asks the
+/// model.
+struct AiPendingAudio {
+    /// The archived message id, which also names the transcript cache entry.
+    id: String,
+    /// Its place in [`AiReplyContext::messages`], whose placeholder the
+    /// transcript replaces.
+    index: usize,
+    /// The file this account already downloaded, when there is one.
+    path: Option<PathBuf>,
+}
+
+/// Replaces the placeholders of the voice messages a direct reply draft can
+/// read with their fresh transcripts, reporting each one so its bubble
+/// catches up. At most [`AI_REPLY_AUDIO_LIMIT`] files are transcribed here,
+/// and a failure never stops the draft.
+async fn ai_reply_audio(
+    context: AiReplyContext,
+    config: Option<&audio::AudioTranscriptionConfig>,
+    request_id: u64,
+    chat: &str,
+    events: &std::sync::mpsc::Sender<Event>,
+    waker: &Waker,
+) -> (Vec<AiContextMessage>, Option<AiAudioSummary>) {
+    let AiReplyContext {
+        messages,
+        audios,
+        cached,
+        ..
+    } = context;
+    let mut messages = messages;
+    let Some(config) = config else {
+        return (messages, None);
+    };
+    let mut summary = AiAudioSummary {
+        cached,
+        ..AiAudioSummary::default()
+    };
+    let mut attempted = 0usize;
+    for pending in audios {
+        let AiPendingAudio { id, index, path } = pending;
+        let Some(path) = path else {
+            continue;
+        };
+        if attempted >= AI_REPLY_AUDIO_LIMIT {
+            break;
+        }
+        attempted += 1;
+        let result = audio::transcribe_direct_file(config, chat, &id, &path, false).await;
+        match &result {
+            Ok(answer) => match &answer.state {
+                AiTranscriptState::Ready { text, .. } => {
+                    messages[index].body = format!("[Áudio transcrito] {text}");
+                    summary.transcribed += 1;
+                }
+                AiTranscriptState::InProgress { .. } => summary.in_progress += 1,
+                AiTranscriptState::Failed(_) => summary.failed += 1,
+                AiTranscriptState::Pending { .. } => {}
+            },
+            Err(_) => summary.failed += 1,
+        }
+        let _ = events.send(Event::AiAudioTranscript {
+            request_id,
+            chat: chat.to_owned(),
+            message: id,
+            result,
+        });
+        waker.wake();
+    }
+    let read = summary.transcribed + summary.cached + summary.in_progress + summary.failed;
+    (messages, (read > 0).then_some(summary))
+}
+
+/// Transcribes one voice message through the panel, reading and writing this
+/// account's cache around it. A panel transcript is cached under `mcp`, so a
+/// bubble never asks twice for the same message unless the reader forces it.
+async fn transcribe_with_panel(
+    panel: crate::ai::AiConfig,
+    cache_dir: &Path,
+    chat: &str,
+    message: &str,
+    force: bool,
+) -> Result<audio::AudioTranscriptResult, crate::ai::AiError> {
+    if !force && let Some(entry) = audio::load_cached_transcript(cache_dir, chat, message) {
+        log::debug!("ai audio: a cached transcript is ready");
+        return Ok(audio::AudioTranscriptResult {
+            state: AiTranscriptState::Ready {
+                text: entry.text,
+                source: entry.source,
+            },
+            cached: true,
+        });
+    }
+    let client = crate::ai::AiClient::new(panel)?;
+    let result = client.transcribe_audio(chat, message, true, force).await?;
+    if let AiTranscriptState::Ready { text, .. } = &result.state {
+        let entry = audio::TranscriptCacheEntry {
+            version: audio::CACHE_VERSION,
+            sha256: String::new(),
+            text: text.clone(),
+            source: audio::SOURCE_MCP.to_owned(),
+            created_at: 0,
+        };
+        if let Err(error) = audio::save_cached_transcript(cache_dir, chat, message, &entry) {
+            log::debug!("ai audio: the panel transcript could not be cached: {error}");
+        }
+    }
+    Ok(result)
+}
+
+/// Whether a live row is a message someone wrote, which an answer may follow.
+/// A call entry, a deletion notice and a disappearing-timer row are local
+/// system rows, never something to answer.
+fn answerable_live_content(content: &Content) -> bool {
+    !matches!(
+        content,
+        Content::Revoked | Content::Call { .. } | Content::DisappearingTimer { .. }
+    )
+}
+
+/// A trimmed non-empty field, or `None`.
+fn optional_text(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()).then_some(value)
+}
+
+/// A short, person-readable size for a draft, as the panel reports one.
+fn draft_size(draft: &str) -> String {
+    match draft.split_whitespace().count() {
+        0..=12 => "curta",
+        13..=40 => "média",
+        _ => "longa",
+    }
+    .to_owned()
+}
+
+/// One assistant answer as the reply preview shows it.
+fn draft_from_assist(
+    reply: crate::ai::AssistReply,
+    sources: Vec<WebSource>,
+    title: Option<String>,
+) -> ReplyDraft {
+    let size = draft_size(&reply.text);
+    ReplyDraft {
+        draft: reply.text,
+        analysis: String::new(),
+        size,
+        chat_name: String::new(),
+        audio_summary: None,
+        sources,
+        title,
+    }
+}
+
+/// How many messages a `/resumo` reads: the typed number kept inside the
+/// panel's own bounds, else the account's configured limit.
+fn summary_message_limit(invocation: &Invocation, fallback: u16) -> u16 {
+    optional_text(&invocation.argument)
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(fallback)
+        .clamp(5, 100)
+}
+
+/// The conversation as text for a summary, named only by what the bubbles
+/// show: no phone number or chat id is added here.
+fn transcript_text(messages: &[AiContextMessage]) -> String {
+    messages
+        .iter()
+        .map(|message| {
+            let who = if message.from_me {
+                "Eu"
+            } else if message.sender.trim().is_empty() {
+                "Contato"
+            } else {
+                message.sender.trim()
+            };
+            format!("{who}: {}", message.body)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One assistant request through whichever backend is configured.
+async fn ai_assist(
+    config: &AiBackendConfig,
+    request: &AssistRequest,
+) -> Result<crate::ai::AssistReply, AiError> {
+    match config {
+        AiBackendConfig::McpPanel(panel) => {
+            AiClient::new(panel.clone())?.assist_request(request).await
+        }
+        AiBackendConfig::Direct(direct) => {
+            crate::ai::direct::DirectClient::new(direct.clone())?
+                .assist_request(request)
+                .await
+        }
+    }
+}
+
+/// A web search through the panel, falling back to the guarded local reader
+/// when the panel predates the endpoint (404/405).
+async fn search_web_with(
+    config: &AiBackendConfig,
+    query: &str,
+) -> Result<WebSearchResponse, AiError> {
+    match config {
+        AiBackendConfig::Direct(_) => web::search_web(query, 5).await,
+        AiBackendConfig::McpPanel(panel) => {
+            match AiClient::new(panel.clone())?
+                .web_search(query, Some(5))
+                .await
+            {
+                Ok(response) => Ok(response),
+                Err(AiError::AccountNotFound) | Err(AiError::UnexpectedStatus(405)) => {
+                    web::search_web(query, 5).await
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+}
+
+/// A page read through the panel, with the same local fallback.
+async fn fetch_link_with(config: &AiBackendConfig, url: &str) -> Result<WebPageContent, AiError> {
+    match config {
+        AiBackendConfig::Direct(_) => web::fetch_link(url, web::DEFAULT_MAX_CHARS).await,
+        AiBackendConfig::McpPanel(panel) => {
+            match AiClient::new(panel.clone())?
+                .web_fetch(url, Some(web::DEFAULT_MAX_CHARS))
+                .await
+            {
+                Ok(page) => Ok(page),
+                Err(AiError::AccountNotFound) | Err(AiError::UnexpectedStatus(405)) => {
+                    web::fetch_link(url, web::DEFAULT_MAX_CHARS).await
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+}
+
+/// Everything one `/` command run needs. One bundle keeps the worker's
+/// command arm readable and the helpers below from taking a dozen arguments.
+struct SlashRun<'a> {
+    chat: &'a str,
+    invocation: &'a Invocation,
+    text: &'a str,
+    config: AiBackendConfig,
+    direct_context: Option<AiReplyContext>,
+    web_enabled: bool,
+    request_id: u64,
+    events: &'a std::sync::mpsc::Sender<Event>,
+    waker: &'a Waker,
+}
+
+/// Runs the commands that read or write text through the assistant. `/audio`,
+/// `/auto` and `/persona` are handled by the interface and never arrive here.
+async fn ai_slash_run(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
+    let command = run.invocation.command.name;
+    match command {
+        "pesquisa" => slash_research(run).await,
+        "link" => slash_link(run).await,
+        "resumo" => slash_summary(run).await,
+        "traduzir" => slash_assist(run, AssistMode::Translate).await,
+        "tom" => slash_assist(run, AssistMode::Tone).await,
+        "corrigir" => slash_assist(run, AssistMode::Correct).await,
+        "responder" => slash_reply(run).await,
+        _ => Err(AiError::Validation),
+    }
+}
+
+/// `/pesquisa`: search, wrap the hits as untrusted context, and ask the
+/// assistant to research the subject. The hits ride along as sources.
+async fn slash_research(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
+    let SlashRun {
+        chat,
+        invocation,
+        text,
+        config,
+        web_enabled,
+        ..
+    } = run;
+    if !web_enabled {
+        return Err(AiError::WebDisabled);
+    }
+    let query = optional_text(&invocation.argument)
+        .or_else(|| optional_text(text))
+        .ok_or(AiError::Validation)?;
+    let response = search_web_with(&config, query).await?;
+    if response.results.is_empty() {
+        return Err(AiError::WebFailed(
+            "a busca não encontrou resultados".into(),
+        ));
+    }
+    let body = response
+        .results
+        .iter()
+        .map(|hit| {
+            format!(
+                "- {} ({})\n{}",
+                hit.title.trim(),
+                hit.url.trim(),
+                hit.snippet.trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let web_context =
+        web::format_untrusted_web_block("pesquisa", &response.provider, &response.query, &body);
+    let mut request = AssistRequest::new(AssistMode::Research, query.to_owned());
+    request.web_context = Some(web_context);
+    request.jid = Some(chat.to_owned());
+    let reply = ai_assist(&config, &request).await?;
+    let sources = response
+        .results
+        .iter()
+        .map(|hit| WebSource {
+            title: hit.title.clone(),
+            url: hit.url.clone(),
+        })
+        .collect();
+    Ok(draft_from_assist(reply, sources, Some(response.query)))
+}
+
+/// `/link`: read one public page, wrap it as untrusted context, and ask the
+/// assistant about it. The page rides along as the draft's title and source.
+async fn slash_link(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
+    let SlashRun {
+        chat,
+        invocation,
+        text,
+        config,
+        web_enabled,
+        ..
+    } = run;
+    if !web_enabled {
+        return Err(AiError::WebDisabled);
+    }
+    let url = crate::safety::first_link(&invocation.argument)
+        .or_else(|| crate::safety::first_link(text))
+        .ok_or(AiError::WebBlocked(String::new()))?;
+    let page = fetch_link_with(&config, &url).await?;
+    let web_context = web::format_untrusted_web_block("link", &page.url, &page.title, &page.text);
+    let mut request = AssistRequest::new(AssistMode::Link, page.url.clone());
+    request.web_context = Some(web_context);
+    request.jid = Some(chat.to_owned());
+    let reply = ai_assist(&config, &request).await?;
+    let title = optional_text(&page.title)
+        .map(str::to_owned)
+        .unwrap_or_else(|| page.url.clone());
+    let sources = vec![WebSource {
+        title: page.title.clone(),
+        url: page.url.clone(),
+    }];
+    Ok(draft_from_assist(reply, sources, Some(title)))
+}
+
+/// `/resumo`: summarize the command's own text or the conversation, reading
+/// the chat's voice messages only when the account asks for transcripts.
+async fn slash_summary(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
+    let SlashRun {
+        chat,
+        invocation,
+        config,
+        direct_context,
+        request_id,
+        events,
+        waker,
+        ..
+    } = run;
+    let limit = match &config {
+        AiBackendConfig::Direct(direct) => summary_message_limit(invocation, direct.context_limit),
+        AiBackendConfig::McpPanel(panel) => summary_message_limit(invocation, panel.context_limit),
+    };
+    let text = match &config {
+        AiBackendConfig::McpPanel(_) => optional_text(&invocation.argument)
+            .filter(|value| value.parse::<u16>().is_err())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "Resuma a conversa deste chat.".to_owned()),
+        AiBackendConfig::Direct(direct) => {
+            let context = direct_context.unwrap_or_default();
+            let (messages, _summary) = ai_reply_audio(
+                context,
+                direct.audio.as_ref(),
+                request_id,
+                chat,
+                events,
+                waker,
+            )
+            .await;
+            transcript_text(&messages)
+        }
+    };
+    if text.trim().is_empty() {
+        return Err(AiError::MissingChat);
+    }
+    let mut request = AssistRequest::new(AssistMode::Summarize, text);
+    request.jid = Some(chat.to_owned());
+    request.context_limit = Some(limit);
+    let reply = ai_assist(&config, &request).await?;
+    Ok(draft_from_assist(reply, Vec::new(), None))
+}
+
+/// `/traduzir`, `/tom` and `/corrigir`: rewrite the text the command was run
+/// on, with the typed language or tone when there is one.
+async fn slash_assist(run: SlashRun<'_>, mode: AssistMode) -> Result<ReplyDraft, AiError> {
+    let SlashRun {
+        chat,
+        invocation,
+        text,
+        config,
+        ..
+    } = run;
+    let text = optional_text(text).ok_or(AiError::Validation)?;
+    let mut request = AssistRequest::new(mode, text.to_owned());
+    request.jid = Some(chat.to_owned());
+    match mode {
+        AssistMode::Translate => {
+            request.target_lang = optional_text(&invocation.argument).map(str::to_owned);
+        }
+        AssistMode::Tone => {
+            request.tone = optional_text(&invocation.argument).map(str::to_owned);
+        }
+        _ => {}
+    }
+    let reply = ai_assist(&config, &request).await?;
+    Ok(draft_from_assist(reply, Vec::new(), None))
+}
+
+/// `/responder`: draft the next answer to the conversation, following the
+/// typed instruction when there is one.
+async fn slash_reply(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
+    let SlashRun {
+        chat,
+        invocation,
+        config,
+        direct_context,
+        request_id,
+        events,
+        waker,
+        ..
+    } = run;
+    match &config {
+        AiBackendConfig::McpPanel(panel) => AiClient::new(panel.clone())?.reply(chat).await,
+        AiBackendConfig::Direct(direct) => {
+            let mut context = direct_context.unwrap_or_default();
+            let chat_name = context.chat_name.take();
+            let (messages, summary) = ai_reply_audio(
+                context,
+                direct.audio.as_ref(),
+                request_id,
+                chat,
+                events,
+                waker,
+            )
+            .await;
+            let client = crate::ai::direct::DirectClient::new(direct.clone())?;
+            let instruction = optional_text(&invocation.argument);
+            let mut draft = client
+                .reply_with_instruction(chat_name.as_deref(), &messages, instruction)
+                .await?;
+            draft.audio_summary = summary;
+            Ok(draft)
+        }
+    }
+}
+
+/// Drafts one automatic answer, exactly as `/responder` does but with no
+/// keyboard involved. Nothing is stored or sent here; the worker does that
+/// on its own archive connection once the answer exists.
+async fn auto_reply_draft(
+    config: AiBackendConfig,
+    chat: &str,
+    direct_context: Option<AiReplyContext>,
+    request_id: u64,
+    events: &std::sync::mpsc::Sender<Event>,
+    waker: &Waker,
+) -> Result<ReplyDraft, AiError> {
+    match config {
+        AiBackendConfig::McpPanel(panel) => AiClient::new(panel)?.reply(chat).await,
+        AiBackendConfig::Direct(direct) => {
+            let client = crate::ai::direct::DirectClient::new(direct.clone())?;
+            let mut context = direct_context.unwrap_or_default();
+            let chat_name = context.chat_name.take();
+            let (messages, summary) = ai_reply_audio(
+                context,
+                direct.audio.as_ref(),
+                request_id,
+                chat,
+                events,
+                waker,
+            )
+            .await;
+            let mut draft = client.reply(chat_name.as_deref(), &messages).await?;
+            draft.audio_summary = summary;
+            Ok(draft)
+        }
+    }
+}
+
 impl Worker {
     fn ephemeral_expiration(&self, chat: &str) -> Option<u32> {
         self.archive
@@ -2048,6 +2582,10 @@ impl Worker {
                     | Event::BlocklistMapped { .. }
                     | Event::Chats(_)
                     | Event::Drafts(_)
+                    | Event::AutoReplyRulesLoaded(_)
+                    | Event::ChatAutoReplySaved { .. }
+                    | Event::LiveIncoming { .. }
+                    | Event::AiAutoReplyDone { .. }
                     | Event::ChatHits { .. }
                     | Event::ChatUpdated(_)
                     | Event::Messages { .. }
@@ -2383,6 +2921,9 @@ impl Worker {
                 });
                 self.emit_labels();
                 self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
+                self.emit(Event::AutoReplyRulesLoaded(
+                    self.archive.auto_reply_rules().unwrap_or_default(),
+                ));
             }
             Err(error) => log::warn!("could not list chats: {error}"),
         }
@@ -2701,14 +3242,387 @@ impl Worker {
 
     /// Runs one local AI request beside the link, never on the command loop,
     /// and wakes the window with its answer. The panel does not depend on the
-    /// WhatsApp connection, so an unlinked account may still ask.
-    fn spawn_ai(&self, answer: impl std::future::Future<Output = Event> + Send + 'static) {
+    /// WhatsApp connection, so an unlinked account may still ask. The task's
+    /// abort handle stays here until it finishes, so `Command::AiCancel` can
+    /// stop a request the reader no longer wants.
+    fn spawn_ai(
+        &mut self,
+        request_id: u64,
+        answer: impl std::future::Future<Output = Event> + Send + 'static,
+    ) {
+        self.ai_tasks.retain(|_, handle| !handle.is_finished());
         let events = self.events.clone();
+        let commands = self.commands.clone();
         let waker = self.waker.clone();
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let _ = events.send(answer.await);
             waker.wake();
+            let _ = commands.send(Command::AiFinished { request_id });
         });
+        self.ai_tasks.insert(request_id, handle.abort_handle());
+    }
+
+    /// Runs one automatic answer beside the link, kept apart from `spawn_ai`
+    /// so a manual cancel never stops it and a pause can stop them all. The
+    /// answer comes back as a command, because only the worker's own loop may
+    /// write the archive; the task itself never touches it.
+    fn spawn_auto_reply(
+        &mut self,
+        request_id: u64,
+        answer: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        self.ai_auto_tasks.retain(|_, handle| !handle.is_finished());
+        let handle = tokio::spawn(answer);
+        self.ai_auto_tasks.insert(request_id, handle.abort_handle());
+    }
+
+    /// Stores the automatic draft or sends the automatic answer, checking the
+    /// account's pause, the chat's current rule, its write permission and a
+    /// group's opt-in again right before acting. The answer may have taken a
+    /// while, and every one of those may have changed meanwhile.
+    fn finish_auto_reply(
+        &mut self,
+        request_id: u64,
+        chat: &str,
+        result: Result<ReplyDraft, AiError>,
+    ) {
+        if self.auto_reply_paused {
+            self.emit(Event::AiAutoReplyDone {
+                request_id,
+                chat: chat.to_owned(),
+                sent: false,
+                result: Err(AiError::Validation),
+            });
+            return;
+        }
+        let draft = match result {
+            Ok(draft) => draft,
+            Err(error) => {
+                self.emit(Event::AiAutoReplyDone {
+                    request_id,
+                    chat: chat.to_owned(),
+                    sent: false,
+                    result: Err(error),
+                });
+                return;
+            }
+        };
+        let rule = match self.archive.auto_reply_rule(chat) {
+            Ok(Some(rule)) if rule.is_active() => rule,
+            Ok(_) => {
+                self.emit(Event::AiAutoReplyDone {
+                    request_id,
+                    chat: chat.to_owned(),
+                    sent: false,
+                    result: Err(AiError::Validation),
+                });
+                return;
+            }
+            Err(_) => {
+                log::warn!("could not read a chat's auto-reply rule");
+                self.emit(Event::AiAutoReplyDone {
+                    request_id,
+                    chat: chat.to_owned(),
+                    sent: false,
+                    result: Err(AiError::Validation),
+                });
+                return;
+            }
+        };
+        match rule.mode {
+            ChatAutoReplyMode::Draft => {
+                let at = crate::util::now();
+                // Everything the guard saw may have changed while the answer
+                // was written: the pause, the rule, the group's opt-in, the
+                // chat's own lock and its write permission. A draft the
+                // person already left in the chat is theirs and is never
+                // replaced by this one.
+                let allowed = !self.auto_reply_paused
+                    && !self.chat_locked(chat)
+                    && (rule.allow_group || !self.chat_is_group(chat))
+                    && self.destination_writable(chat);
+                let stored = if allowed {
+                    self.store_auto_reply_draft(chat, &draft.draft, at)
+                } else {
+                    Ok(false)
+                };
+                let result = match stored {
+                    Ok(true) => Ok(draft),
+                    Ok(false) => Err(AiError::Validation),
+                    Err(_) => {
+                        log::warn!("could not store an automatic draft");
+                        Err(AiError::Validation)
+                    }
+                };
+                self.emit(Event::AiAutoReplyDone {
+                    request_id,
+                    chat: chat.to_owned(),
+                    sent: false,
+                    result,
+                });
+            }
+            ChatAutoReplyMode::AutoSend => {
+                let allowed = !self.auto_reply_paused
+                    && rule.mode == ChatAutoReplyMode::AutoSend
+                    && !self.chat_locked(chat)
+                    && (rule.allow_group || !self.chat_is_group(chat))
+                    && self.destination_writable(chat)
+                    && self.connected_client().is_some();
+                if !allowed {
+                    self.emit(Event::AiAutoReplyDone {
+                        request_id,
+                        chat: chat.to_owned(),
+                        sent: false,
+                        result: Err(AiError::Validation),
+                    });
+                    return;
+                }
+                self.send_text(chat.to_owned(), draft.draft.clone(), None, Vec::new(), None);
+                self.emit(Event::AiAutoReplyDone {
+                    request_id,
+                    chat: chat.to_owned(),
+                    sent: true,
+                    result: Ok(draft),
+                });
+            }
+            ChatAutoReplyMode::Off => {}
+        }
+    }
+
+    /// Stores an automatic draft unless the chat already holds text the person
+    /// left there, in which case nothing is written and `Ok(false)` says so.
+    /// The check and the write share one batch, so a draft written meanwhile
+    /// is never overwritten.
+    fn store_auto_reply_draft(
+        &self,
+        chat: &str,
+        text: &str,
+        at: i64,
+    ) -> crate::archive::Result<bool> {
+        let mut occupied = false;
+        let stored = self.archive.begin_batch().and_then(|()| {
+            let stored = match self.draft_already_left(chat) {
+                Ok(true) => {
+                    occupied = true;
+                    Ok(())
+                }
+                Ok(false) => self.archive.set_draft(chat, text, at),
+                Err(error) => Err(error),
+            };
+            match self.archive.end_batch() {
+                Ok(()) => stored,
+                Err(error) => Err(error),
+            }
+        });
+        if occupied {
+            return Ok(false);
+        }
+        stored.map(|()| true)
+    }
+
+    /// Whether the archive holds non-blank text the person left in `chat`.
+    fn draft_already_left(&self, chat: &str) -> crate::archive::Result<bool> {
+        Ok(self
+            .archive
+            .drafts()?
+            .into_iter()
+            .any(|(stored_chat, text)| stored_chat == chat && !text.trim().is_empty()))
+    }
+
+    /// Whether the chat is locked here, so nothing new is put into it.
+    fn chat_locked(&self, chat: &str) -> bool {
+        matches!(self.archive.chat(chat), Ok(Some(row)) if row.locked)
+    }
+
+    /// Whether the chat is a group, from the archive when it knows the chat
+    /// and from its id otherwise.
+    fn chat_is_group(&self, chat: &str) -> bool {
+        match self.archive.chat(chat) {
+            Ok(Some(row)) => row.is_group(),
+            _ => ChatKind::from_id(chat) == ChatKind::Group,
+        }
+    }
+
+    /// Mirrors one chat's rule to the panel without holding the worker. No
+    /// chat id, mode or failure detail is logged.
+    fn sync_chat_auto_reply(
+        &self,
+        config: crate::ai::AiConfig,
+        chat: String,
+        rule: ChatAutoReplyRule,
+    ) {
+        tokio::spawn(async move {
+            match AiClient::new(config) {
+                Ok(client) => match client.set_chat_auto_reply(&chat, &rule).await {
+                    Ok(()) => log::debug!("ai auto-reply: the panel accepted a chat rule"),
+                    Err(_) => log::warn!("ai auto-reply: the panel refused a chat rule"),
+                },
+                Err(_) => log::warn!("ai auto-reply: the panel is not configured"),
+            }
+        });
+    }
+
+    /// Mirrors the account-wide pause to the panel, with the same silence
+    /// about the account and its chats.
+    fn sync_auto_reply_paused(&self, config: crate::ai::AiConfig, paused: bool) {
+        tokio::spawn(async move {
+            match AiClient::new(config) {
+                Ok(client) => match client.set_auto_reply_paused(paused).await {
+                    Ok(()) => log::debug!("ai auto-reply: the panel accepted the pause"),
+                    Err(_) => log::warn!("ai auto-reply: the panel refused the pause"),
+                },
+                Err(_) => log::warn!("ai auto-reply: the panel is not configured"),
+            }
+        });
+    }
+
+    /// The conversation a direct reply draft reads: the chat's name, when the
+    /// archive knows one, and its last `limit` messages, oldest first. Media
+    /// becomes a placeholder and captions stay. With `transcribe` on, a voice
+    /// message whose transcript is cached here reads that text instead, and
+    /// one still without a transcript is handed back for the draft to make;
+    /// no attachment, phone number, or message body is logged here.
+    fn ai_reply_context(&self, chat: &str, limit: usize, transcribe: bool) -> AiReplyContext {
+        let chat_name = match self.archive.chat(chat) {
+            Ok(Some(row)) => {
+                let name = row.name.trim();
+                (!name.is_empty()).then(|| name.to_owned())
+            }
+            Ok(None) => None,
+            Err(error) => {
+                log::warn!("could not read a chat name for the AI draft: {error}");
+                None
+            }
+        };
+        let rows = match self.archive.messages(chat, None, limit) {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("could not read a chat for the AI draft: {error}");
+                return AiReplyContext {
+                    chat_name,
+                    ..AiReplyContext::default()
+                };
+            }
+        };
+        let cache_dir = self.dirs.ai_transcript_cache_dir();
+        let mut context = AiReplyContext {
+            chat_name,
+            ..AiReplyContext::default()
+        };
+        for row in &rows {
+            let Some(mut message) = Self::ai_context_message(row) else {
+                continue;
+            };
+            let index = context.messages.len();
+            let mut pending = None;
+            if transcribe && let Content::Audio { media, .. } = &row.content {
+                match audio::load_cached_transcript(&cache_dir, chat, &row.id) {
+                    Some(entry) => {
+                        message.body = format!("[Áudio transcrito] {}", entry.text);
+                        context.cached += 1;
+                    }
+                    None => {
+                        pending = Some(AiPendingAudio {
+                            id: row.id.clone(),
+                            index,
+                            path: self.ai_audio_file(media),
+                        });
+                    }
+                }
+            }
+            context.messages.push(message);
+            if let Some(pending) = pending {
+                context.audios.push(pending);
+            }
+        }
+        context
+    }
+
+    /// The downloaded file of one attachment, from the path the archive names
+    /// or this account's media cache. Only a regular file counts, so a
+    /// transcript never runs on a stale path.
+    fn ai_audio_file(&self, media: &Media) -> Option<PathBuf> {
+        let path = media.path.as_deref()?;
+        if path.is_file() {
+            return Some(path.to_owned());
+        }
+        self.cached_copy(path).filter(|copy| copy.is_file())
+    }
+
+    /// The downloaded file of one archived audio message, when this account
+    /// has one. A message that is not audio, or whose file was never
+    /// downloaded, has none.
+    fn ai_archived_audio_file(&self, chat: &str, message: &str) -> Option<PathBuf> {
+        let row = match self.archive.message(chat, message) {
+            Ok(Some(row)) => row,
+            Ok(None) => return None,
+            Err(error) => {
+                log::warn!("could not read an audio message: {error}");
+                return None;
+            }
+        };
+        let Content::Audio { media, .. } = &row.content else {
+            return None;
+        };
+        self.ai_audio_file(media)
+    }
+
+    /// One archived message as the direct backend reads it. An incoming
+    /// message is named only by the push name it was received with, never by
+    /// its JID; a message with nothing readable is left out.
+    fn ai_context_message(message: &Message) -> Option<AiContextMessage> {
+        let body = Self::ai_context_body(&message.content)?;
+        let sender = if message.from_me {
+            String::new()
+        } else {
+            message
+                .sender_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Contato")
+                .to_owned()
+        };
+        Some(AiContextMessage {
+            sender,
+            from_me: message.from_me,
+            timestamp: message.timestamp,
+            body,
+        })
+    }
+
+    /// The readable form of one archived message: its text, or a placeholder
+    /// for media with the caption the sender wrote.
+    fn ai_context_body(content: &Content) -> Option<String> {
+        let with_caption = |label: &str, caption: Option<&str>| {
+            Some(
+                match caption.map(str::trim).filter(|text| !text.is_empty()) {
+                    Some(caption) => format!("{label} {caption}"),
+                    None => label.to_owned(),
+                },
+            )
+        };
+        match content {
+            Content::Text { text, .. } | Content::Interactive { text, .. } => {
+                (!text.trim().is_empty()).then(|| text.clone())
+            }
+            Content::Image { caption, .. } => with_caption("[Imagem]", caption.as_deref()),
+            Content::Video { caption, .. } => with_caption("[Vídeo]", caption.as_deref()),
+            Content::Audio { .. } => Some("[Áudio]".to_owned()),
+            Content::Document { caption, .. } => with_caption("[Documento]", caption.as_deref()),
+            Content::Sticker { .. } => Some("[Sticker]".to_owned()),
+            Content::StickerPack { caption, .. } => with_caption("[Sticker]", caption.as_deref()),
+            Content::Location { .. } | Content::LiveLocation { .. } => {
+                Some("[Localização]".to_owned())
+            }
+            Content::Contact { .. } => Some("[Contato]".to_owned()),
+            Content::Poll { .. } => Some("[Enquete]".to_owned()),
+            Content::Call { .. } => Some("[Chamada]".to_owned()),
+            Content::Revoked
+            | Content::DisappearingTimer { .. }
+            | Content::Unsupported { .. }
+            | Content::PhoneOnly { .. } => None,
+        }
     }
 
     /// The file of this name in the media cache, if the attachment has one.
@@ -4892,6 +5806,11 @@ impl Worker {
         self.emit(Event::Chats(Vec::new()));
         self.emit_labels();
         self.emit(Event::Drafts(Vec::new()));
+        self.emit(Event::AutoReplyRulesLoaded(Vec::new()));
+        for (_, handle) in self.ai_auto_tasks.drain() {
+            handle.abort();
+        }
+        self.auto_reply_paused = false;
         self.privacy_ready = false;
         self.privacy_confirmed = false;
         self.privacy_snapshot = false;
@@ -6245,6 +7164,15 @@ impl Worker {
         self.polish(&mut stored);
         // Notify only for live incoming messages, not history replay.
         let incoming = (unread && !self.syncing).then(|| stored.clone());
+        // A real message someone wrote now reaches the auto-reply guard even
+        // when the chat is open and already read, unlike `Incoming`, which is
+        // a desktop notification and stays quiet there. A sync, a replay, a
+        // protocol row and a duplicate never count as new.
+        let live_incoming = (is_new
+            && !stored.from_me
+            && !self.syncing
+            && answerable_live_content(&stored.content))
+        .then(|| (stored.id.clone(), stored.timestamp));
         self.emit(Event::Messages {
             chat: chat.clone(),
             messages: vec![stored],
@@ -6260,8 +7188,15 @@ impl Worker {
         self.emit_chat(&chat);
         if let Some(message) = incoming {
             self.emit(Event::Incoming {
-                chat,
+                chat: chat.clone(),
                 message: Box::new(message),
+            });
+        }
+        if let Some((message_id, timestamp)) = live_incoming {
+            self.emit(Event::LiveIncoming {
+                chat,
+                message_id,
+                timestamp,
             });
         }
     }
@@ -7813,10 +8748,18 @@ impl Worker {
             Command::ClearMediaCache { token } => self.measure_storage(token, true),
             Command::AiModels { request_id, config } => {
                 log::debug!("ai models request {request_id}");
-                self.spawn_ai(async move {
-                    let result = match crate::ai::AiClient::new(config) {
-                        Ok(client) => client.models().await,
-                        Err(error) => Err(error),
+                self.spawn_ai(request_id, async move {
+                    let result = match config {
+                        AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
+                            Ok(client) => client.models().await,
+                            Err(error) => Err(error),
+                        },
+                        AiBackendConfig::Direct(direct) => {
+                            match crate::ai::direct::DirectClient::new(direct) {
+                                Ok(client) => client.models().await,
+                                Err(error) => Err(error),
+                            }
+                        }
                     };
                     Event::AiModels { request_id, result }
                 });
@@ -7829,10 +8772,18 @@ impl Worker {
                 config,
             } => {
                 log::debug!("ai assist request {request_id} ({mode})");
-                self.spawn_ai(async move {
-                    let result = match crate::ai::AiClient::new(config) {
-                        Ok(client) => client.assist(mode, &text, Some(chat.as_str())).await,
-                        Err(error) => Err(error),
+                self.spawn_ai(request_id, async move {
+                    let result = match config {
+                        AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
+                            Ok(client) => client.assist(mode, &text, Some(chat.as_str())).await,
+                            Err(error) => Err(error),
+                        },
+                        AiBackendConfig::Direct(direct) => {
+                            match crate::ai::direct::DirectClient::new(direct) {
+                                Ok(client) => client.assist(mode, &text).await,
+                                Err(error) => Err(error),
+                            }
+                        }
                     };
                     Event::AiAssistResult { request_id, result }
                 });
@@ -7843,13 +8794,319 @@ impl Worker {
                 config,
             } => {
                 log::debug!("ai reply request {request_id}");
-                self.spawn_ai(async move {
-                    let result = match crate::ai::AiClient::new(config) {
-                        Ok(client) => client.reply(chat.as_str()).await,
-                        Err(error) => Err(error),
+                // A direct draft reads the conversation here, on the worker's
+                // own archive, before the request leaves this computer. The
+                // panel mode names the chat id alone.
+                let direct_context = match &config {
+                    AiBackendConfig::McpPanel(_) => None,
+                    AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
+                        chat.as_str(),
+                        usize::from(direct.context_limit.clamp(5, 100)),
+                        direct.audio.is_some(),
+                    )),
+                };
+                // A transcript made on the way reaches its bubble under this
+                // request, so the chat fills in while the draft is written.
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                self.spawn_ai(request_id, async move {
+                    let result = match config {
+                        AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
+                            Ok(client) => client.reply(chat.as_str()).await,
+                            Err(error) => Err(error),
+                        },
+                        AiBackendConfig::Direct(direct) => {
+                            let mut context = direct_context.unwrap_or_default();
+                            let chat_name = context.chat_name.take();
+                            let (messages, summary) = ai_reply_audio(
+                                context,
+                                direct.audio.as_ref(),
+                                request_id,
+                                chat.as_str(),
+                                &events,
+                                &waker,
+                            )
+                            .await;
+                            match crate::ai::direct::DirectClient::new(direct) {
+                                Ok(client) => client
+                                    .reply(chat_name.as_deref(), &messages)
+                                    .await
+                                    .map(|mut draft| {
+                                        draft.audio_summary = summary;
+                                        draft
+                                    }),
+                                Err(error) => Err(error),
+                            }
+                        }
                     };
                     Event::AiReplyDraft { request_id, result }
                 });
+            }
+            Command::AiSlashRun {
+                request_id,
+                chat,
+                invocation,
+                text,
+                config,
+                web_enabled,
+                include_audio_transcripts,
+            } => {
+                log::debug!(
+                    "ai slash request {request_id} (/{})",
+                    invocation.command.name
+                );
+                // A direct summary or reply reads the conversation here, on
+                // the worker's own archive, before the request leaves.
+                let direct_context = match &config {
+                    AiBackendConfig::Direct(direct)
+                        if matches!(invocation.command.name, "resumo" | "responder") =>
+                    {
+                        let limit = match invocation.command.name {
+                            "resumo" => summary_message_limit(&invocation, direct.context_limit),
+                            _ => direct.context_limit,
+                        };
+                        Some(self.ai_reply_context(
+                            chat.as_str(),
+                            usize::from(limit.clamp(5, 100)),
+                            include_audio_transcripts && direct.audio.is_some(),
+                        ))
+                    }
+                    _ => None,
+                };
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                self.spawn_ai(request_id, async move {
+                    let result = ai_slash_run(SlashRun {
+                        chat: chat.as_str(),
+                        invocation: &invocation,
+                        text: &text,
+                        config,
+                        direct_context,
+                        web_enabled,
+                        request_id,
+                        events: &events,
+                        waker: &waker,
+                    })
+                    .await;
+                    Event::AiReplyDraft { request_id, result }
+                });
+            }
+            Command::SetChatAutoReply { chat, rule, sync } => {
+                let stored = self
+                    .archive
+                    .set_auto_reply_rule(&chat, &rule, crate::util::now())
+                    .is_ok();
+                if !stored {
+                    log::warn!("could not store a chat's auto-reply rule");
+                } else if let Some(config) = sync {
+                    self.sync_chat_auto_reply(config, chat.clone(), rule);
+                }
+                self.emit(Event::ChatAutoReplySaved { chat, rule, stored });
+            }
+            Command::SyncAutoReplyPaused { paused, sync } => {
+                self.auto_reply_paused = paused;
+                if paused {
+                    for (_, handle) in self.ai_auto_tasks.drain() {
+                        handle.abort();
+                    }
+                }
+                if let Some(config) = sync {
+                    self.sync_auto_reply_paused(config, paused);
+                }
+            }
+            Command::AiAutoReplyRun {
+                request_id,
+                chat,
+                config,
+                include_audio_transcripts,
+            } => {
+                log::debug!("ai auto-reply request {request_id}");
+                let direct_context = match &config {
+                    AiBackendConfig::McpPanel(_) => None,
+                    AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
+                        chat.as_str(),
+                        usize::from(direct.context_limit.clamp(5, 100)),
+                        include_audio_transcripts && direct.audio.is_some(),
+                    )),
+                };
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                let commands = self.commands.clone();
+                self.spawn_auto_reply(request_id, async move {
+                    let result = auto_reply_draft(
+                        config,
+                        chat.as_str(),
+                        direct_context,
+                        request_id,
+                        &events,
+                        &waker,
+                    )
+                    .await;
+                    let _ = commands.send(Command::AiAutoReplyReady {
+                        request_id,
+                        chat: chat.clone(),
+                        result,
+                    });
+                    let _ = commands.send(Command::AiAutoReplyFinished { request_id });
+                });
+            }
+            Command::AiAutoReplyReady {
+                request_id,
+                chat,
+                result,
+            } => self.finish_auto_reply(request_id, &chat, result),
+            Command::AiAutoReplyFinished { request_id } => {
+                self.ai_auto_tasks.remove(&request_id);
+            }
+            Command::AiTranscribeAudio {
+                request_id,
+                chat,
+                message,
+                config,
+                force,
+            } => {
+                log::debug!("ai transcribe request {request_id}");
+                let cache_dir = self.dirs.ai_transcript_cache_dir();
+                match config {
+                    AiBackendConfig::McpPanel(panel) => {
+                        self.spawn_ai(request_id, async move {
+                            let result =
+                                transcribe_with_panel(panel, &cache_dir, &chat, &message, force)
+                                    .await;
+                            Event::AiAudioTranscript {
+                                request_id,
+                                chat,
+                                message,
+                                result,
+                            }
+                        });
+                    }
+                    AiBackendConfig::Direct(direct) => {
+                        let file = direct
+                            .audio
+                            .is_some()
+                            .then(|| self.ai_archived_audio_file(&chat, &message))
+                            .flatten();
+                        match (direct.audio, file) {
+                            (Some(audio), Some(path)) => {
+                                self.spawn_ai(request_id, async move {
+                                    let result = audio::transcribe_direct_file(
+                                        &audio, &chat, &message, &path, force,
+                                    )
+                                    .await;
+                                    Event::AiAudioTranscript {
+                                        request_id,
+                                        chat,
+                                        message,
+                                        result,
+                                    }
+                                });
+                            }
+                            (Some(_), None) => self.emit(Event::AiAudioTranscript {
+                                request_id,
+                                chat,
+                                message,
+                                result: Err(crate::ai::AiError::AudioUnavailable(
+                                    "o áudio ainda não foi baixado neste computador".into(),
+                                )),
+                            }),
+                            (None, _) => self.emit(Event::AiAudioTranscript {
+                                request_id,
+                                chat,
+                                message,
+                                result: Err(crate::ai::AiError::AudioUnavailable(
+                                    "a transcrição de áudio não está configurada".into(),
+                                )),
+                            }),
+                        }
+                    }
+                }
+            }
+            Command::AiLoadTranscripts { chat, message_ids } => {
+                if message_ids.is_empty() {
+                    self.emit(Event::AiCachedTranscripts {
+                        chat,
+                        entries: Vec::new(),
+                    });
+                } else {
+                    // Reading a handful of small files must not hold the
+                    // command loop.
+                    let cache_dir = self.dirs.ai_transcript_cache_dir();
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let mut entries = Vec::with_capacity(message_ids.len());
+                        for id in message_ids {
+                            if let Some(entry) =
+                                audio::load_cached_transcript(&cache_dir, &chat, &id)
+                            {
+                                entries.push((
+                                    id,
+                                    AiTranscriptState::Ready {
+                                        text: entry.text,
+                                        source: entry.source,
+                                    },
+                                ));
+                            }
+                        }
+                        let _ = events.send(Event::AiCachedTranscripts { chat, entries });
+                        waker.wake();
+                    });
+                }
+            }
+            Command::AiBootstrap { request_id, config } => {
+                log::debug!("ai bootstrap request {request_id}");
+                self.spawn_ai(request_id, async move {
+                    let result = match crate::ai::AiClient::new(config) {
+                        Ok(client) => client.bootstrap().await,
+                        Err(error) => Err(error),
+                    };
+                    Event::AiBootstrapResult { request_id, result }
+                });
+            }
+            Command::AiDetectLocal { request_id } => {
+                log::debug!("ai detect request {request_id}");
+                self.spawn_ai(request_id, async move {
+                    let providers = crate::ai::detect::detect_local_providers().await;
+                    Event::AiLocalDetected {
+                        request_id,
+                        providers,
+                    }
+                });
+            }
+            Command::AiTest {
+                request_id,
+                config,
+                model,
+            } => {
+                log::debug!("ai test request {request_id}");
+                self.spawn_ai(request_id, async move {
+                    let result = match config {
+                        AiBackendConfig::McpPanel(panel) => {
+                            let slug = panel.account_slug.clone();
+                            match crate::ai::AiClient::new(panel) {
+                                Ok(client) => client.test_connection(&slug, model.as_deref()).await,
+                                Err(error) => Err(error),
+                            }
+                        }
+                        AiBackendConfig::Direct(direct) => {
+                            match crate::ai::direct::DirectClient::new(direct) {
+                                Ok(client) => client.test_connection(model.as_deref()).await,
+                                Err(error) => Err(error),
+                            }
+                        }
+                    };
+                    Event::AiTestResult { request_id, result }
+                });
+            }
+            Command::AiCancel { request_id } => {
+                if let Some(handle) = self.ai_tasks.remove(&request_id) {
+                    handle.abort();
+                    log::debug!("ai request {request_id} cancelled");
+                }
+            }
+            Command::AiFinished { request_id } => {
+                self.ai_tasks.remove(&request_id);
             }
             Command::StorageMeasured {
                 stats,
@@ -20461,6 +21718,70 @@ mod receipt_tests {
         assert!(!worker.forward_writable(PEER));
     }
 
+    /// An automatic draft never replaces text the person left in the chat, and
+    /// a chat locked while the answer was written takes none of it.
+    #[test]
+    fn an_automatic_draft_never_overwrites_the_persons_own() {
+        let (mut worker, events, _inbox, _wa) = worker();
+        worker
+            .archive
+            .upsert_chat(&Chat::new(PEER.to_owned(), "Fixture".to_owned()))
+            .unwrap();
+        worker
+            .archive
+            .set_auto_reply_rule(
+                PEER,
+                &ChatAutoReplyRule {
+                    mode: ChatAutoReplyMode::Draft,
+                    allow_group: false,
+                    cooldown_secs: None,
+                },
+                1,
+            )
+            .unwrap();
+        let reply = |text: &str| ReplyDraft {
+            draft: text.into(),
+            analysis: String::new(),
+            size: "curta".into(),
+            chat_name: "Fixture".into(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
+        };
+        let done = || match events.try_recv().unwrap() {
+            Event::AiAutoReplyDone { sent, result, .. } => (sent, result),
+            other => panic!("unexpected event: {other:?}"),
+        };
+
+        worker.archive.set_draft(PEER, "meu texto", 2).unwrap();
+        worker.finish_auto_reply(1, PEER, Ok(reply("Da IA")));
+        assert_eq!(
+            worker.archive.drafts().unwrap(),
+            vec![(PEER.to_owned(), "meu texto".to_owned())]
+        );
+        let (sent, result) = done();
+        assert!(!sent);
+        assert_eq!(result.unwrap_err(), AiError::Validation);
+
+        // A blank draft is no draft, so the answer lands.
+        worker.archive.set_draft(PEER, "   ", 3).unwrap();
+        worker.finish_auto_reply(2, PEER, Ok(reply("Da IA")));
+        assert_eq!(
+            worker.archive.drafts().unwrap(),
+            vec![(PEER.to_owned(), "Da IA".to_owned())]
+        );
+        assert!(done().1.is_ok());
+
+        // A chat locked meanwhile keeps the answer out.
+        worker.archive.clear_draft(PEER).unwrap();
+        worker.archive.set_locked(PEER, true).unwrap();
+        worker.finish_auto_reply(3, PEER, Ok(reply("tarde demais")));
+        let (sent, result) = done();
+        assert!(!sent);
+        assert_eq!(result.unwrap_err(), AiError::Validation);
+        assert!(worker.archive.drafts().unwrap().is_empty());
+    }
+
     /// A later lock, departure, or privacy reset prevents a queued send and
     /// leaves an explicit failure, without blocking other authorized recipients.
     #[test]
@@ -20797,6 +22118,9 @@ mod receipt_tests {
             link_previews_unknown: false,
             link_previews_reading: false,
             preview_fetch: None,
+            ai_tasks: HashMap::new(),
+            ai_auto_tasks: HashMap::new(),
+            auto_reply_paused: false,
             online_wanted: false,
             online_changed: Instant::now(),
             online_sent: None,
@@ -26322,6 +27646,142 @@ mod receipt_tests {
             Content::Revoked
         );
         assert!(worker.archive.message(PEER, "old").unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod ai_audio_tests {
+    use super::*;
+    use crate::model::{Delivery, Media, MediaState};
+
+    const CHAT: &str = receipt_tests::PEER;
+
+    fn voice(id: &str, timestamp: i64, path: Option<PathBuf>) -> Message {
+        Message {
+            id: id.to_owned(),
+            chat: CHAT.to_owned(),
+            sender: CHAT.to_owned(),
+            sender_name: Some("Ana".to_owned()),
+            from_me: false,
+            timestamp,
+            history_order: None,
+            content: Content::Audio {
+                media: Media {
+                    mime: "audio/ogg".to_owned(),
+                    size: 3,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path,
+                    state: MediaState::Idle,
+                },
+                seconds: Some(2),
+                voice_note: true,
+                waveform: Vec::new(),
+            },
+            status: Delivery::Read,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        }
+    }
+
+    fn entry(text: &str) -> audio::TranscriptCacheEntry {
+        audio::TranscriptCacheEntry {
+            version: audio::CACHE_VERSION,
+            sha256: "a".repeat(64),
+            text: text.to_owned(),
+            source: audio::SOURCE_WHISPER_API.to_owned(),
+            created_at: 1,
+        }
+    }
+
+    #[test]
+    fn a_direct_reply_reads_cached_transcripts_and_downloaded_audios() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let downloaded = directory.path().join("voice.ogg");
+        std::fs::write(&downloaded, b"ogg").unwrap();
+        worker.store_message(voice("cached", 10, None), None, None);
+        worker.store_message(
+            voice("downloaded", 20, Some(downloaded.clone())),
+            None,
+            None,
+        );
+        audio::save_cached_transcript(
+            &worker.dirs.ai_transcript_cache_dir(),
+            CHAT,
+            "cached",
+            &entry("bom dia"),
+        )
+        .unwrap();
+
+        let context = worker.ai_reply_context(CHAT, 20, true);
+        assert_eq!(context.cached, 1);
+        assert_eq!(context.messages.len(), 2);
+        // The archive hands them oldest first.
+        assert_eq!(context.messages[0].body, "[Áudio transcrito] bom dia");
+        assert_eq!(context.messages[1].body, "[Áudio]");
+        assert_eq!(context.audios.len(), 1);
+        assert_eq!(context.audios[0].id, "downloaded");
+        assert_eq!(context.audios[0].index, 1);
+        assert_eq!(
+            context.audios[0].path.as_deref(),
+            Some(downloaded.as_path())
+        );
+
+        // With transcription off nothing is read, downloaded or not.
+        let plain = worker.ai_reply_context(CHAT, 20, false);
+        assert_eq!(plain.cached, 0);
+        assert!(plain.audios.is_empty());
+        assert_eq!(plain.messages[0].body, "[Áudio]");
+    }
+
+    #[tokio::test]
+    async fn loading_cached_transcripts_answers_for_the_cached_messages() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        audio::save_cached_transcript(
+            &worker.dirs.ai_transcript_cache_dir(),
+            CHAT,
+            "m1",
+            &entry("um"),
+        )
+        .unwrap();
+        worker
+            .handle_command(Command::AiLoadTranscripts {
+                chat: CHAT.to_owned(),
+                message_ids: vec!["m1".to_owned(), "m2".to_owned()],
+            })
+            .await;
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (chat, entries) = loop {
+            match events.try_recv() {
+                Ok(Event::AiCachedTranscripts { chat, entries }) => break (chat, entries),
+                Ok(other) => panic!("unexpected event: {other:?}"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    assert!(Instant::now() < deadline, "no answer for the cache");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("no answer for the cache: {error}"),
+            }
+        };
+        assert_eq!(chat, CHAT);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "m1");
+        assert_eq!(
+            entries[0].1,
+            AiTranscriptState::Ready {
+                text: "um".to_owned(),
+                source: audio::SOURCE_WHISPER_API.to_owned(),
+            }
+        );
     }
 }
 

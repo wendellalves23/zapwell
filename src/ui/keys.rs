@@ -297,6 +297,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseEmojiSuggestions);
         } else if app.mention_start.is_some() {
             actions.push(Action::CloseMentions);
+        } else if app.slash_start.is_some() {
+            // The `/` list has no action of its own: the field keeps focus,
+            // and the next typed keystroke opens it again where it applies.
+            app.slash_start = None;
+            app.slash_index = 0;
+            app.focus_composer = true;
         } else if !app.pending.is_empty() {
             actions.push(Action::ClearPending);
         } else if app.editing.is_some() {

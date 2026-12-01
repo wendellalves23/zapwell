@@ -5,10 +5,12 @@
 //! thread, archive, and folders.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::ai::audio::AiTranscriptState;
+use crate::ai::auto_reply::AutoReplyGuard;
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
 use crate::model::{
@@ -16,7 +18,7 @@ use crate::model::{
     StickerPack,
 };
 use crate::paths::{AccountDirs, AppDirs};
-use crate::settings::AccountSettings;
+use crate::settings::{AccountSettings, ChatAutoReplyRule};
 
 /// One WhatsApp account's runtime state.
 pub struct Account {
@@ -43,6 +45,13 @@ pub struct Account {
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
     pub scroll_chat_into_view: Option<ChatId>,
     pub drafts: HashMap<ChatId, String>,
+    /// What the assistant may do with new messages in each chat, as the
+    /// encrypted archive stores it. The worker sends the whole list at
+    /// startup, after a privacy-id merge, and on every confirmed change.
+    pub ai_auto_reply_rules: BTreeMap<ChatId, ChatAutoReplyRule>,
+    /// What this account already answered automatically: the messages it
+    /// decided on, its waits and its answers in flight.
+    pub ai_auto_reply_guard: AutoReplyGuard,
     /// Whether the open chat had a draft when opened. Keep its list priority
     /// stable while the reader types, clears, or sends that draft.
     pub(crate) open_draft_priority: bool,
@@ -78,6 +87,15 @@ pub struct Account {
     pub(crate) avatars_full: HashMap<String, Option<PathBuf>>,
     pub(crate) avatar_full_requests: HashSet<String>,
     pub(crate) played_told: HashSet<String>,
+    /// What the interface shows for each voice message's transcript, by chat
+    /// and message id. A message without an entry has no transcript yet.
+    pub ai_transcripts: HashMap<(ChatId, String), AiTranscriptState>,
+    /// Voice messages whose file is downloading so the direct mode can
+    /// transcribe it; their download's answer resumes the transcription.
+    pub ai_pending_download_transcribe: HashSet<(ChatId, String)>,
+    /// Voice messages whose cached transcript was already asked for, so the
+    /// same page does not ask the worker again.
+    pub(crate) ai_transcript_queries: HashSet<(ChatId, String)>,
     /// How far each downloading attachment has got, by chat and message, as
     /// the worker last said.
     pub download_progress: HashMap<ChatId, HashMap<String, u8>>,
@@ -193,6 +211,8 @@ impl Account {
             prefetch_sent: None,
             scroll_chat_into_view: None,
             drafts: HashMap::new(),
+            ai_auto_reply_rules: BTreeMap::new(),
+            ai_auto_reply_guard: AutoReplyGuard::new(),
             open_draft_priority: false,
             storage_stats: None,
             storage_token: 0,
@@ -215,6 +235,9 @@ impl Account {
             avatars_full: HashMap::new(),
             avatar_full_requests: HashSet::new(),
             played_told: HashSet::new(),
+            ai_transcripts: HashMap::new(),
+            ai_pending_download_transcribe: HashSet::new(),
+            ai_transcript_queries: HashSet::new(),
             download_progress: HashMap::new(),
             uploads: Vec::new(),
             stickers: Vec::new(),

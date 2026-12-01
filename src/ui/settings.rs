@@ -794,14 +794,67 @@ fn sections(app: &App) -> Vec<Section> {
     ai_section.block(
         vec![
             translated(locale, "Ativar assistente de IA"),
+            translated(locale, "Modo do assistente"),
+            translated(locale, "IA Direta"),
+            translated(locale, "Painel MCP (token)"),
+            translated(locale, "Detectar IAs locais"),
+            translated(locale, "Provedor de IA"),
+            translated(locale, "Chave API"),
+            translated(locale, "Personalidade (.md)"),
             translated(locale, "Token do painel"),
             translated(locale, "Conta no painel"),
             translated(locale, "Limite de contexto"),
+            translated(locale, "Tempo limite"),
             translated(locale, "Modelo padrão"),
-            translated(locale, "Testar conexão"),
+            translated(locale, "Modelo"),
+            translated(locale, "Conexão com o painel"),
+            translated(locale, "Sincronizar painel"),
+            translated(locale, "Testar modelo"),
+            translated(locale, "Ler áudios transcritos"),
+            translated(locale, "Transcrição de áudio"),
+            translated(locale, "Como transcrever"),
+            translated(locale, "Endereço do Whisper"),
+            translated(locale, "Chave do Whisper"),
+            translated(locale, "Modelo do Whisper"),
+            translated(locale, "Modelo local"),
+            translated(locale, "Ferramentas locais"),
+            Text::from("áudio"),
+            Text::from("transcrição"),
+            Text::from("whisper"),
+            Text::from("ffmpeg"),
+            Text::from("Whisper API"),
+            Text::from("Multimodal"),
+            Text::from("whisper-cli"),
             translated(locale, "OpenCode"),
             translated(locale, "AI"),
             translated(locale, "O envio continua manual."),
+            Text::from("Ollama"),
+            Text::from("LM Studio"),
+            Text::from("OpenAI"),
+            Text::from("Anthropic"),
+            Text::from("Gemini"),
+            Text::from("OpenRouter"),
+            Text::from("Agy"),
+            Text::from("Antigravity"),
+            Text::from(".md"),
+            Text::from("Detectar"),
+            Text::from("Personalidade"),
+            translated(locale, "Pesquisa web e Auto-resposta"),
+            translated(locale, "Pesquisa na web"),
+            translated(locale, "Pausar respostas automáticas"),
+            translated(locale, "Espera entre respostas automáticas"),
+            translated(locale, "Limite de respostas por hora"),
+            translated(locale, "Sincronizar regras com o painel"),
+            Text::from("pesquisa"),
+            Text::from("web"),
+            Text::from("link"),
+            Text::from("slash"),
+            Text::from("comandos"),
+            Text::from("auto-resposta"),
+            Text::from("rascunho automático"),
+            Text::from("pausa"),
+            Text::from("cooldown"),
+            Text::from("limite"),
         ],
         super::ai::settings_section,
     );
@@ -2201,5 +2254,53 @@ mod tests {
         let mut account = Section::new(translated(Locale::English, "Account"));
         account.block(Vec::new(), |_, _| {});
         assert!(account.visible(&Filter::new("unlink")).1.is_empty());
+    }
+
+    /// The direct mode and the persona document are reachable from the
+    /// settings search, whose catalogs name them in Portuguese.
+    #[test]
+    fn the_ai_section_is_found_by_its_direct_mode_and_persona_keywords() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, _) = crate::app::App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        for query in [
+            "IA Direta",
+            "Painel MCP",
+            "Detectar",
+            "Provedor de IA",
+            "Chave API",
+            "Personalidade",
+            ".md",
+            "Ollama",
+            "Gemini",
+            "Antigravity",
+            "áudio",
+            "transcrição",
+            "whisper",
+            "ffmpeg",
+            "pesquisa",
+            "web",
+            "link",
+            "slash",
+            "comandos",
+            "auto-resposta",
+            "rascunho automático",
+            "pausa",
+            "cooldown",
+            "limite",
+            "Pesquisa web e Auto-resposta",
+            "Pesquisa na web",
+            "Pausar respostas automáticas",
+            "Espera entre respostas automáticas",
+            "Limite de respostas por hora",
+            "Sincronizar regras com o painel",
+        ] {
+            let found = sections(&app)
+                .into_iter()
+                .any(|section| !section.visible(&Filter::new(query)).1.is_empty());
+            assert!(found, "the search for {query:?} finds the AI block");
+        }
     }
 }

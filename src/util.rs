@@ -859,11 +859,11 @@ fn plain_disc(size: usize) -> Vec<u8> {
 pub fn tray_template_rgba(size: usize) -> Vec<u8> {
     // The flat mark at every size: a template has no room for shading.
     let mut rgba = render_mark(SMALL_MARK, size).unwrap_or_else(|| plain_disc(size));
-    // The disc's green against the ink's says how much of a pixel is disc.
-    const INK: f32 = 14.0;
-    const DISC: f32 = 168.0;
+    // The disc is green (#00a884, red 0) and the bubble is white (red 255),
+    // so the red channel says how much of a pixel is bubble. The old green
+    // channel saturated on both and left a solid disc.
     for pixel in rgba.as_chunks_mut::<4>().0 {
-        let disc = ((f32::from(pixel[1]) - INK) / (DISC - INK)).clamp(0.0, 1.0);
+        let disc = 1.0 - (f32::from(pixel[0]) / 255.0);
         pixel[3] = (f32::from(pixel[3]) * disc).round() as u8;
         pixel[0] = 0;
         pixel[1] = 0;
@@ -1566,6 +1566,12 @@ mod tests {
             (x - 4..x + 4).any(|column| pixel(column, y) == 0),
             "a hole inside the disc"
         );
+        assert_eq!(pixel(27, 5), 255, "the badge disc is solid over the mark");
+        assert_eq!(
+            template[(5 * size + 27) * 4..(5 * size + 27) * 4 + 3],
+            [0, 0, 0],
+            "the badge is drawn in the template's own ink"
+        );
         for size in [16, 22, 36, 64] {
             assert_eq!(tray_icons(12).0(size).len(), size * size * 4);
             assert_eq!(tray_icons(12).1(size).len(), size * size * 4);
@@ -1580,8 +1586,11 @@ mod tests {
         assert_eq!(alpha(0, 0), 0);
         assert_eq!(alpha(32, 32), 255, "inside the bubble is disc");
         assert_eq!(alpha(32, 4), 255, "so is the rim above it");
-        let outline = (0..32).map(|y| alpha(32, y)).min().unwrap();
+        // The bubble's top edge crosses x=32 near y=15; only the disc's
+        // outline is cut out, so start below the disc's own rim.
+        let outline = (5..32).map(|y| alpha(32, y)).min().unwrap();
         assert!(outline < 40, "the outline is cut out: {outline}");
+        assert!(alpha(32, 15) < 40, "the bubble's top edge is cut out");
         assert!(
             template
                 .as_chunks::<4>()

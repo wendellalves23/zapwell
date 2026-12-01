@@ -426,6 +426,127 @@ fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
     ])
 }
 
+/// Whether a group's rule keeps the assistant out of that group however its
+/// mode is set.
+fn auto_reply_group_blocked(chat: &Chat, rule: crate::settings::ChatAutoReplyRule) -> bool {
+    chat.is_group() && rule.is_active() && !rule.allow_group
+}
+
+/// The chat's auto-reply mode as the header names it, `Pausado` while the
+/// account holds every answer, or `Grupo bloqueado` where a group never let
+/// the assistant answer.
+fn auto_reply_label(app: &App, chat: &Chat, rule: crate::settings::ChatAutoReplyRule) -> String {
+    if auto_reply_group_blocked(chat, rule) {
+        crate::i18n::gettext(app.locale, "Grupo bloqueado").into_owned()
+    } else if app.settings.ai.auto_reply_paused && rule.is_active() {
+        crate::i18n::gettext(app.locale, "Pausado").into_owned()
+    } else {
+        crate::i18n::gettext(app.locale, rule.mode.short_label()).into_owned()
+    }
+}
+
+/// Whether the pause, rather than the chat's own mode, decides the chip's dot.
+fn auto_reply_paused(app: &App, rule: crate::settings::ChatAutoReplyRule) -> bool {
+    app.settings.ai.auto_reply_paused && rule.is_active()
+}
+
+/// The dot the header's chip wears: the pause over the chat's own mode, and
+/// none at all where a group blocks the assistant, so nothing looks lit.
+fn auto_reply_dot(
+    app: &App,
+    chat: &Chat,
+    rule: crate::settings::ChatAutoReplyRule,
+    palette: &Palette,
+) -> Option<Color32> {
+    if auto_reply_group_blocked(chat, rule) {
+        None
+    } else if auto_reply_paused(app, rule) {
+        Some(palette.danger)
+    } else if rule.mode.is_active() {
+        Some(palette.accent)
+    } else {
+        None
+    }
+}
+
+/// The pause or resume entry every auto-reply menu carries.
+fn auto_reply_pause_label(app: &App) -> String {
+    if app.settings.ai.auto_reply_paused {
+        crate::i18n::gettext(app.locale, "Retomar todas as auto-respostas").into_owned()
+    } else {
+        crate::i18n::gettext(app.locale, "Pausar todas as auto-respostas").into_owned()
+    }
+}
+
+/// The modes, the group permission and the account pause of one chat's
+/// automatic answers, as a menu.
+fn auto_reply_rows(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chat: &Chat,
+    rule: crate::settings::ChatAutoReplyRule,
+) {
+    use crate::settings::ChatAutoReplyMode;
+    let palette = app.palette;
+    for mode in ChatAutoReplyMode::ALL {
+        let chosen = rule.mode == mode;
+        let label = crate::i18n::gettext(app.locale, mode.label());
+        if widgets::menu_item(ui, &palette, chosen.then_some(Icon::Check), &label) {
+            app.actions.push(Action::SetChatAutoReply {
+                chat: chat.id.clone(),
+                mode,
+                allow_group: rule.allow_group,
+            });
+        }
+    }
+    if chat.is_group() {
+        widgets::menu_separator(ui, &palette);
+        if widgets::menu_item(
+            ui,
+            &palette,
+            rule.allow_group.then_some(Icon::Check),
+            &crate::i18n::gettext(app.locale, "Permitir neste grupo"),
+        ) {
+            app.actions.push(Action::SetChatAutoReply {
+                chat: chat.id.clone(),
+                mode: rule.mode,
+                allow_group: !rule.allow_group,
+            });
+        }
+    }
+    widgets::menu_separator(ui, &palette);
+    let paused = app.settings.ai.auto_reply_paused;
+    if widgets::menu_item(
+        ui,
+        &palette,
+        Some(if paused { Icon::Play } else { Icon::Pause }),
+        &auto_reply_pause_label(app),
+    ) {
+        app.actions.push(Action::ToggleAutoReplyPaused);
+    }
+}
+
+/// The chat header's compact auto-reply chip and the menu it opens.
+fn auto_reply_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, button: &egui::Response) {
+    use crate::settings::ChatAutoReplyMode;
+    let palette = app.palette;
+    let rule = app.chat_auto_reply_rule(&chat.id);
+    let mut labels: Vec<String> = ChatAutoReplyMode::ALL
+        .iter()
+        .map(|mode| crate::i18n::gettext(app.locale, mode.label()).into_owned())
+        .collect();
+    if chat.is_group() {
+        labels.push(crate::i18n::gettext(app.locale, "Permitir neste grupo").into_owned());
+    }
+    labels.push(auto_reply_pause_label(app));
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let width = widgets::menu_width(ui, &labels, true);
+    egui::Popup::menu(button)
+        .width(width)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| auto_reply_rows(app, ui, chat, rule));
+}
+
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
     let palette = app.palette;
     let title = app.chat_title(chat);
@@ -482,16 +603,25 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     0.0
                 };
                 let extra = room.right + caption_gap(room.right);
-                let buttons = if narrow { 3.0 } else { 2.0 } + call_buttons;
+                // The auto-reply chip carries a word rather than an icon, so
+                // the fold measures it as two buttons. A call in progress
+                // keeps its buttons on the bar, and the chip out of it.
+                let auto_reply = app.settings.ai.enabled && !call_here;
+                let auto_reply_buttons = if auto_reply { 2.0 } else { 0.0 };
+                let buttons = if narrow { 3.0 } else { 2.0 } + call_buttons + auto_reply_buttons;
                 // In a narrow pane, or on vibrant glass, which takes more room,
                 // Search and the call buttons go into More rather than push
                 // the name under them.
                 let folded = !header_fits(ui.available_width(), buttons, extra, palette.vibrant())
                     && !call_here;
-                let (buttons, call_buttons) = if folded {
-                    (buttons - call_buttons - 1.0, 0.0)
+                let (buttons, call_buttons, auto_reply) = if folded {
+                    (
+                        buttons - call_buttons - 1.0 - auto_reply_buttons,
+                        0.0,
+                        false,
+                    )
                 } else {
-                    (buttons, call_buttons)
+                    (buttons, call_buttons, auto_reply)
                 };
                 let right_controls = controls_width(buttons, palette.vibrant()) + extra;
                 // On a vibrant window the name and the buttons sit on glass
@@ -673,6 +803,40 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         ui.painter()
                             .set(more_glass, glass_button(&palette, more.rect));
                     }
+                    // The chat's automatic answers, beside More: the mode in
+                    // a word, the account's pause over it, and a dot when the
+                    // assistant answers here.
+                    if auto_reply {
+                        if palette.vibrant() {
+                            ui.add_space(BUTTON_GAP);
+                        } else {
+                            ui.add_space(4.0);
+                        }
+                        let rule = app.chat_auto_reply_rule(&chat.id);
+                        let paused = auto_reply_paused(app, rule);
+                        let blocked = auto_reply_group_blocked(chat, rule);
+                        let dot = auto_reply_dot(app, chat, rule, &palette);
+                        // A group the rule never allowed says so, rather than
+                        // looking like a chat the assistant answers.
+                        let hover = if blocked {
+                            crate::i18n::gettext(
+                                app.locale,
+                                "Marque \"Permitir neste grupo\" para o assistente responder aqui",
+                            )
+                        } else {
+                            crate::i18n::gettext(app.locale, "Auto-resposta neste chat")
+                        };
+                        let chip = widgets::dotted_chip(
+                            ui,
+                            &palette,
+                            dot,
+                            &auto_reply_label(app, chat, rule),
+                            0,
+                            rule.is_active() && !paused && !blocked,
+                        )
+                        .on_hover_text(hover);
+                        auto_reply_menu(app, ui, chat, &chip);
+                    }
                     let info_label = crate::i18n::gettext(app.locale, "Info");
                     let pin_label = if chat.pinned {
                         crate::i18n::gettext(app.locale, "Unpin")
@@ -691,25 +855,30 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     let search_label = crate::i18n::gettext(app.locale, "Search messages");
                     let voice_call_label = crate::i18n::gettext(app.locale, "Voice call");
                     let video_call_label = crate::i18n::gettext(app.locale, "Video call");
-                    let width = widgets::menu_width(
-                        ui,
-                        &[
-                            search_label.as_ref(),
-                            voice_call_label.as_ref(),
-                            video_call_label.as_ref(),
-                            info_label.as_ref(),
-                            select_messages_label.as_ref(),
-                            pin_label.as_ref(),
-                            archive_label.as_ref(),
-                            clear_label.as_ref(),
-                            export_label.as_ref(),
-                            leave_label.as_ref(),
-                            copy_number_label.as_ref(),
-                            close_label.as_ref(),
-                            &super::blocking::label(app, &chat.id),
-                        ],
-                        true,
-                    );
+                    let auto_reply_menu_label = crate::i18n::gettext(app.locale, "Auto-resposta");
+                    // Folded, the chip has no room on the bar and its choices
+                    // move into this menu; only then is its label measured.
+                    let folded_auto_reply = folded && app.settings.ai.enabled;
+                    let blocking_label = super::blocking::label(app, &chat.id);
+                    let mut labels: Vec<&str> = vec![
+                        search_label.as_ref(),
+                        voice_call_label.as_ref(),
+                        video_call_label.as_ref(),
+                        info_label.as_ref(),
+                        select_messages_label.as_ref(),
+                        pin_label.as_ref(),
+                        archive_label.as_ref(),
+                        clear_label.as_ref(),
+                        export_label.as_ref(),
+                        leave_label.as_ref(),
+                        copy_number_label.as_ref(),
+                        close_label.as_ref(),
+                        blocking_label.as_ref(),
+                    ];
+                    if folded_auto_reply {
+                        labels.push(auto_reply_menu_label.as_ref());
+                    }
+                    let width = widgets::menu_width(ui, &labels, true);
                     // Demo/test: hold this menu open for a screenshot.
                     #[cfg(any(test, feature = "demo"))]
                     if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
@@ -785,6 +954,34 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             ) {
                                 app.actions
                                     .push(Action::SetArchived(chat.id.clone(), !chat.archived));
+                            }
+                            // Folded, the chip has no room on the bar, so the
+                            // same choices live here.
+                            if folded_auto_reply {
+                                use crate::settings::ChatAutoReplyMode;
+                                let rule = app.chat_auto_reply_rule(&chat.id);
+                                let mut items: Vec<String> = ChatAutoReplyMode::ALL
+                                    .iter()
+                                    .map(|mode| {
+                                        crate::i18n::gettext(app.locale, mode.label()).into_owned()
+                                    })
+                                    .collect();
+                                if chat.is_group() {
+                                    items.push(
+                                        crate::i18n::gettext(app.locale, "Permitir neste grupo")
+                                            .into_owned(),
+                                    );
+                                }
+                                items.push(auto_reply_pause_label(app));
+                                let items: Vec<&str> = items.iter().map(String::as_str).collect();
+                                let _ = widgets::submenu(
+                                    ui,
+                                    &palette,
+                                    Icon::Sparkles,
+                                    auto_reply_menu_label.as_ref(),
+                                    &items,
+                                    |ui| auto_reply_rows(app, ui, chat, rule),
+                                );
                             }
                             if widgets::menu_item_enabled(
                                 ui,
@@ -1120,6 +1317,52 @@ fn active_emoji(text: &str, start: Option<usize>, cursor: usize) -> Option<(usiz
         .chars()
         .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-' | '+'))
         .then_some((end, query))
+}
+
+/// Active `/` command query from its slash through the current text cursor.
+///
+/// The slash must begin the composer or a line of indentation, and the caret
+/// must end the word, so a path, a link and a slash inside a sentence never
+/// open the list. The query stops at anything a command name cannot hold.
+fn active_slash(text: &str, start: Option<usize>, cursor: usize) -> Option<(usize, &str)> {
+    let start = start?;
+    let after = start.checked_add(1)?;
+    if text.get(start..after) != Some("/") {
+        return None;
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    if !text[line_start..start].chars().all(char::is_whitespace) {
+        return None;
+    }
+    let end = text
+        .char_indices()
+        .nth(cursor)
+        .map_or(text.len(), |(at, _)| at);
+    let query = text.get(after..end)?;
+    if !query
+        .chars()
+        .all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        return None;
+    }
+    if text[end..]
+        .chars()
+        .next()
+        .is_some_and(|character| !character.is_whitespace())
+    {
+        return None;
+    }
+    Some((end, query))
+}
+
+/// The byte where a `/` command being typed at `cursor` (in characters)
+/// starts, when the composer holds one.
+fn typed_slash(text: &str, cursor: usize) -> Option<usize> {
+    let byte = text
+        .char_indices()
+        .nth(cursor)
+        .map_or(text.len(), |(at, _)| at);
+    crate::ai::slash::detect_trigger(text, byte).map(|trigger| trigger.start)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1525,6 +1768,257 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
     }
 }
 
+/// How many `/` commands the popup shows before it scrolls.
+const SLASH_ROWS: usize = 5;
+/// The tallest the `/` command list grows before it scrolls.
+const SLASH_LIST_HEIGHT: f32 = 240.0;
+/// A `/` command's row: the name over its one-line description.
+const SLASH_ROW: f32 = 44.0;
+/// The widest the `/` list grows, however wide the composer is.
+const SLASH_MAX_WIDTH: f32 = 520.0;
+
+/// The tag a `/` command's row carries when what it needs is switched off.
+fn slash_badge(ui: &egui::Ui, color: Color32, right: f32, top: f32, label: &str) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::regular(10.0), color);
+    let size = galley.size() + vec2(10.0, 4.0);
+    let rect = Rect::from_min_size(pos2(right - size.x, top), size);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(4), color.gamma_multiply(0.16));
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, color);
+    size.x + 6.0
+}
+
+/// The `/` commands above the composer, in T3 Code's style. The field keeps
+/// focus, so typing narrows the list and the keys move within it.
+fn slash_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
+    // An edit and a staged attachment own the field: the `/` list stays out
+    // of both, as the send path already keeps a command line from running
+    // there, and it takes no key with it.
+    if !app.settings.ai.enabled || app.editing.is_some() || !app.pending.is_empty() {
+        app.slash_start = None;
+        app.slash_index = 0;
+        return;
+    }
+    let cursor = egui::TextEdit::load_state(ui.ctx(), field)
+        .and_then(|state| state.cursor.char_range())
+        .map(|range| range.primary.index.0)
+        .unwrap_or_else(|| app.composer.chars().count());
+    let Some((end, query)) = active_slash(&app.composer, app.slash_start, cursor) else {
+        app.slash_start = None;
+        app.slash_index = 0;
+        return;
+    };
+    let start = app.slash_start.expect("checked above");
+    let candidates = crate::ai::slash::filter_commands(query);
+    if candidates.is_empty() {
+        // Nothing matches, so there is no list: Tab belongs to the field
+        // again rather than staying pinned inside a closed popup.
+        app.slash_start = None;
+        app.slash_index = 0;
+        return;
+    }
+    app.slash_index = app.slash_index.min(candidates.len() - 1);
+    // The field keeps focus while the list shows; keys pressed elsewhere
+    // (the message list, a menu) are not the list's.
+    let focused = ui.memory(|memory| memory.has_focus(field));
+    let down = focused && take_plain_key(ui, Key::ArrowDown);
+    let up = focused && take_plain_key(ui, Key::ArrowUp);
+    if down {
+        app.slash_index = (app.slash_index + 1) % candidates.len();
+    }
+    if up {
+        app.slash_index = (app.slash_index + candidates.len() - 1) % candidates.len();
+    }
+    let tab = focused && take_plain_key(ui, Key::Tab);
+    let enter = focused && take_plain_key(ui, Key::Enter);
+    let mut picked = tab.then(|| candidates[app.slash_index]);
+    let mut run = enter.then(|| candidates[app.slash_index]);
+    let palette = app.palette;
+    let locale = app.locale;
+    let ai_ready = app.ai_ready();
+    let web_enabled = app.settings.ai.web_search_enabled;
+    let pointer_moved = ui.input(|input| input.pointer.is_moving());
+    let offset_id = egui::Id::unique("slash-commands-offset");
+
+    let list = widgets::raised(ui, &palette, suggestion_frame(&palette), |ui| {
+        // Wide composers get a readable column, not a full-width banner.
+        ui.set_max_width(ui.available_width().min(SLASH_MAX_WIDTH));
+        ui.horizontal(|ui| {
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "Comandos IA"),
+                theme::semibold(12.0),
+                palette.text,
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                theme::text(
+                    ui,
+                    "↑↓ · Tab · Enter · Esc",
+                    theme::regular(10.5),
+                    palette.dim,
+                );
+            });
+        });
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let row_height = SLASH_ROW;
+        let visible = candidates.len().min(SLASH_ROWS);
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt("slash-commands")
+            .max_height(SLASH_LIST_HEIGHT)
+            .auto_shrink([false, true]);
+        if down || up {
+            let offset = ui
+                .data(|data| data.get_temp::<f32>(offset_id))
+                .unwrap_or(0.0);
+            area = area.vertical_scroll_offset(reveal_row(
+                app.slash_index,
+                visible,
+                row_height,
+                offset,
+            ));
+        }
+        let output = area.show_rows(ui, row_height, candidates.len(), |ui, range| {
+            for index in range {
+                let command = candidates[index];
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+                let selected = index == app.slash_index;
+                if selected {
+                    ui.painter()
+                        .rect_filled(rect, SUGGESTION_ROW_RADIUS, palette.surface_hover);
+                    let bar = Rect::from_min_size(
+                        pos2(rect.left() + 2.0, rect.top() + 6.0),
+                        vec2(2.0, row_height - 12.0),
+                    );
+                    ui.painter()
+                        .rect_filled(bar, CornerRadius::same(1), palette.accent);
+                }
+                let text_x = rect.left() + 12.0;
+                let top = rect.top() + 7.0;
+                let description = crate::i18n::gettext(locale, command.description);
+                let web_command = matches!(command.name, "pesquisa" | "link");
+                let badge = if !ai_ready {
+                    Some((
+                        crate::i18n::gettext(locale, "IA indisponível").into_owned(),
+                        palette.danger,
+                    ))
+                } else if web_command && !web_enabled {
+                    Some((
+                        crate::i18n::gettext(locale, "Web desligada").into_owned(),
+                        palette.secondary,
+                    ))
+                } else {
+                    None
+                };
+                let badge_width = match &badge {
+                    Some((label, color)) => slash_badge(ui, *color, rect.right() - 8.0, top, label),
+                    None => 0.0,
+                };
+                let content_right = rect.right() - 8.0 - badge_width;
+                let name_text = format!("/{}", command.name);
+                let name = widgets::line(
+                    ui,
+                    &name_text,
+                    theme::medium(13.0),
+                    if selected {
+                        palette.accent
+                    } else {
+                        palette.text
+                    },
+                    (content_right - text_x).max(0.0),
+                    1,
+                );
+                name.paint(ui, pos2(text_x, top), palette.text);
+                let args = command
+                    .usage
+                    .strip_prefix(&name_text)
+                    .map(str::trim)
+                    .unwrap_or_default();
+                let hint_x = text_x + name.size().x + 6.0;
+                if !args.is_empty() && hint_x < content_right {
+                    let hint = widgets::line(
+                        ui,
+                        args,
+                        theme::regular(11.5),
+                        palette.secondary,
+                        content_right - hint_x,
+                        1,
+                    );
+                    hint.paint(
+                        ui,
+                        pos2(hint_x, top + (name.size().y - hint.size().y).max(0.0)),
+                        palette.secondary,
+                    );
+                }
+                let line = widgets::line(
+                    ui,
+                    &description,
+                    theme::regular(11.5),
+                    palette.secondary,
+                    (rect.right() - 8.0 - text_x).max(0.0),
+                    1,
+                );
+                line.paint(
+                    ui,
+                    pos2(text_x, top + name.size().y + 2.0),
+                    palette.secondary,
+                );
+                let spoken = match &badge {
+                    Some((label, _)) => {
+                        format!("{} {} — {label}", command.usage, description)
+                    }
+                    None => format!("{} {}", command.usage, description),
+                };
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::Button,
+                        ui.is_enabled(),
+                        selected,
+                        &spoken,
+                    )
+                });
+                // Only a moving pointer takes the choice: one resting over
+                // the list would take it back from the keys.
+                if response.hovered() && pointer_moved {
+                    app.slash_index = index;
+                }
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    picked = Some(command);
+                }
+            }
+        });
+        ui.data_mut(|data| data.insert_temp(offset_id, output.state.clamped_offset().y));
+    });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(suggestion_list_id(), list.response.rect));
+    strip_gap(ui);
+    if let Some(command) = run.take() {
+        if command.takes_argument() {
+            // The person types the argument next, in the field.
+            picked = Some(command);
+        } else {
+            app.actions
+                .push(Action::RunSlashCommand(format!("/{}", command.name)));
+            app.composer.clear();
+            app.clear_composer_popups();
+            app.focus_composer = true;
+        }
+    }
+    if let Some(command) = picked {
+        app.actions.push(Action::InsertSlashCompletion {
+            start,
+            end,
+            text: crate::ai::slash::completion_text(command),
+        });
+    }
+}
+
 /// Review only while the composer can send its staged files.
 fn reviewing_attachments(app: &App, chat: &Chat) -> bool {
     !app.pending.is_empty()
@@ -1704,9 +2198,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             }
             emoji_suggestions(app, ui, id);
             mention_picker(app, ui, chat, id);
+            slash_suggestions(app, ui, id);
             // `consume_key(NONE, Enter)` also matches Shift+Enter. Check the
             // event modifiers directly. An active suggestion list consumes
             // plain Enter first when it has a selection.
+            let mut run_command = None;
             let send_key = has_focus
                 && ui.input_mut(|input| {
                     let mut sent = false;
@@ -1724,11 +2220,43 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                             } if !modifiers.shift && !modifiers.alt
                                 && (if enter_sends { !modifiers.command && !modifiers.ctrl } else { modifiers.command })
                         );
+                        // Enter without Shift runs a `/` command line even
+                        // where it would otherwise start a new line: the line
+                        // is the command, and Ctrl+Enter still sends text that
+                        // names no command.
+                        let plain_enter = matches!(
+                            event,
+                            egui::Event::Key {
+                                key: Key::Enter,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if !modifiers.shift && !modifiers.alt
+                                && !modifiers.command && !modifiers.ctrl
+                        );
+                        // A line that names one of the `/` commands runs it
+                        // instead of sending the text, as the popup does.
+                        if (is_send || plain_enter)
+                            && app.editing.is_none()
+                            && app.pending.is_empty()
+                            && crate::ai::slash::parse_invocation(&app.composer).is_some()
+                        {
+                            run_command = Some(app.composer.trim().to_owned());
+                            return false;
+                        }
                         sent |= is_send;
                         !is_send
                     });
                     sent
                 });
+            if let Some(text) = run_command {
+                // The command line was the message, not a message: the field
+                // is ready for the next one before the worker answers.
+                app.composer.clear();
+                app.clear_composer_popups();
+                app.actions.push(Action::RunSlashCommand(text));
+                app.focus_composer = true;
+            }
             let mut send_click = review_send.unwrap_or(false);
             let line_height = ui
                 .painter()
@@ -2070,6 +2598,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         app.emoji_start = Some(at);
                                         app.emoji_selected = 0;
                                         app.mention_start = None;
+                                        app.slash_start = None;
                                     } else if typed_at
                                         && chat.is_group()
                                         && !chat.participants.is_empty()
@@ -2082,6 +2611,14 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         app.emoji_start = None;
                                         app.mention_start = Some(at);
                                         app.mention_selected = 0;
+                                        app.slash_start = None;
+                                    } else if let Some(at) = typed_slash(&app.composer, cursor) {
+                                        // The list closes the emoji and
+                                        // mention ones, and they close it.
+                                        app.emoji_start = None;
+                                        app.mention_start = None;
+                                        app.slash_start = Some(at);
+                                        app.slash_index = 0;
                                     } else if app.emoji_start.is_some() {
                                         app.emoji_selected = 0;
                                     }
@@ -2100,6 +2637,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         .is_none()
                                 {
                                     app.mention_start = None;
+                                }
+                                if app.slash_start.is_some()
+                                    && active_slash(&app.composer, app.slash_start, cursor)
+                                        .is_none()
+                                {
+                                    app.slash_start = None;
+                                    app.slash_index = 0;
                                 }
                                 // The composer waits for the image preview to
                                 // close before taking focus back.
@@ -2757,6 +3301,11 @@ struct View<'a> {
     copy_rows: Option<&'a std::sync::Mutex<Vec<crate::transcript::Row>>>,
     /// How far this chat's downloading attachments have got, by message.
     download_progress: Option<&'a HashMap<String, u8>>,
+    /// What this account already knows of each voice message's transcript,
+    /// by chat and message id.
+    ai_transcripts: &'a HashMap<(ChatId, String), crate::ai::audio::AiTranscriptState>,
+    /// Whether this account may transcribe a voice message and read its text.
+    ai_audio_enabled: bool,
 }
 
 /// How far `message`'s attachment download has got, once the worker has said.
@@ -3225,6 +3774,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
             .then_some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
+        ai_transcripts: &app.account().ai_transcripts,
+        ai_audio_enabled: app.ai_audio_enabled(),
     };
     let mut actions = Vec::new();
     let mut anchored = false;
@@ -7432,6 +7983,8 @@ pub(crate) fn list_menu(
         starred: marks.starred.then_some(&stars),
         pins: app.pins.get(&message.chat),
         pin_notices: &[],
+        ai_transcripts: &app.account().ai_transcripts,
+        ai_audio_enabled: app.ai_audio_enabled(),
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
@@ -11967,6 +12520,8 @@ fn voice_player(
             message: message.id.clone(),
         });
     }
+    // The voice message as text, under its player, like a caption.
+    audio_transcript(ui, view, message, width, actions);
     // The time and ticks share the duration's line, as on the phone. A long
     // error leaves them no room, so they keep a line of their own.
     let right = row.response.rect.right();
@@ -11978,6 +12533,142 @@ fn voice_player(
                 pos2(right, duration.center().y + 7.5),
             )
         })
+}
+
+/// What is said in a voice message, under its player: the transcript once it
+/// is ready, how far the transcription has got, or the button that asks for
+/// it. Only the button needs transcription to be available.
+fn audio_transcript(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    width: f32,
+    actions: &mut Vec<Action>,
+) {
+    use crate::ai::audio::AiTranscriptState;
+    use crate::i18n::gettext;
+    let state = view
+        .ai_transcripts
+        .get(&(view.chat.id.clone(), message.id.clone()));
+    // A transcript already made stays readable even after transcription is
+    // turned off. Without one, there is no button to offer then.
+    if state.is_none() && !view.ai_audio_enabled {
+        return;
+    }
+    let palette = view.palette;
+    let ask = |force: bool| Action::TranscribeAudio {
+        chat: view.chat.id.clone(),
+        message: message.id.clone(),
+        force,
+    };
+    let width = width.max(0.0);
+    ui.add_space(6.0);
+    // Every line stays inside the player's width: a narrow bubble wraps a
+    // long action under its status instead of pushing the bubble wider.
+    ui.scope(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+        ui.painter().hline(
+            rule.x_range(),
+            rule.center().y,
+            Stroke::new(1.0, palette.secondary.gamma_multiply(0.18)),
+        );
+        ui.add_space(3.0);
+        match state {
+            Some(AiTranscriptState::Ready { text, .. }) => {
+                theme::paragraph(ui, text.clone(), theme::regular(12.5), palette.text);
+                // A transcript already made stays readable with transcription
+                // off, but nothing here may ask for it again then.
+                if view.ai_audio_enabled
+                    && theme::link(
+                        ui,
+                        gettext(view.locale, "Transcrever de novo"),
+                        theme::medium(11.5),
+                        palette.accent,
+                    )
+                    .clicked()
+                {
+                    actions.push(ask(true));
+                }
+            }
+            Some(AiTranscriptState::Pending { .. }) => {
+                // Waiting on a download or a request slot, with the spinner
+                // the rest of the app uses for work in progress.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 3.0);
+                    theme::spinner(ui, 12.0, palette.accent);
+                    theme::paragraph(
+                        ui,
+                        gettext(view.locale, "Transcrevendo áudio…"),
+                        theme::regular(12.0),
+                        palette.secondary,
+                    );
+                });
+            }
+            Some(AiTranscriptState::InProgress { .. }) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 3.0);
+                    theme::text(
+                        ui,
+                        gettext(view.locale, "Transcrição em andamento…"),
+                        theme::regular(12.0),
+                        palette.secondary,
+                    );
+                    if view.ai_audio_enabled
+                        && theme::link(
+                            ui,
+                            gettext(view.locale, "Atualizar"),
+                            theme::medium(11.5),
+                            palette.accent,
+                        )
+                        .clicked()
+                    {
+                        // Asks the provider again, keeping the cached copy.
+                        actions.push(ask(false));
+                    }
+                });
+            }
+            Some(AiTranscriptState::Failed(error)) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 3.0);
+                    let note = theme::text(
+                        ui,
+                        format!(
+                            "{}{error}",
+                            gettext(view.locale, "Não foi possível transcrever: ")
+                        ),
+                        theme::regular(12.0),
+                        palette.secondary,
+                    );
+                    note.on_hover_text(error);
+                    if view.ai_audio_enabled
+                        && theme::link(
+                            ui,
+                            gettext(view.locale, "Tentar novamente"),
+                            theme::medium(11.5),
+                            palette.accent,
+                        )
+                        .clicked()
+                    {
+                        actions.push(ask(true));
+                    }
+                });
+            }
+            None => {
+                if theme::link(
+                    ui,
+                    gettext(view.locale, "Transcrever"),
+                    theme::medium(12.0),
+                    palette.accent,
+                )
+                .clicked()
+                {
+                    actions.push(ask(false));
+                }
+            }
+        }
+    });
 }
 
 /// Voice-recording controls and live waveform.
@@ -13824,6 +14515,8 @@ END:VCARD"
             starred: None,
             pins: None,
             pin_notices: &[],
+            ai_transcripts: &app.account().ai_transcripts,
+            ai_audio_enabled: app.ai_audio_enabled(),
         };
         check(&view);
     }
@@ -14105,6 +14798,230 @@ END:VCARD"
         assert_eq!(active_emoji("hello :gri ", Some(6), 11), None);
         assert_eq!(active_emoji("hello :gri!", Some(6), 11), None);
         assert_eq!(active_emoji("hello gri", Some(6), 9), None);
+    }
+
+    #[test]
+    fn slash_query_runs_from_a_line_start_to_the_cursor() {
+        assert_eq!(active_slash("/pes", Some(0), 4), Some((4, "pes")));
+        assert_eq!(active_slash("oi\n  /pes", Some(5), 9), Some((9, "pes")));
+        assert_eq!(active_slash("oi /pes", Some(3), 7), None);
+        assert_eq!(active_slash("/pes ", Some(0), 5), None);
+        assert_eq!(active_slash("/usr/bin", Some(0), 8), None);
+        assert_eq!(active_slash("http://x", Some(5), 8), None);
+        assert_eq!(active_slash("oi", Some(0), 2), None);
+        assert_eq!(active_slash("/pes", Some(99), 4), None);
+    }
+
+    #[test]
+    fn typed_slash_only_opens_at_a_line_start() {
+        assert_eq!(typed_slash("/", 1), Some(0));
+        assert_eq!(typed_slash("oi /", 4), None);
+        assert_eq!(typed_slash("http://", 7), None);
+        assert_eq!(typed_slash("oi\n/p", 5), Some(3));
+    }
+
+    fn slash_key(key: Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// Draws the `/` list alone in a frame, with the composer field focused and
+    /// `events` as this frame's keys.
+    fn run_slash_popup(app: &mut App, events: Vec<egui::Event>) {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let field = egui::Id::unique("composer-text");
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.memory_mut(|memory| memory.request_focus(field));
+                slash_suggestions(app, ui, field);
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    fn slash_app() -> (App, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        app.settings.ai.enabled = true;
+        app.composer = "/".into();
+        app.slash_start = Some(0);
+        app.slash_index = 0;
+        app.actions.clear();
+        (app, directory)
+    }
+
+    #[test]
+    fn the_slash_list_steps_with_the_arrows_and_tab_completes() {
+        let (mut app, _directory) = slash_app();
+
+        run_slash_popup(&mut app, vec![slash_key(Key::ArrowDown)]);
+        assert_eq!(app.slash_index, 1);
+        run_slash_popup(&mut app, vec![slash_key(Key::ArrowDown)]);
+        assert_eq!(app.slash_index, 2);
+        run_slash_popup(&mut app, vec![slash_key(Key::ArrowUp)]);
+        assert_eq!(app.slash_index, 1);
+
+        // Up from the first wraps to the last command, as the mention list
+        // does.
+        app.slash_index = 0;
+        run_slash_popup(&mut app, vec![slash_key(Key::ArrowUp)]);
+        assert_eq!(app.slash_index, 9);
+
+        // Tab completes the highlighted command in place of the typed slash.
+        app.actions.clear();
+        run_slash_popup(&mut app, vec![slash_key(Key::Tab)]);
+        assert!(
+            matches!(
+                app.actions.as_slice(),
+                [Action::InsertSlashCompletion { start: 0, end: 1, text }]
+                    if text == "/persona "
+            ),
+            "{:?}",
+            app.actions
+        );
+    }
+
+    #[test]
+    fn enter_runs_an_argumentless_command_instead_of_sending_text() {
+        let (mut app, _directory) = slash_app();
+        app.composer = "/audio".into();
+        app.actions.clear();
+
+        run_slash_popup(&mut app, vec![slash_key(Key::Enter)]);
+        assert!(app.composer.is_empty(), "{}", app.composer);
+        assert!(app.slash_start.is_none());
+        assert!(
+            matches!(
+                app.actions.as_slice(),
+                [Action::RunSlashCommand(text)] if text == "/audio"
+            ),
+            "{:?}",
+            app.actions
+        );
+
+        // A command that reads an argument only completes the name, leaving
+        // the person to type it.
+        app.composer = "/traduzir".into();
+        app.slash_start = Some(0);
+        app.slash_index = 0;
+        app.actions.clear();
+        run_slash_popup(&mut app, vec![slash_key(Key::Enter)]);
+        assert_eq!(app.composer, "/traduzir");
+        assert!(
+            matches!(
+                app.actions.as_slice(),
+                [Action::InsertSlashCompletion { start: 0, end: 9, text }]
+                    if text == "/traduzir "
+            ),
+            "{:?}",
+            app.actions
+        );
+    }
+
+    #[test]
+    fn the_slash_list_stays_out_of_an_edit_and_a_staged_attachment() {
+        let (mut app, _directory) = slash_app();
+        app.composer = "/audio".into();
+        app.editing = Some("m1".into());
+        app.actions.clear();
+
+        // Enter belongs to the edit, not to a command: the popup neither
+        // opens nor takes the key, and nothing clears the text.
+        run_slash_popup(&mut app, vec![slash_key(Key::Enter)]);
+        assert_eq!(app.composer, "/audio");
+        assert_eq!(app.editing.as_deref(), Some("m1"));
+        assert!(app.slash_start.is_none());
+        assert!(app.actions.is_empty(), "{:?}", app.actions);
+
+        // A staged attachment owns the field the same way.
+        app.editing = None;
+        app.pending.push(crate::app::Staged {
+            id: 1,
+            item: crate::app::Pending::Document(std::path::PathBuf::from("/nonexistent")),
+            preview: None,
+        });
+        app.composer = "/audio".into();
+        app.slash_start = Some(0);
+        run_slash_popup(&mut app, vec![slash_key(Key::Enter)]);
+        assert_eq!(app.composer, "/audio");
+        assert!(app.slash_start.is_none());
+        assert!(app.actions.is_empty(), "{:?}", app.actions);
+    }
+
+    #[test]
+    fn escape_closes_the_slash_list_and_leaves_the_chat_open() {
+        let (mut app, _directory) = slash_app();
+        app.slash_index = 3;
+
+        // The list itself leaves Escape to the window's key chain.
+        run_slash_popup(&mut app, vec![slash_key(Key::Escape)]);
+        assert!(app.slash_start.is_some());
+
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0))),
+                events: vec![slash_key(Key::Escape)],
+                ..Default::default()
+            },
+            |ui| crate::ui::keys::handle(&mut app, ui.ctx()),
+        );
+        output.textures_delta.clear();
+        assert!(app.slash_start.is_none());
+        assert_eq!(app.slash_index, 0);
+        // The Escape belonged to the list, not to the chat.
+        assert!(app.actions.is_empty(), "{:?}", app.actions);
+    }
+
+    #[test]
+    fn a_group_the_rule_never_allowed_reads_as_blocked() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        app.settings.ai.enabled = true;
+        let chat = Chat::new("1203630@g.us".into(), "Time".into());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.id.clone(),
+            crate::settings::ChatAutoReplyRule {
+                mode: crate::settings::ChatAutoReplyMode::AutoSend,
+                allow_group: false,
+                cooldown_secs: None,
+            },
+        );
+        let rule = app.chat_auto_reply_rule(&chat.id);
+
+        // The header says why nothing answers in the group, and lights no
+        // dot, which would otherwise read as the assistant working here.
+        assert_eq!(auto_reply_label(&app, &chat, rule), "Grupo bloqueado");
+        assert!(auto_reply_dot(&app, &chat, rule, &app.palette).is_none());
+
+        // Allowed, the same rule names the mode and wears the accent dot.
+        let allowed = crate::settings::ChatAutoReplyRule {
+            allow_group: true,
+            ..rule
+        };
+        assert_eq!(auto_reply_label(&app, &chat, allowed), "Automático");
+        assert_eq!(
+            auto_reply_dot(&app, &chat, allowed, &app.palette),
+            Some(app.palette.accent)
+        );
     }
 
     #[test]

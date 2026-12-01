@@ -76,6 +76,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.sticker_view.is_none()
         && app.emoji_start.is_none()
         && app.mention_start.is_none()
+        && app.slash_start.is_none()
         // A reply draft is a modal of its own.
         && !ai::reply_preview_visible(app)
         // Selection keeps egui's order so Tab can reach message checkboxes.

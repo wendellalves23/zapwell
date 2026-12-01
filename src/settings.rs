@@ -404,6 +404,285 @@ pub enum NotificationSound {
     Custom(std::path::PathBuf),
 }
 
+/// How the personal AI assist reaches a model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiConnectionMode {
+    /// Talk to the provider directly from this computer.
+    Direct,
+    /// Ask the local persona panel (MCP) to talk to the provider.
+    #[default]
+    McpPanel,
+}
+
+/// A provider the direct mode can talk to without the persona panel.
+///
+/// The serde names are the settings file's (`open_code_cli`), while
+/// [`Self::id`] is the shorter name the keyring entry and the interface use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectProviderKind {
+    /// The `opencode` command-line tool, run on this computer.
+    #[default]
+    OpenCodeCli,
+    /// Antigravity's `agy` command-line tool.
+    AgyCli,
+    /// An `opencode serve` instance on this computer.
+    OpenCodeServe,
+    /// Ollama's own HTTP API.
+    Ollama,
+    /// LM Studio's OpenAI-compatible API.
+    LmStudio,
+    /// OpenAI's API.
+    OpenAi,
+    /// Anthropic's API.
+    Anthropic,
+    /// Google Gemini's API.
+    Gemini,
+    /// OpenRouter's API.
+    OpenRouter,
+    /// Any other OpenAI-compatible endpoint, local or remote.
+    CustomOpenAi,
+}
+
+impl DirectProviderKind {
+    /// Every provider, in the order Settings offers them.
+    pub const ALL: [Self; 10] = [
+        Self::OpenCodeCli,
+        Self::AgyCli,
+        Self::OpenCodeServe,
+        Self::Ollama,
+        Self::LmStudio,
+        Self::OpenAi,
+        Self::Anthropic,
+        Self::Gemini,
+        Self::OpenRouter,
+        Self::CustomOpenAi,
+    ];
+
+    /// The stable name of the keyring entry and the interface.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::OpenCodeCli => "opencode-cli",
+            Self::AgyCli => "agy-cli",
+            Self::OpenCodeServe => "opencode-serve",
+            Self::Ollama => "ollama",
+            Self::LmStudio => "lm-studio",
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+            Self::OpenRouter => "openrouter",
+            Self::CustomOpenAi => "custom-openai",
+        }
+    }
+
+    /// The name Settings shows.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::OpenCodeCli => "OpenCode CLI",
+            Self::AgyCli => "Antigravity CLI (agy)",
+            Self::OpenCodeServe => "OpenCode serve",
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+            Self::OpenAi => "OpenAI",
+            Self::Anthropic => "Anthropic",
+            Self::Gemini => "Gemini",
+            Self::OpenRouter => "OpenRouter",
+            Self::CustomOpenAi => "OpenAI-compatible",
+        }
+    }
+
+    /// Whether the provider runs on this computer, so no request leaves it.
+    pub const fn is_local(&self) -> bool {
+        matches!(
+            self,
+            Self::OpenCodeCli | Self::AgyCli | Self::OpenCodeServe | Self::Ollama | Self::LmStudio
+        )
+    }
+
+    /// Whether the provider cannot answer without an API key.
+    pub const fn needs_api_key(&self) -> bool {
+        matches!(
+            self,
+            Self::OpenAi | Self::Anthropic | Self::Gemini | Self::OpenRouter
+        )
+    }
+
+    /// Whether an API key may be stored for the provider. A custom
+    /// OpenAI-compatible server may want one, or may not need one at all.
+    pub const fn accepts_api_key(&self) -> bool {
+        self.needs_api_key() || matches!(self, Self::CustomOpenAi)
+    }
+
+    /// Whether the reader may change the address the provider is reached at.
+    pub const fn uses_base_url(&self) -> bool {
+        matches!(
+            self,
+            Self::OpenCodeServe | Self::Ollama | Self::LmStudio | Self::CustomOpenAi
+        )
+    }
+
+    /// The address used when none was chosen. A command-line tool has none.
+    pub const fn default_base_url(&self) -> &'static str {
+        match self {
+            Self::OpenCodeCli | Self::AgyCli => "",
+            Self::OpenCodeServe => "http://127.0.0.1:4096",
+            Self::Ollama => "http://127.0.0.1:11434",
+            Self::LmStudio => "http://127.0.0.1:1234/v1",
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::CustomOpenAi => "http://127.0.0.1:8000/v1",
+        }
+    }
+}
+
+/// How the direct mode turns a voice message into text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioTranscriptionMode {
+    /// The transcription endpoint, else the chosen model, else a local tool.
+    #[default]
+    Auto,
+    /// An OpenAI-compatible transcription endpoint, such as Whisper's.
+    WhisperApi,
+    /// The chosen chat model itself, given the audio.
+    Multimodal,
+    /// A command-line tool on this computer.
+    LocalCli,
+    /// Voice messages are not transcribed.
+    Disabled,
+}
+
+impl AudioTranscriptionMode {
+    /// Every mode, in the order Settings offers them.
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::WhisperApi,
+        Self::Multimodal,
+        Self::LocalCli,
+        Self::Disabled,
+    ];
+
+    /// The stable name of the interface.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::WhisperApi => "whisper-api",
+            Self::Multimodal => "multimodal",
+            Self::LocalCli => "local-cli",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    /// The name Settings shows.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Auto => "Automático",
+            Self::WhisperApi => "Whisper API",
+            Self::Multimodal => "Modelo multimodal",
+            Self::LocalCli => "Ferramenta local",
+            Self::Disabled => "Desativado",
+        }
+    }
+}
+
+/// The shortest and longest wait between automatic answers in one chat.
+pub const CHAT_AUTO_REPLY_MIN_COOLDOWN_SECS: u32 = 15;
+pub const CHAT_AUTO_REPLY_MAX_COOLDOWN_SECS: u32 = 3600;
+/// The wait used when a chat's own rule names none.
+pub const CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS: u32 = 60;
+
+/// What the assistant does with a new message in one chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatAutoReplyMode {
+    /// The assistant stays out of the chat.
+    #[default]
+    Off,
+    /// The assistant writes a draft for the person to send.
+    Draft,
+    /// The assistant answers without the person typing.
+    AutoSend,
+}
+
+impl ChatAutoReplyMode {
+    /// Every mode, in the order Settings offers them.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Draft, Self::AutoSend];
+
+    /// The stable name the panel and the archive store.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Draft => "draft",
+            Self::AutoSend => "auto_send",
+        }
+    }
+
+    /// The mode a stored or received name names, when it names one.
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value.trim() {
+            "off" => Some(Self::Off),
+            "draft" => Some(Self::Draft),
+            "auto_send" => Some(Self::AutoSend),
+            _ => None,
+        }
+    }
+
+    /// The name Settings shows.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Desligada",
+            Self::Draft => "Rascunho automático",
+            Self::AutoSend => "Envio automático",
+        }
+    }
+
+    /// The short name a chat header's picker shows.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Off => "Desligada",
+            Self::Draft => "Rascunho",
+            Self::AutoSend => "Automático",
+        }
+    }
+
+    /// Whether the assistant does anything in a chat with this mode.
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+/// What the assistant may do in one chat, as the panel and the archive keep it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatAutoReplyRule {
+    /// The chat's own choice.
+    pub mode: ChatAutoReplyMode,
+    /// Whether a group may be answered; one-to-one chats ignore it.
+    pub allow_group: bool,
+    /// The wait between answers, or `None` for the account's own.
+    pub cooldown_secs: Option<u32>,
+}
+
+impl ChatAutoReplyRule {
+    /// Whether the assistant does anything in this chat.
+    pub const fn is_active(self) -> bool {
+        self.mode.is_active()
+    }
+
+    /// The wait this rule really enforces, kept inside the panel's own bounds.
+    pub fn effective_cooldown_secs(self) -> u32 {
+        self.cooldown_secs
+            .unwrap_or(CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS)
+            .clamp(
+                CHAT_AUTO_REPLY_MIN_COOLDOWN_SECS,
+                CHAT_AUTO_REPLY_MAX_COOLDOWN_SECS,
+            )
+    }
+}
+
 /// The personal AI assist's connection to the local persona panel. The panel
 /// token is not here: it lives in the OS keyring ([`crate::ai`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -411,6 +690,23 @@ pub enum NotificationSound {
 pub struct AiSettings {
     /// Whether the assist's buttons and settings are offered.
     pub enabled: bool,
+    /// Whether the assist asks the panel or the provider itself.
+    #[serde(default)]
+    pub connection_mode: AiConnectionMode,
+    /// The provider the direct mode talks to.
+    #[serde(default)]
+    pub direct_provider: DirectProviderKind,
+    /// The address the direct provider is reached at; `None` uses the
+    /// provider's own default.
+    #[serde(default)]
+    pub direct_base_url: Option<String>,
+    /// The model the direct provider should use; `None` asks it for one.
+    #[serde(default)]
+    pub direct_model: Option<String>,
+    /// The persona document every account reads, unless an account names its
+    /// own.
+    #[serde(default)]
+    pub persona_path: Option<String>,
     /// The loopback address the panel listens on.
     pub base_url: String,
     /// The panel account whose conversations and models are used.
@@ -421,17 +717,60 @@ pub struct AiSettings {
     pub context_limit: u16,
     /// How long one panel request may take.
     pub timeout_secs: u16,
+    /// Whether a reply draft may read the text of the conversation's voice
+    /// messages, transcribed in the direct mode or read from the panel.
+    pub include_audio_transcripts: bool,
+    /// How the direct mode turns a voice message into text.
+    #[serde(default)]
+    pub audio_transcription_mode: AudioTranscriptionMode,
+    /// The transcription endpoint's address. Empty follows the direct
+    /// provider's own default (OpenAI, or Groq when `audio_whisper_model`
+    /// names a Groq model).
+    pub audio_whisper_base_url: String,
+    /// The transcription model. Empty uses the endpoint's own default, which
+    /// is `whisper-1` for OpenAI.
+    pub audio_whisper_model: String,
+    /// The model a local `whisper` tool loads. Empty uses its own default.
+    pub audio_whisper_cli_model: String,
+    /// Whether the assist may search the web and read a linked page for
+    /// `/pesquisa` and `/link`. Off, neither leaves this computer.
+    pub web_search_enabled: bool,
+    /// Stops every automatic answer on this account at once, without touching
+    /// each chat's own rule.
+    pub auto_reply_paused: bool,
+    /// The wait between automatic answers in one chat when its rule names
+    /// none.
+    pub auto_reply_cooldown_secs: u32,
+    /// The most automatic answers one chat may send in an hour.
+    pub auto_reply_max_per_hour: u32,
+    /// Keep the panel's per-chat auto-reply rules in step with this account.
+    pub auto_reply_sync_mcp: bool,
 }
 
 impl Default for AiSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            connection_mode: AiConnectionMode::McpPanel,
+            direct_provider: DirectProviderKind::OpenCodeCli,
+            direct_base_url: None,
+            direct_model: None,
+            persona_path: None,
             base_url: crate::ai::DEFAULT_BASE_URL.to_owned(),
             account_slug: None,
             model: None,
             context_limit: 40,
             timeout_secs: 180,
+            include_audio_transcripts: true,
+            audio_transcription_mode: AudioTranscriptionMode::Auto,
+            audio_whisper_base_url: String::new(),
+            audio_whisper_model: String::new(),
+            audio_whisper_cli_model: String::new(),
+            web_search_enabled: true,
+            auto_reply_paused: false,
+            auto_reply_cooldown_secs: CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS,
+            auto_reply_max_per_hour: 12,
+            auto_reply_sync_mcp: true,
         }
     }
 }
@@ -881,6 +1220,13 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
+    /// The panel account this WhatsApp account talks to, when it has its own
+    /// instead of the shared one in Settings.
+    #[serde(default)]
+    pub ai_account_slug: Option<String>,
+    /// The persona document this account reads instead of the shared one.
+    #[serde(default)]
+    pub ai_persona_path: Option<String>,
 }
 
 impl Default for AccountSettings {
@@ -897,6 +1243,8 @@ impl Default for AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            ai_account_slug: None,
+            ai_persona_path: None,
         }
     }
 }
@@ -915,6 +1263,8 @@ impl AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            ai_account_slug: None,
+            ai_persona_path: None,
         }
     }
 
@@ -1151,6 +1501,137 @@ mod tests {
         assert_eq!(partial.ai.account_slug.as_deref(), Some("casa"));
         assert_eq!(partial.ai.base_url, "http://127.0.0.1:8787");
         assert_eq!(partial.ai.context_limit, 40);
+    }
+
+    /// The audio transcription mode is saved by name, and a file written
+    /// before it existed takes Auto and the empty defaults.
+    #[test]
+    fn the_audio_transcription_mode_defaults_to_auto_and_is_saved_by_name() {
+        assert_eq!(
+            AudioTranscriptionMode::default(),
+            AudioTranscriptionMode::Auto
+        );
+        let mut ids = std::collections::HashSet::new();
+        for (mode, name) in [
+            (AudioTranscriptionMode::Auto, "auto"),
+            (AudioTranscriptionMode::WhisperApi, "whisper_api"),
+            (AudioTranscriptionMode::Multimodal, "multimodal"),
+            (AudioTranscriptionMode::LocalCli, "local_cli"),
+            (AudioTranscriptionMode::Disabled, "disabled"),
+        ] {
+            assert!(ids.insert(mode.id()), "{mode:?} is listed twice");
+            assert!(!mode.label().is_empty(), "{mode:?} has no label");
+            assert_eq!(serde_json::to_string(&mode).unwrap(), format!("\"{name}\""));
+            assert_eq!(
+                serde_json::from_str::<AudioTranscriptionMode>(&format!("\"{name}\"")).unwrap(),
+                mode
+            );
+        }
+        assert_eq!(AudioTranscriptionMode::ALL.len(), ids.len());
+        assert!(serde_json::from_str::<AudioTranscriptionMode>(r#""outro""#).is_err());
+    }
+
+    #[test]
+    fn the_auto_reply_defaults_are_safe_and_older_files_take_them() {
+        let defaults = AiSettings::default();
+        assert!(defaults.web_search_enabled);
+        assert!(!defaults.auto_reply_paused);
+        assert_eq!(
+            defaults.auto_reply_cooldown_secs,
+            CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS
+        );
+        assert_eq!(defaults.auto_reply_max_per_hour, 12);
+        assert!(defaults.auto_reply_sync_mcp);
+
+        // An `ai` block written before these fields existed keeps its own
+        // values and takes the defaults for the rest.
+        let older: Settings = serde_json::from_str(r#"{"ai":{"enabled":true}}"#).unwrap();
+        assert!(older.ai.web_search_enabled);
+        assert!(!older.ai.auto_reply_paused);
+        assert_eq!(
+            older.ai.auto_reply_cooldown_secs,
+            CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS
+        );
+
+        assert_eq!(ChatAutoReplyMode::default(), ChatAutoReplyMode::Off);
+        let mut ids = std::collections::HashSet::new();
+        for (mode, name) in [
+            (ChatAutoReplyMode::Off, "off"),
+            (ChatAutoReplyMode::Draft, "draft"),
+            (ChatAutoReplyMode::AutoSend, "auto_send"),
+        ] {
+            assert!(ids.insert(mode.id()), "{mode:?} is listed twice");
+            assert!(!mode.label().is_empty(), "{mode:?} has no label");
+            assert!(
+                !mode.short_label().is_empty(),
+                "{mode:?} has no short label"
+            );
+            assert_eq!(ChatAutoReplyMode::from_id(name), Some(mode));
+            assert_eq!(serde_json::to_string(&mode).unwrap(), format!("\"{name}\""));
+        }
+        assert_eq!(ChatAutoReplyMode::ALL.len(), ids.len());
+        assert_eq!(ChatAutoReplyMode::from_id("outro"), None);
+
+        let rule = ChatAutoReplyRule {
+            mode: ChatAutoReplyMode::Draft,
+            allow_group: true,
+            cooldown_secs: None,
+        };
+        assert!(rule.is_active());
+        assert_eq!(
+            rule.effective_cooldown_secs(),
+            CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS
+        );
+        let short = ChatAutoReplyRule {
+            cooldown_secs: Some(1),
+            ..rule
+        };
+        assert_eq!(
+            short.effective_cooldown_secs(),
+            CHAT_AUTO_REPLY_MIN_COOLDOWN_SECS
+        );
+        let long = ChatAutoReplyRule {
+            cooldown_secs: Some(99_999),
+            ..rule
+        };
+        assert_eq!(
+            long.effective_cooldown_secs(),
+            CHAT_AUTO_REPLY_MAX_COOLDOWN_SECS
+        );
+        assert!(!ChatAutoReplyRule::default().is_active());
+    }
+
+    #[test]
+    fn an_older_ai_block_gets_the_audio_defaults_and_they_round_trip() {
+        let older: Settings = serde_json::from_str(r#"{"ai":{"enabled":true}}"#).unwrap();
+        assert!(older.ai.include_audio_transcripts);
+        assert_eq!(
+            older.ai.audio_transcription_mode,
+            AudioTranscriptionMode::Auto
+        );
+        assert_eq!(older.ai.audio_whisper_base_url, "");
+        assert_eq!(older.ai.audio_whisper_model, "");
+        assert_eq!(older.ai.audio_whisper_cli_model, "");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let settings = Settings {
+            ai: AiSettings {
+                include_audio_transcripts: false,
+                audio_transcription_mode: AudioTranscriptionMode::LocalCli,
+                audio_whisper_base_url: "http://127.0.0.1:8080/v1".into(),
+                audio_whisper_model: "whisper-large-v3-turbo".into(),
+                audio_whisper_cli_model: "small".into(),
+                ..AiSettings::default()
+            },
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(stored["ai"]["audio_transcription_mode"], "local_cli");
+        assert_eq!(stored["ai"]["include_audio_transcripts"], false);
+        assert_eq!(Settings::load(&path), settings);
     }
 
     #[test]
@@ -1516,6 +1997,156 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let roster = AccountRoster::load(&dir.path().join("accounts.json")).unwrap();
         assert_eq!(roster, AccountRoster::default());
+    }
+
+    #[test]
+    fn an_ai_account_slug_is_optional_and_survives_a_save() {
+        let settings: AccountSettings = serde_json::from_str(r#"{"notifications":true}"#).unwrap();
+        assert_eq!(settings.ai_account_slug, None);
+        let saved = AccountSettings {
+            ai_account_slug: Some("casa".into()),
+            ..AccountSettings::default()
+        };
+        let again: AccountSettings =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(again, saved);
+    }
+
+    /// A file written before the direct mode existed keeps the panel mode and
+    /// leaves every direct choice at its default.
+    #[test]
+    fn an_older_ai_block_stays_on_the_panel_without_direct_choices() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"ai":{"enabled":true,"base_url":"http://127.0.0.1:8787","account_slug":"casa"}}"#,
+        )
+        .unwrap();
+        assert!(settings.ai.enabled);
+        assert_eq!(settings.ai.account_slug.as_deref(), Some("casa"));
+        assert_eq!(settings.ai.connection_mode, AiConnectionMode::McpPanel);
+        assert_eq!(settings.ai.direct_provider, DirectProviderKind::OpenCodeCli);
+        assert_eq!(settings.ai.direct_base_url, None);
+        assert_eq!(settings.ai.direct_model, None);
+        assert_eq!(settings.ai.persona_path, None);
+        // The defaults match a file that has no AI block at all.
+        let bare: Settings = serde_json::from_str(r#"{"zoom":1.0}"#).unwrap();
+        assert_eq!(bare.ai, AiSettings::default());
+    }
+
+    /// The mode and the provider are saved by name and come back unchanged.
+    #[test]
+    fn the_direct_mode_and_its_choices_round_trip_through_the_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let settings = Settings {
+            ai: AiSettings {
+                enabled: true,
+                connection_mode: AiConnectionMode::Direct,
+                direct_provider: DirectProviderKind::Ollama,
+                direct_base_url: Some("http://127.0.0.1:11434".into()),
+                direct_model: Some("qwen3".into()),
+                persona_path: Some("personalidade-zapwell.md".into()),
+                ..AiSettings::default()
+            },
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(stored["ai"]["connection_mode"], "direct");
+        assert_eq!(stored["ai"]["direct_provider"], "ollama");
+        assert_eq!(Settings::load(&path), settings);
+    }
+
+    /// The ten providers are listed once, with the defaults the interface
+    /// and the direct client rely on.
+    #[test]
+    fn every_direct_provider_is_listed_once_with_its_own_defaults() {
+        assert_eq!(
+            DirectProviderKind::default(),
+            DirectProviderKind::OpenCodeCli
+        );
+        assert_eq!(DirectProviderKind::ALL.len(), 10);
+        let mut ids = std::collections::HashSet::new();
+        for provider in DirectProviderKind::ALL {
+            assert!(ids.insert(provider.id()), "{provider:?} is listed twice");
+            assert!(!provider.label().is_empty(), "{provider:?} has no label");
+        }
+        for (provider, url) in [
+            (DirectProviderKind::OpenCodeCli, ""),
+            (DirectProviderKind::AgyCli, ""),
+            (DirectProviderKind::OpenCodeServe, "http://127.0.0.1:4096"),
+            (DirectProviderKind::Ollama, "http://127.0.0.1:11434"),
+            (DirectProviderKind::LmStudio, "http://127.0.0.1:1234/v1"),
+            (DirectProviderKind::OpenAi, "https://api.openai.com/v1"),
+            (DirectProviderKind::Anthropic, "https://api.anthropic.com"),
+            (
+                DirectProviderKind::Gemini,
+                "https://generativelanguage.googleapis.com/v1beta",
+            ),
+            (
+                DirectProviderKind::OpenRouter,
+                "https://openrouter.ai/api/v1",
+            ),
+            (DirectProviderKind::CustomOpenAi, "http://127.0.0.1:8000/v1"),
+        ] {
+            assert_eq!(provider.default_base_url(), url, "{provider:?}");
+        }
+        assert!(DirectProviderKind::OpenCodeServe.is_local());
+        assert!(DirectProviderKind::Ollama.is_local());
+        assert!(!DirectProviderKind::OpenAi.is_local());
+        assert!(!DirectProviderKind::CustomOpenAi.is_local());
+        for cloud in [
+            DirectProviderKind::OpenAi,
+            DirectProviderKind::Anthropic,
+            DirectProviderKind::Gemini,
+            DirectProviderKind::OpenRouter,
+        ] {
+            assert!(cloud.needs_api_key(), "{cloud:?}");
+            assert!(cloud.accepts_api_key(), "{cloud:?}");
+            assert!(!cloud.uses_base_url(), "{cloud:?}");
+        }
+        for local in [
+            DirectProviderKind::OpenCodeCli,
+            DirectProviderKind::AgyCli,
+            DirectProviderKind::OpenCodeServe,
+            DirectProviderKind::Ollama,
+            DirectProviderKind::LmStudio,
+        ] {
+            assert!(!local.needs_api_key(), "{local:?}");
+            assert!(!local.accepts_api_key(), "{local:?}");
+        }
+        assert!(DirectProviderKind::CustomOpenAi.accepts_api_key());
+        assert!(!DirectProviderKind::CustomOpenAi.needs_api_key());
+        for editable in [
+            DirectProviderKind::OpenCodeServe,
+            DirectProviderKind::Ollama,
+            DirectProviderKind::LmStudio,
+            DirectProviderKind::CustomOpenAi,
+        ] {
+            assert!(editable.uses_base_url(), "{editable:?}");
+        }
+        // An unknown name written by a newer release is refused rather than
+        // silently taken for another provider.
+        assert!(serde_json::from_str::<DirectProviderKind>(r#""outro""#).is_err());
+    }
+
+    /// An account's persona is optional, so older account files stay valid,
+    /// and a file with one keeps it.
+    #[test]
+    fn an_accounts_persona_path_is_optional_and_survives_a_save() {
+        let older: AccountSettings = serde_json::from_str(r#"{"notifications":true}"#).unwrap();
+        assert_eq!(older.ai_persona_path, None);
+        assert_eq!(
+            AccountSettings::from_legacy(&Settings::default()).ai_persona_path,
+            None
+        );
+        let saved = AccountSettings {
+            ai_persona_path: Some("minha-persona.md".into()),
+            ..AccountSettings::default()
+        };
+        let again: AccountSettings =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(again, saved);
     }
 }
 

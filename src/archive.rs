@@ -11,6 +11,7 @@ use crate::model::{
     Chat, ChatKind, Contact, Content, Delivery, GroupSettings, LastMessage, MediaItem, Message,
 };
 
+mod auto_reply;
 mod broadcast_lists;
 pub use broadcast_lists::Adopted;
 mod calls;
@@ -592,6 +593,7 @@ impl Archive {
         connection.execute_batch(labels::SCHEMA)?;
         connection.execute_batch(polls::SCHEMA)?;
         connection.execute_batch(drafts::SCHEMA)?;
+        connection.execute_batch(auto_reply::SCHEMA)?;
         connection.execute_batch(stickers::SCHEMA)?;
         connection.execute_batch(favorites::SCHEMA)?;
         connection.execute_batch(stars::SCHEMA)?;
@@ -1404,6 +1406,17 @@ impl Archive {
             "INSERT INTO drafts (chat, text, updated_at) SELECT ?2, text, updated_at FROM drafts WHERE chat = ?1
              ON CONFLICT(chat) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at
              WHERE excluded.updated_at > drafts.updated_at",
+            params![lid_chat, phone_chat],
+        )?;
+        transaction.execute(
+            "INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
+             SELECT ?2, mode, allow_group, cooldown_secs, updated_at FROM ai_auto_reply WHERE chat = ?1
+             ON CONFLICT(chat) DO UPDATE SET
+                mode = excluded.mode,
+                allow_group = excluded.allow_group,
+                cooldown_secs = excluded.cooldown_secs,
+                updated_at = excluded.updated_at
+             WHERE excluded.updated_at > ai_auto_reply.updated_at",
             params![lid_chat, phone_chat],
         )?;
         let changed = self.connection.execute(
@@ -2345,6 +2358,7 @@ impl Archive {
             "poll_history",
             "local_chat_labels",
             "drafts",
+            "ai_auto_reply",
             "stars",
         ] {
             self.connection.execute(
@@ -3069,7 +3083,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }
@@ -4787,7 +4801,9 @@ pub(crate) mod tests {
                      VALUES ('{chat}', 'p1', '{chat}', '{chat}', 'u1', 150, 0);
                  INSERT INTO group_receipts (chat, id, recipient) VALUES ('{chat}', 'm1', '{chat}');
                  INSERT INTO local_chat_labels (chat, label) VALUES ('{chat}', 'label-1');
-                 INSERT INTO drafts (chat, text, updated_at) VALUES ('{chat}', 'unsent', 150);"
+                 INSERT INTO drafts (chat, text, updated_at) VALUES ('{chat}', 'unsent', 150);
+                 INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
+                     VALUES ('{chat}', 'draft', 0, NULL, 150);"
             ))
             .expect("poll and receipt rows");
         for table in CHAT_TABLES {
@@ -4890,7 +4906,7 @@ pub(crate) mod tests {
     }
 
     /// Every table keyed by chat besides `chats` itself.
-    const CHAT_TABLES: [&str; 8] = [
+    const CHAT_TABLES: [&str; 9] = [
         "messages",
         "motion_clips",
         "group_receipts",
@@ -4899,6 +4915,7 @@ pub(crate) mod tests {
         "poll_votes",
         "local_chat_labels",
         "drafts",
+        "ai_auto_reply",
     ];
 
     fn rows(archive: &Archive, table: &str, chat: &str) -> i64 {
@@ -5141,6 +5158,17 @@ pub(crate) mod tests {
             .set_chat_labels(lid, std::slice::from_ref(&label.id))
             .unwrap();
         archive.set_draft(lid, "unsent", 100).unwrap();
+        archive
+            .set_auto_reply_rule(
+                lid,
+                &crate::settings::ChatAutoReplyRule {
+                    mode: crate::settings::ChatAutoReplyMode::Draft,
+                    allow_group: false,
+                    cooldown_secs: None,
+                },
+                100,
+            )
+            .unwrap();
 
         assert!(archive.put_lid("9", "1").unwrap());
 
@@ -5161,6 +5189,14 @@ pub(crate) mod tests {
         assert!(archive.messages(lid, None, 50).unwrap().is_empty());
         assert_eq!(archive.chat_labels(phone).unwrap(), [label.id]);
         assert_eq!(archive.drafts().unwrap(), [(phone.into(), "unsent".into())]);
+        assert_eq!(
+            archive.auto_reply_rule(phone).unwrap(),
+            Some(crate::settings::ChatAutoReplyRule {
+                mode: crate::settings::ChatAutoReplyMode::Draft,
+                allow_group: false,
+                cooldown_secs: None,
+            })
+        );
         assert_eq!(archive.read_through(phone).unwrap(), None);
         let ephemeral_timestamp: Option<i64> = archive
             .connection

@@ -52,6 +52,92 @@ const SCROLL_GESTURE_GAP: f64 = 0.15;
 /// once instead: they know how it ended.
 const CALL_FAREWELL: Duration = Duration::from_millis(1500);
 
+/// Where the persona document is chosen: for one account, or for every one.
+/// An account's own document falls back to the shared one when it has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiPersonaScope {
+    /// The document every account reads unless it names its own.
+    #[default]
+    Global,
+    /// This account's own document.
+    Account,
+}
+
+/// The persona document last read, cached so drawing it never touches the
+/// disk. The path is kept so an answer for an older choice can be told apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiPersonaStatus {
+    pub path: PathBuf,
+    pub char_count: usize,
+    pub truncated: bool,
+}
+
+/// What a direct provider's keyring job found or saved. Tagged with the
+/// provider, so a key read while another was chosen changes nothing.
+enum DirectKeyEvent {
+    Loaded {
+        provider: crate::settings::DirectProviderKind,
+        key: Option<crate::ai::PanelToken>,
+    },
+    Saved {
+        provider: crate::settings::DirectProviderKind,
+        key: crate::ai::PanelToken,
+    },
+    Removed {
+        provider: crate::settings::DirectProviderKind,
+    },
+    Failed {
+        provider: crate::settings::DirectProviderKind,
+        message: String,
+    },
+}
+
+/// What the transcription endpoint key's job found, saved, or removed, off
+/// the interface thread.
+enum WhisperKeyEvent {
+    Loaded(Option<crate::ai::PanelToken>),
+    Saved(crate::ai::PanelToken),
+    Removed,
+    Failed(String),
+}
+
+/// What a persona job found, exported, or imported, off the interface thread.
+/// The account is the one that asked, so a job that ends after another is on
+/// screen writes to the right place and leaves the wrong cache alone.
+enum PersonaEvent {
+    /// The document for `path`, or why it could not be read.
+    Loaded {
+        account_id: AccountId,
+        path: PathBuf,
+        result: Result<crate::ai::persona::LoadedPersona, String>,
+    },
+    /// The template was written at `path`, or why it was not.
+    Exported {
+        account_id: AccountId,
+        scope: AiPersonaScope,
+        path: PathBuf,
+        result: Result<(), String>,
+    },
+    /// A document was picked for `scope` and read in the same job.
+    Imported {
+        account_id: AccountId,
+        scope: AiPersonaScope,
+        path: PathBuf,
+        result: Result<crate::ai::persona::LoadedPersona, String>,
+    },
+    /// The file dialog was closed without choosing anything.
+    Cancelled,
+    /// The job could not start, or the system opener failed.
+    Failed(String),
+}
+
+/// Trims a configured persona path, treating blank as none.
+fn clean_ai_persona_path(path: Option<&str>) -> Option<String> {
+    path.map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+}
+
 /// A video call's picture on the GPU, and the frame it was last filled from.
 pub struct CallTexture {
     pub texture: egui::TextureHandle,
@@ -515,6 +601,10 @@ pub struct App {
     pub mention_start: Option<usize>,
     /// Keyboard-highlighted member in the mention suggestions.
     pub mention_selected: usize,
+    /// Byte offset of the `/` starting the active slash query.
+    pub slash_start: Option<usize>,
+    /// Keyboard-highlighted command in the slash suggestions.
+    pub slash_index: usize,
     /// Private quotes kept with their direct chat while switching conversations.
     /// Deletion tombstones prevent refused private sends from reviving a replacement chat.
     /// Account baseline, advanced on unlink without reusing an old destination lifetime.
@@ -661,6 +751,19 @@ pub struct App {
     pub ai_models_error: Option<String>,
     /// Whether the last models request succeeded, even with no models.
     pub ai_models_loaded: bool,
+    /// The panel accounts the bootstrap answer offered.
+    pub ai_panel_accounts: Vec<crate::ai::AiPanelAccount>,
+    /// The bootstrap request the app is waiting for.
+    pub ai_bootstrap_request: Option<u64>,
+    /// Why the last bootstrap request failed.
+    pub ai_bootstrap_error: Option<String>,
+    /// Whether a bootstrap answer arrived, even one with no accounts.
+    pub ai_bootstrap_loaded: bool,
+    /// The model test the app is waiting for.
+    pub ai_test_request: Option<u64>,
+    /// The last model test, `true` when it answered: its message says how
+    /// long the model took or what the panel reported.
+    pub ai_test_status: Option<(bool, String)>,
     /// The composer request the app is waiting for.
     pub ai_pending: Option<crate::ui::ai::AiPending>,
     /// The reply draft shown in its preview.
@@ -691,6 +794,71 @@ pub struct App {
     pub(crate) ai_token_remove_after: bool,
     /// Whether the panel account help is open.
     pub ai_slug_hint: bool,
+    /// What the panel says it can do, from the last bootstrap answer.
+    pub ai_capabilities: crate::ai::AiCapabilities,
+    /// The local providers the last detection found.
+    pub ai_detected_providers: Vec<crate::ai::DetectedProvider>,
+    /// The detection request the app is waiting for.
+    pub ai_detect_request: Option<u64>,
+    /// Whether a detection answer arrived, even one that found nothing.
+    pub ai_detect_loaded: bool,
+    /// Why the last detection failed.
+    pub ai_detect_error: Option<String>,
+    /// The direct provider's API key, read from the keyring for
+    /// `ai_direct_key_provider`.
+    pub ai_direct_key: Option<crate::ai::PanelToken>,
+    /// The provider whose key the fields above hold.
+    pub ai_direct_key_provider: Option<crate::settings::DirectProviderKind>,
+    /// Whether the current provider's keyring entry has been read.
+    pub ai_direct_key_loaded: bool,
+    /// Whether a direct key read or write is under way.
+    pub ai_direct_key_loading: bool,
+    /// The write-only direct key field.
+    pub ai_direct_key_draft: String,
+    /// The last direct key save or removal, `true` when it worked.
+    pub ai_direct_key_status: Option<(bool, String)>,
+    /// Whether removing the direct key waits for the keyring job in flight.
+    pub(crate) ai_direct_key_remove_after: bool,
+    /// The transcription endpoint's key, read from the keyring once and kept
+    /// so no frame touches the keyring.
+    pub ai_whisper_key: Option<crate::ai::PanelToken>,
+    /// Whether the transcription key's keyring entry has been read.
+    pub ai_whisper_key_loaded: bool,
+    /// The write-only transcription key field.
+    pub ai_whisper_key_input: String,
+    /// Why the last transcription key read, save, or removal failed.
+    pub ai_whisper_key_error: Option<String>,
+    /// Whether a transcription key job is under way.
+    pub(crate) ai_whisper_key_loading: bool,
+    /// The transcription key job's answer.
+    ai_whisper_key_rx: Option<std::sync::mpsc::Receiver<WhisperKeyEvent>>,
+    /// Whether removing the transcription key waits for the job in flight.
+    pub(crate) ai_whisper_key_remove_after: bool,
+    /// The audio tools found on this computer, on demand only; `None` until
+    /// the audio section asks for them. Never detected from the frame loop.
+    pub ai_audio_tools: Option<crate::ai::audio::AudioToolsDetected>,
+    /// Whether the audio tools detection is under way.
+    pub(crate) ai_audio_tools_pending: bool,
+    /// The audio tools detection's answer.
+    ai_audio_tools_rx: Option<std::sync::mpsc::Receiver<crate::ai::audio::AudioToolsDetected>>,
+    /// The persona document last read, or `None` when none is used.
+    pub ai_persona_status: Option<AiPersonaStatus>,
+    /// Where the persona block's buttons write: the shared document or this
+    /// account's own. Reading always follows the fallback either way.
+    pub ai_persona_target: AiPersonaScope,
+    /// Whether the current persona choice has been settled, even by a
+    /// failure, so the block is not read again on every frame.
+    pub ai_persona_loaded: bool,
+    /// Whether a persona read, export, or import is under way.
+    pub ai_persona_loading: bool,
+    /// Why the last persona choice failed, shown in its block.
+    pub ai_persona_error: Option<String>,
+    /// A one-off note about the last persona export or clear.
+    pub ai_persona_message: Option<String>,
+    /// The direct key job's answer.
+    ai_direct_key_rx: Option<std::sync::mpsc::Receiver<DirectKeyEvent>>,
+    /// The persona job's answer.
+    ai_persona_rx: Option<std::sync::mpsc::Receiver<PersonaEvent>>,
     /// A revision or completion to put in the composer once a frame has a
     /// context to move its cursor in.
     ai_assist_apply: Option<(crate::ai::AssistMode, String)>,
@@ -1529,6 +1697,12 @@ impl App {
             account.backend.send(Command::SetKeepChatsArchived(
                 app.settings.keep_chats_archived,
             ));
+            // The worker keeps its own copy of the pause so it can stop in
+            // flight answers without asking the window.
+            account.backend.send(Command::SyncAutoReplyPaused {
+                paused: app.settings.ai.auto_reply_paused,
+                sync: None,
+            });
         }
         let login_waker = waker.clone();
         app.login_item.read(move || login_waker.wake());
@@ -1650,6 +1824,8 @@ impl App {
             emoji_selected: 0,
             mention_start: None,
             mention_selected: 0,
+            slash_start: None,
+            slash_index: 0,
             reply_to: None,
             editing: None,
             unsent_voice: None,
@@ -1722,6 +1898,12 @@ impl App {
             ai_models_request: None,
             ai_models_error: None,
             ai_models_loaded: false,
+            ai_panel_accounts: Vec::new(),
+            ai_bootstrap_request: None,
+            ai_bootstrap_error: None,
+            ai_bootstrap_loaded: false,
+            ai_test_request: None,
+            ai_test_status: None,
             ai_pending: None,
             ai_reply_preview: None,
             ai_reply_chat: None,
@@ -1737,6 +1919,36 @@ impl App {
             ai_token_status: None,
             ai_token_remove_after: false,
             ai_slug_hint: false,
+            ai_capabilities: crate::ai::AiCapabilities::default(),
+            ai_detected_providers: Vec::new(),
+            ai_detect_request: None,
+            ai_detect_loaded: false,
+            ai_detect_error: None,
+            ai_direct_key: None,
+            ai_direct_key_provider: None,
+            ai_direct_key_loaded: false,
+            ai_direct_key_loading: false,
+            ai_direct_key_draft: String::new(),
+            ai_direct_key_status: None,
+            ai_direct_key_remove_after: false,
+            ai_whisper_key: None,
+            ai_whisper_key_loaded: false,
+            ai_whisper_key_input: String::new(),
+            ai_whisper_key_error: None,
+            ai_whisper_key_loading: false,
+            ai_whisper_key_rx: None,
+            ai_whisper_key_remove_after: false,
+            ai_audio_tools: None,
+            ai_audio_tools_pending: false,
+            ai_audio_tools_rx: None,
+            ai_persona_status: None,
+            ai_persona_target: AiPersonaScope::Global,
+            ai_persona_loaded: false,
+            ai_persona_loading: false,
+            ai_persona_error: None,
+            ai_persona_message: None,
+            ai_direct_key_rx: None,
+            ai_persona_rx: None,
             ai_assist_apply: None,
             ai_token_rx: None,
             player: Player::new(waker.clone()),
@@ -1985,8 +2197,15 @@ impl App {
         self.reply_to = None;
         self.editing = None;
         self.recording = None;
+        self.clear_composer_popups();
+    }
+
+    /// Closes the composer's inline suggestions, whichever one is open.
+    pub fn clear_composer_popups(&mut self) {
         self.emoji_start = None;
         self.mention_start = None;
+        self.slash_start = None;
+        self.slash_index = 0;
     }
 
     /// Restores the active account's remembered chat draft into the window composer.
@@ -2039,11 +2258,17 @@ impl App {
         self.park_composer();
         self.cancel_ai();
         self.dismiss_ai_reply();
+        self.reset_ai_panel();
+        self.reset_ai_models();
+        self.reset_ai_detection();
+        self.ai_assist_apply = None;
         self.ai_popup_open = false;
         self.ai_popup_chat = None;
         self.clear_account_ui();
         self.active = index;
         self.adding_account = false;
+        // The persona may be this account's own, so the cached one is stale.
+        self.reload_ai_persona();
         if let Some(abandoned) = abandoned {
             self.remove_account(abandoned);
         }
@@ -2062,6 +2287,10 @@ impl App {
         // Chats belong to the account that owns them; another account's chat
         // cannot be restored into this one.
         self.nav_history.clear();
+        // The account's own cached transcripts show as soon as its chat does.
+        if let Some(chat) = self.open_chat.clone() {
+            self.load_ai_transcripts(&chat);
+        }
     }
 
     /// Drops App-owned pointers into the previous account's chats and media.
@@ -2182,12 +2411,25 @@ impl App {
         account.backend.send(Command::SetKeepChatsArchived(
             self.settings.keep_chats_archived,
         ));
+        account.backend.send(Command::SyncAutoReplyPaused {
+            paused: self.settings.ai.auto_reply_paused,
+            sync: None,
+        });
         self.account_before_adding = Some(self.account().id.clone());
         self.park_composer();
+        self.cancel_ai();
+        self.dismiss_ai_reply();
+        self.reset_ai_panel();
+        self.reset_ai_models();
+        self.reset_ai_detection();
+        self.ai_assist_apply = None;
+        self.ai_popup_open = false;
+        self.ai_popup_chat = None;
         self.clear_account_ui();
         self.accounts.push(account);
         self.active = self.accounts.len() - 1;
         self.adding_account = true;
+        self.reload_ai_persona();
         self.page = Page::Chats;
         self.restore_composer();
         self.save_roster();
@@ -2219,6 +2461,14 @@ impl App {
         let removing_active = index == self.active;
         if removing_active {
             self.park_composer();
+            self.cancel_ai();
+            self.dismiss_ai_reply();
+            self.reset_ai_panel();
+            self.reset_ai_models();
+            self.reset_ai_detection();
+            self.ai_assist_apply = None;
+            self.ai_popup_open = false;
+            self.ai_popup_chat = None;
             self.clear_account_ui();
         }
         self.accounts[index].backend.shutdown();
@@ -2248,6 +2498,7 @@ impl App {
         }
         if removing_active {
             self.adding_account = false;
+            self.reload_ai_persona();
             self.restore_composer();
             self.page = Page::Chats;
             self.wallpaper_image.reload();
@@ -2900,6 +3151,15 @@ impl App {
         self.leave_chat(id);
         self.chats.retain(|chat| chat.id != id);
         self.conversations.remove(id);
+        self.account_mut()
+            .ai_transcripts
+            .retain(|(chat, _), _| chat != id);
+        self.account_mut()
+            .ai_pending_download_transcribe
+            .retain(|(chat, _)| chat != id);
+        self.account_mut()
+            .ai_transcript_queries
+            .retain(|(chat, _)| chat != id);
         // The recorded places belong to the account on screen, and chat ids
         // repeat across accounts.
         if !self.events_hidden {
@@ -2976,8 +3236,7 @@ impl App {
             self.picker = None;
             self.reaction_target = None;
             self.reaction_anchor = None;
-            self.emoji_start = None;
-            self.mention_start = None;
+            self.clear_composer_popups();
             self.emoji_jump = None;
             self.dialog = None;
             self.recording = None;
@@ -3821,19 +4080,80 @@ impl App {
                 }
             }
             Event::AiModels { request_id, result } => {
-                if self.ai_models_request == Some(request_id) {
-                    self.ai_models_request = None;
-                    match result {
-                        Ok(models) => {
-                            self.ai_models = models;
-                            self.ai_models_error = None;
-                            self.ai_models_loaded = true;
-                        }
-                        Err(error) => {
-                            self.ai_models_error = Some(error.to_string());
-                            self.ai_models_loaded = false;
-                        }
+                // An answer for an account that is not on screen, or for a
+                // request this window stopped waiting for, changes nothing.
+                if !live || self.ai_models_request != Some(request_id) {
+                    return;
+                }
+                self.ai_models_request = None;
+                match result {
+                    Ok(models) => {
+                        self.ai_models = models;
+                        self.ai_models_error = None;
+                        self.ai_models_loaded = true;
                     }
+                    Err(error) => {
+                        self.ai_models_error = Some(error.to_string());
+                        self.ai_models_loaded = false;
+                    }
+                }
+            }
+            Event::AiBootstrapResult { request_id, result } => {
+                // An answer for an account that is not on screen, or for a
+                // request this window stopped waiting for, changes nothing.
+                if !live || self.ai_bootstrap_request != Some(request_id) {
+                    return;
+                }
+                self.ai_bootstrap_request = None;
+                match result {
+                    Ok(info) => self.apply_ai_bootstrap(info),
+                    Err(error) => {
+                        self.ai_bootstrap_error = Some(error.to_string());
+                        self.ai_bootstrap_loaded = false;
+                    }
+                }
+            }
+            Event::AiLocalDetected {
+                request_id,
+                providers,
+            } => {
+                // An answer for an account that is not on screen, or for a
+                // request this window stopped waiting for, changes nothing.
+                if self.ai_detect_request != Some(request_id) {
+                    return;
+                }
+                self.ai_detect_request = None;
+                if !live {
+                    return;
+                }
+                self.ai_detected_providers = providers;
+                self.ai_detect_loaded = true;
+                self.ai_detect_error = None;
+            }
+            Event::AiTestResult { request_id, result } => {
+                if !live || self.ai_test_request != Some(request_id) {
+                    return;
+                }
+                self.ai_test_request = None;
+                match result {
+                    Ok(outcome) => {
+                        let message = match outcome.error.as_deref() {
+                            Some(error) => error.to_owned(),
+                            None if outcome.ok => crate::i18n::gettext(
+                                self.locale,
+                                "Teste do modelo: {model} respondeu em {latency} ms.",
+                            )
+                            .replace("{model}", outcome.model.trim())
+                            .replace("{latency}", &outcome.latency_ms.to_string()),
+                            None => crate::i18n::gettext(
+                                self.locale,
+                                "O modelo não respondeu. Confira o painel.",
+                            )
+                            .into_owned(),
+                        };
+                        self.ai_test_status = Some((outcome.ok, message));
+                    }
+                    Err(error) => self.ai_test_status = Some((false, error.to_string())),
                 }
             }
             Event::AiAssistResult { request_id, result } => {
@@ -3903,6 +4223,51 @@ impl App {
                     }
                 }
             }
+            Event::AiAutoReplyDone {
+                chat, sent, result, ..
+            } => self.finish_auto_reply(&chat, sent, result, live),
+            Event::AiAudioTranscript {
+                request_id,
+                chat,
+                message,
+                result,
+            } => {
+                let state = match result {
+                    Ok(result) => result.state,
+                    Err(error) => crate::ai::audio::AiTranscriptState::Failed(error.to_string()),
+                };
+                let key = (chat, message);
+                // An older request's answer must not overwrite a state a
+                // newer one established, but any successful transcript is
+                // worth keeping: a reply draft may have made one too.
+                let accept = match self.account().ai_transcripts.get(&key) {
+                    Some(crate::ai::audio::AiTranscriptState::Pending {
+                        request_id: pending,
+                    }) => *pending == request_id || state.is_ready(),
+                    // A transcript already shown is only ever replaced by
+                    // another one: a late failure must not erase it.
+                    Some(crate::ai::audio::AiTranscriptState::Ready { .. }) => state.is_ready(),
+                    _ => true,
+                };
+                if !accept {
+                    return;
+                }
+                self.account_mut()
+                    .ai_pending_download_transcribe
+                    .remove(&key);
+                self.account_mut().ai_transcripts.insert(key, state);
+            }
+            Event::AiCachedTranscripts { chat, entries } => {
+                // Only messages still without a state take the cache: one
+                // from a request made meanwhile, or one whose failure the
+                // reader already saw, must not be replaced by an older copy.
+                for (message, state) in entries {
+                    self.account_mut()
+                        .ai_transcripts
+                        .entry((chat.clone(), message))
+                        .or_insert(state);
+                }
+            }
             Event::Blocklist { state, error } => {
                 self.blocklist = state;
                 if !self.events_hidden
@@ -3937,6 +4302,15 @@ impl App {
                 self.me_lid = lid;
                 self.me_name = name;
                 self.me_about = about;
+                // A link that completed after the panel answer can still name
+                // this account's own JID or privacy id.
+                if self.ai_bootstrap_loaded && self.ai_own_slug().is_none() {
+                    let accounts = self.ai_panel_accounts.clone();
+                    if self.adopt_ai_account_slug(&accounts).is_some() && !self.events_hidden {
+                        self.reset_ai_models();
+                        self.request_ai_models();
+                    }
+                }
             }
             Event::LinkPreviewsDisabled(disabled) => {
                 self.link_previews_disabled = disabled;
@@ -4000,6 +4374,15 @@ impl App {
                     } else {
                         self.drafts.entry(chat).or_insert(text);
                     }
+                }
+            }
+            Event::AutoReplyRulesLoaded(rules) => {
+                self.account_mut().ai_auto_reply_rules = rules.into_iter().collect();
+            }
+            Event::ChatAutoReplySaved { chat, rule, stored } => {
+                // A refused write keeps the rule the account already had.
+                if stored {
+                    self.account_mut().ai_auto_reply_rules.insert(chat, rule);
                 }
             }
             Event::Stars { chat, ids } => {
@@ -4181,12 +4564,15 @@ impl App {
                         });
                         if let Some(before) = load {
                             self.backend.send(Command::LoadUntil {
-                                chat,
+                                chat: chat.clone(),
                                 id: anchor,
                                 before,
                             });
                         }
                     }
+                    // Voice messages the cache may already know are read
+                    // once, whatever page brought them.
+                    self.load_ai_transcripts(&chat);
                 }
             }
             Event::ChatShared { request, result } => {
@@ -4258,6 +4644,11 @@ impl App {
                 }
             }
             Event::Incoming { chat, message } => self.maybe_notify(&chat, &message),
+            Event::LiveIncoming {
+                chat,
+                message_id,
+                timestamp,
+            } => self.evaluate_auto_reply(&chat, &message_id, timestamp, live),
             Event::Picked {
                 chat,
                 paths,
@@ -5557,6 +5948,27 @@ impl App {
                     .is_some_and(|(_, target)| conversation.message(target).is_none()),
             )
         };
+        // Transcriptions of the messages the clear removed go with them.
+        let remaining: HashSet<String> = self
+            .conversations
+            .get(id)
+            .map(|conversation| {
+                conversation
+                    .messages
+                    .iter()
+                    .map(|message| message.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.account_mut()
+            .ai_transcripts
+            .retain(|(chat, message), _| chat != id || remaining.contains(message));
+        self.account_mut()
+            .ai_pending_download_transcribe
+            .retain(|(chat, _)| chat != id);
+        self.account_mut()
+            .ai_transcript_queries
+            .retain(|(chat, _)| chat != id);
         if open && live {
             if editing_gone {
                 self.editing = None;
@@ -5625,8 +6037,7 @@ impl App {
         self.contact_edit = None;
         self.group_name_edit = None;
         self.group_description_edit = None;
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
             // The listing asked for the chat shown before is not this
             // chat's: its answer is refused and nothing stays due, even
@@ -6024,8 +6435,7 @@ impl App {
             if self.composer.trim().is_empty() && self.editing.is_none() {
                 self.composer = text;
                 self.composer_mentions.clear();
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 self.focus_composer = true;
                 self.store_draft(chat, &self.composer);
             }
@@ -6097,6 +6507,24 @@ impl App {
             if progress.is_empty() {
                 self.download_progress.remove(chat);
             }
+        }
+        // A voice message downloading so it can be transcribed resumes once
+        // its file is here; a failed download is shown where its transcript
+        // would be, instead of leaving a spinner forever.
+        let transcribe_key = (chat.to_owned(), id.to_owned());
+        let transcribe_after_download = card.is_none()
+            && self
+                .account()
+                .ai_pending_download_transcribe
+                .contains(&transcribe_key);
+        if transcribe_after_download && let Err(error) = &result {
+            self.account_mut()
+                .ai_pending_download_transcribe
+                .remove(&transcribe_key);
+            self.account_mut().ai_transcripts.insert(
+                transcribe_key.clone(),
+                crate::ai::audio::AiTranscriptState::Failed(download_notice(error.clone())),
+            );
         }
         // The info panel's listing keeps its own copy of the message, so a
         // picture without a preview stops being blank once its file is there.
@@ -6211,6 +6639,12 @@ impl App {
                             path,
                         });
                     }
+                }
+                if transcribe_after_download {
+                    self.account_mut()
+                        .ai_pending_download_transcribe
+                        .remove(&transcribe_key);
+                    self.start_ai_transcribe(chat.to_owned(), id.to_owned(), false, true);
                 }
             }
             Err(()) => {
@@ -6505,8 +6939,7 @@ impl App {
                 conversation.key_scroll = None;
             }
         }
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         self.set_open_chat(Some(id.clone()));
         // The Calls tab keeps its history beside the chat; every other page
         // gives way to the chat list.
@@ -6517,6 +6950,9 @@ impl App {
         self.at_bottom = true;
         self.focus_composer = true;
         self.ensure_loaded(&id);
+        // A voice message transcribed earlier shows its text without asking a
+        // provider again.
+        self.load_ai_transcripts(&id);
         // Read again on every open: a pin that expired while the chat was
         // closed leaves the line under the header.
         self.backend.send(Command::LoadPins(id.clone()));
@@ -6851,8 +7287,7 @@ impl App {
         let (text, mentions) = self.encode_composer_mentions(&chat, text);
         let mention_everyone = self.chat(&chat).is_some_and(Chat::can_mention_everyone)
             && crate::mentions::has_everyone_token(&text);
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         self.stop_composing(&chat);
         if let Some(id) = self.editing.take() {
             if let Some(message) = self
@@ -7043,8 +7478,7 @@ impl App {
         let caption = Some(caption).filter(|text| !text.is_empty());
         let mut caption = caption;
         let mut mentions = mentions;
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         // Everything goes in the order it was staged, files in runs of one
         // kind; a picture between files splits the run around it.
         enum Send {
@@ -7643,8 +8077,7 @@ impl App {
                 }
                 self.page = page;
                 self.dialog = None;
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 if opens_chats {
                     // Settings open unfiltered next time.
                     self.settings_search.clear();
@@ -7746,8 +8179,7 @@ impl App {
                     self.composer = text.clone();
                     self.prefilled = Some((chat, text));
                     self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
+                    self.clear_composer_popups();
                     self.focus_composer = true;
                 }
             }
@@ -7846,8 +8278,7 @@ impl App {
                 // A pending quote belongs to the chat being left, like the
                 // quote it would start.
                 self.reply_when_loaded = None;
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 self.reaction_target = None;
                 self.reaction_anchor = None;
                 self.emoji_jump = None;
@@ -8294,8 +8725,7 @@ impl App {
                 if self.editing.take().is_some() {
                     self.composer.clear();
                     self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
+                    self.clear_composer_popups();
                     self.set_composer_cursor(ctx, 0);
                 }
                 self.reply_to = Some(id.clone().into());
@@ -8377,6 +8807,12 @@ impl App {
                     starred,
                 });
             }
+            // W3F wires the download, the request, and the bubble's state.
+            Action::TranscribeAudio {
+                chat,
+                message,
+                force,
+            } => self.start_ai_transcribe(chat, message, force, false),
             Action::ToggleForwardRecipient(id) => {
                 if !matches!(self.dialog, Some(Dialog::Forward { .. }))
                     || self.forward_reviewing
@@ -8603,8 +9039,7 @@ impl App {
                     let cursor = text.chars().count();
                     self.composer = text;
                     self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
+                    self.clear_composer_popups();
                     self.set_composer_cursor(ctx, cursor);
                     self.focus_composer = true;
                 }
@@ -8613,8 +9048,7 @@ impl App {
                 if self.editing.take().is_some() {
                     self.composer.clear();
                     self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
+                    self.clear_composer_popups();
                     self.set_composer_cursor(ctx, 0);
                 }
             }
@@ -8756,8 +9190,7 @@ impl App {
             Action::ClearPending => {
                 self.composer.clear();
                 self.composer_mentions.clear();
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 self.reply_to = None;
                 if let Some(chat) = self.open_chat.clone() {
                     self.drafts.remove(&chat);
@@ -8860,8 +9293,7 @@ impl App {
             }
             Action::TogglePicker(tab) => {
                 self.composer_tools_open = false;
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 self.reaction_target = None;
                 self.reaction_anchor = None;
                 if self.picker == Some(tab) {
@@ -8915,8 +9347,7 @@ impl App {
             } => {
                 self.reaction_from_list = from_list;
                 self.focus_composer = false;
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 self.picker = None;
                 let id = crate::ui::conversation::bubble_id(&chat, &message);
                 // Anchor to the menu when it stays open, else to the hover
@@ -9003,10 +9434,32 @@ impl App {
                     self.set_composer_cursor(ctx, cursor);
                     self.focus_composer = true;
                 }
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
             }
             Action::CloseMentions => self.mention_start = None,
+            Action::InsertSlashCompletion { start, end, text } => {
+                let slash_at = start
+                    .checked_add(1)
+                    .is_some_and(|after| self.composer.get(start..after) == Some("/"));
+                if slash_at
+                    && start <= end
+                    && self.composer.is_char_boundary(start)
+                    && self.composer.is_char_boundary(end)
+                {
+                    self.composer.replace_range(start..end, &text);
+                    let cursor = self.composer[..start].chars().count() + text.chars().count();
+                    self.set_composer_cursor(ctx, cursor);
+                    self.focus_composer = true;
+                }
+                self.clear_composer_popups();
+            }
+            Action::RunSlashCommand(text) => self.run_slash_command(&text),
+            Action::SetChatAutoReply {
+                chat,
+                mode,
+                allow_group,
+            } => self.set_chat_auto_reply(chat, mode, allow_group),
+            Action::ToggleAutoReplyPaused => self.toggle_auto_reply_paused(),
             Action::SaveSticker(path) => {
                 self.backend.send(Command::SaveSticker { path });
                 self.toast(crate::i18n::gettext(self.locale, "Added to favorites"));
@@ -9300,8 +9753,7 @@ impl App {
                     self.new_chat_search.clear();
                     self.new_group = Some(crate::new_group::Draft::adding(chat.clone(), existing));
                 }
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
                 if matches!(&dialog, Dialog::CreatePoll(_)) && !self.poll_creating {
                     self.poll_draft = Default::default();
                 }
@@ -9567,8 +10019,7 @@ impl App {
                 self.page = Page::Chats;
                 self.focus_composer = false;
                 self.focus_search = true;
-                self.emoji_start = None;
-                self.mention_start = None;
+                self.clear_composer_popups();
             }
             Action::FocusSettingsSearch => {
                 self.page = Page::Settings;
@@ -10677,6 +11128,28 @@ impl App {
         self.end_pending_follow(ctx);
         self.handle_events();
         self.poll_ai_token();
+        self.poll_ai_direct_key();
+        self.poll_ai_whisper_key();
+        self.poll_ai_audio_tools();
+        self.poll_ai_persona();
+        // Only the real app touches the keyring and the disk for the direct
+        // mode; tests and demos keep their own synthetic state.
+        if self.pauses_media
+            && self.settings.ai.enabled
+            && self.settings.ai.connection_mode == crate::settings::AiConnectionMode::Direct
+        {
+            self.ensure_ai_direct_key();
+            self.ensure_ai_persona();
+            if self.settings.ai.include_audio_transcripts
+                && matches!(
+                    self.settings.ai.audio_transcription_mode,
+                    crate::settings::AudioTranscriptionMode::Auto
+                        | crate::settings::AudioTranscriptionMode::WhisperApi
+                )
+            {
+                self.ensure_ai_whisper_key();
+            }
+        }
         if self.open_chat.is_none() || !self.chat_view() || self.editing.is_some() {
             self.ai_popup_open = false;
             self.ai_popup_chat = None;
@@ -10842,10 +11315,17 @@ impl App {
         self.recording = None;
         self.ai_popup_open = false;
         self.cancel_ai();
+        self.reset_ai_panel();
+        self.reset_ai_models();
         self.dismiss_ai_reply();
         self.ai_token_draft.clear();
         self.ai_token_status = None;
         self.ai_slug_hint = false;
+        self.ai_direct_key_draft.clear();
+        self.ai_direct_key_status = None;
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+        self.reset_ai_detection();
         self.player.stop();
         self.video.stop();
         self.voice_chat = None;
@@ -11794,8 +12274,7 @@ impl App {
         state.cursor.set_char_range(Some(range));
         egui::TextEdit::store_state(ctx, id, state);
         ctx.memory_mut(|memory| memory.request_focus(id));
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         self.focus_composer = true;
     }
 
@@ -11816,20 +12295,46 @@ impl App {
         self.set_composer_cursor(ctx, at + text.chars().count());
     }
 
-    /// The panel connection, once its token and account are known.
-    pub fn ai_config(&self) -> Option<crate::ai::AiConfig> {
-        let token = self.ai_token.clone()?;
-        if token.is_empty() {
+    /// The slug this account chose itself, if any.
+    fn ai_own_slug(&self) -> Option<String> {
+        self.account()
+            .settings
+            .ai_account_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|slug| !slug.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// This account's panel slug, falling back to the shared one only when
+    /// ZapWell and the panel each have just one account. Otherwise the shared
+    /// slug names another account's persona and must not be borrowed.
+    pub fn ai_account_slug(&self) -> Option<String> {
+        if let Some(own) = self.ai_own_slug() {
+            return Some(own);
+        }
+        if self.accounts.len() != 1 || self.ai_panel_accounts.len() > 1 {
             return None;
         }
-        let account_slug = self.settings.ai.account_slug.as_deref()?.trim().to_owned();
-        if account_slug.is_empty() {
+        self.settings
+            .ai
+            .account_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|slug| !slug.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// The panel connection before an account is chosen, for bootstrap.
+    fn ai_panel_config(&self) -> Option<crate::ai::AiConfig> {
+        let token = self.ai_token.clone()?;
+        if token.is_empty() {
             return None;
         }
         Some(crate::ai::AiConfig {
             base_url: self.settings.ai.base_url.trim().to_owned(),
             panel_token: token,
-            account_slug,
+            account_slug: self.ai_account_slug().unwrap_or_default(),
             model: self
                 .settings
                 .ai
@@ -11841,10 +12346,1322 @@ impl App {
         })
     }
 
+    /// The panel connection, once its token and account are known.
+    pub fn ai_config(&self) -> Option<crate::ai::AiConfig> {
+        let config = self.ai_panel_config()?;
+        (!config.account_slug.is_empty()).then_some(config)
+    }
+
+    /// How the assistant reaches a model: the panel, or the provider itself.
+    pub fn ai_connection_mode(&self) -> crate::settings::AiConnectionMode {
+        self.settings.ai.connection_mode
+    }
+
+    /// Changes how the assistant reaches a model, forgetting answers that
+    /// belong to the previous choice.
+    pub fn set_ai_connection_mode(&mut self, mode: crate::settings::AiConnectionMode) {
+        if self.settings.ai.connection_mode == mode {
+            return;
+        }
+        self.settings.ai.connection_mode = mode;
+        self.mark_settings_dirty();
+        self.cancel_ai();
+        self.dismiss_ai_reply();
+        self.reset_ai_models();
+        self.reset_ai_panel();
+        self.reset_ai_detection();
+        self.ai_assist_apply = None;
+        self.ai_error = None;
+        if mode == crate::settings::AiConnectionMode::Direct {
+            self.ensure_ai_direct_key();
+            self.reload_ai_persona();
+        }
+    }
+
+    /// Chooses the provider the direct mode talks to. The previous provider's
+    /// address, model, key, and answers do not carry over.
+    pub fn set_ai_direct_provider(&mut self, provider: crate::settings::DirectProviderKind) {
+        if self.settings.ai.direct_provider == provider {
+            return;
+        }
+        self.settings.ai.direct_provider = provider;
+        self.settings.ai.direct_base_url = None;
+        self.settings.ai.direct_model = None;
+        self.mark_settings_dirty();
+        self.cancel_ai();
+        self.dismiss_ai_reply();
+        self.reset_ai_models();
+        self.reset_ai_panel();
+        self.reset_ai_direct_key();
+        self.ai_assist_apply = None;
+        self.ai_error = None;
+        if self.settings.ai.connection_mode == crate::settings::AiConnectionMode::Direct {
+            self.ensure_ai_direct_key();
+        }
+    }
+
+    /// Adopts a provider the detection found and, when it offers one, the
+    /// address it answered on. A provider that is not available is ignored.
+    pub fn select_detected_ai_provider(
+        &mut self,
+        provider: crate::settings::DirectProviderKind,
+    ) -> bool {
+        let detected = self
+            .ai_detected_providers
+            .iter()
+            .find(|candidate| candidate.kind == provider && candidate.available)
+            .cloned();
+        let Some(detected) = detected else {
+            return false;
+        };
+        self.set_ai_direct_provider(provider);
+        if provider.uses_base_url()
+            && let Some(base_url) = detected
+                .base_url
+                .map(|url| url.trim().to_owned())
+                .filter(|url| !url.is_empty())
+        {
+            self.settings.ai.direct_base_url = Some(base_url);
+            self.mark_settings_dirty();
+        }
+        true
+    }
+
+    /// Whether the assistant can answer with what is known now. A direct
+    /// provider whose keyring entry is still being read is not ready yet.
+    pub fn ai_ready(&self) -> bool {
+        match self.settings.ai.connection_mode {
+            crate::settings::AiConnectionMode::McpPanel => self.ai_config().is_some(),
+            crate::settings::AiConnectionMode::Direct => {
+                let provider = self.settings.ai.direct_provider;
+                if provider.accepts_api_key()
+                    && (!self.ai_direct_key_loaded || self.ai_direct_key_provider != Some(provider))
+                {
+                    return false;
+                }
+                !provider.needs_api_key()
+                    || self
+                        .ai_direct_key
+                        .as_ref()
+                        .is_some_and(|key| !key.is_empty())
+            }
+        }
+    }
+
+    /// The backend that answers the next assistant request, for the mode the
+    /// reader chose. The keyring is never read here: the cached key is used.
+    pub fn ai_backend_config(&self) -> Option<crate::ai::AiBackendConfig> {
+        if !self.ai_ready() {
+            return None;
+        }
+        match self.settings.ai.connection_mode {
+            crate::settings::AiConnectionMode::McpPanel => {
+                self.ai_config().map(crate::ai::AiBackendConfig::McpPanel)
+            }
+            crate::settings::AiConnectionMode::Direct => {
+                let provider = self.settings.ai.direct_provider;
+                // Only a provider that is reached at an address this reader
+                // may change carries one, so an old local address never follows
+                // the choice to a cloud provider.
+                let base_url = provider
+                    .uses_base_url()
+                    .then(|| {
+                        self.settings
+                            .ai
+                            .direct_base_url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|url| !url.is_empty())
+                            .map(str::to_owned)
+                    })
+                    .flatten();
+                let api_key = provider
+                    .accepts_api_key()
+                    .then(|| self.ai_direct_key.clone())
+                    .flatten();
+                let model = self
+                    .settings
+                    .ai
+                    .direct_model
+                    .clone()
+                    .filter(|model| !model.trim().is_empty());
+                let audio = self.ai_audio_config();
+                Some(crate::ai::AiBackendConfig::Direct(
+                    crate::ai::DirectAiConfig {
+                        provider,
+                        base_url,
+                        api_key,
+                        model,
+                        persona_path: self.ai_persona_path(),
+                        context_limit: self.settings.ai.context_limit.clamp(5, 100),
+                        timeout_secs: self.settings.ai.timeout_secs.clamp(15, 600),
+                        audio,
+                    },
+                ))
+            }
+        }
+    }
+
+    /// The audio transcription settings, when the direct mode may use them.
+    /// The keyring is never read here: the cached key is used.
+    fn ai_audio_config(&self) -> Option<crate::ai::audio::AudioTranscriptionConfig> {
+        if !self.settings.ai.include_audio_transcripts
+            || self.settings.ai.audio_transcription_mode
+                == crate::settings::AudioTranscriptionMode::Disabled
+        {
+            return None;
+        }
+        let provider = self.settings.ai.direct_provider;
+        let base_url = provider
+            .uses_base_url()
+            .then(|| {
+                self.settings
+                    .ai
+                    .direct_base_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let api_key = provider
+            .accepts_api_key()
+            .then(|| self.ai_direct_key.clone())
+            .flatten();
+        let model = self
+            .settings
+            .ai
+            .direct_model
+            .clone()
+            .filter(|model| !model.trim().is_empty());
+        let clean = |value: &str| {
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        };
+        Some(crate::ai::audio::AudioTranscriptionConfig {
+            mode: self.settings.ai.audio_transcription_mode,
+            whisper_api_key: self.ai_whisper_key.clone(),
+            whisper_base_url: clean(&self.settings.ai.audio_whisper_base_url),
+            whisper_model: clean(&self.settings.ai.audio_whisper_model),
+            whisper_cli_model: clean(&self.settings.ai.audio_whisper_cli_model),
+            provider,
+            base_url,
+            api_key,
+            model,
+            timeout_secs: self.settings.ai.timeout_secs.clamp(15, 600),
+            cache_dir: self.account().dirs.ai_transcript_cache_dir(),
+        })
+    }
+
+    /// Whether this account may transcribe a voice message and read its text.
+    /// The panel's capability is unknown until its bootstrap answer arrives,
+    /// so the button is offered until the panel says it cannot.
+    pub fn ai_audio_enabled(&self) -> bool {
+        if !self.settings.ai.enabled || !self.settings.ai.include_audio_transcripts {
+            return false;
+        }
+        match self.settings.ai.connection_mode {
+            crate::settings::AiConnectionMode::McpPanel => {
+                !self.ai_bootstrap_loaded || self.ai_capabilities.audio_transcription
+            }
+            crate::settings::AiConnectionMode::Direct => {
+                self.settings.ai.audio_transcription_mode
+                    != crate::settings::AudioTranscriptionMode::Disabled
+            }
+        }
+    }
+
+    /// Asks the worker for the transcripts it already cached for the voice
+    /// messages of `chat`. Only the ones without a state are asked about, and
+    /// each one only once.
+    pub fn load_ai_transcripts(&mut self, chat: &str) {
+        if !self.ai_audio_enabled() {
+            return;
+        }
+        let mut missing = Vec::new();
+        if let Some(conversation) = self.conversations.get(chat) {
+            for message in &conversation.messages {
+                if !matches!(message.content, Content::Audio { .. }) {
+                    continue;
+                }
+                let key = (chat.to_owned(), message.id.clone());
+                if !self.account().ai_transcripts.contains_key(&key)
+                    && !self.account().ai_transcript_queries.contains(&key)
+                {
+                    missing.push(message.id.clone());
+                }
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        for message in &missing {
+            self.account_mut()
+                .ai_transcript_queries
+                .insert((chat.to_owned(), message.clone()));
+        }
+        self.backend.send(Command::AiLoadTranscripts {
+            chat: chat.to_owned(),
+            message_ids: missing,
+        });
+    }
+
+    /// Asks for one voice message's transcript. In the direct mode the file
+    /// is downloaded first when it is not on disk, and the transcription
+    /// resumes when its download lands (`resumed`).
+    fn start_ai_transcribe(&mut self, chat: ChatId, message: String, force: bool, resumed: bool) {
+        // With transcription off, a click that still reaches here must not
+        // replace a transcript already made with a failure, nor ask anyone.
+        if !self.ai_audio_enabled() {
+            return;
+        }
+        let Some(config) = self.ai_backend_config() else {
+            let reason = self.ai_missing_config_message();
+            self.set_ai_transcript_failed(chat, message, reason);
+            return;
+        };
+        let key = (chat.clone(), message.clone());
+        // A request already under way is not asked again, unless the reader
+        // forced a fresh transcription. A resume takes over the Pending state
+        // its download wrote.
+        if !force
+            && !resumed
+            && matches!(
+                self.account().ai_transcripts.get(&key),
+                Some(crate::ai::audio::AiTranscriptState::Pending { .. })
+            )
+        {
+            return;
+        }
+        if let crate::ai::AiBackendConfig::Direct(direct) = &config {
+            if direct.audio.is_none() {
+                self.set_ai_transcript_failed(
+                    chat,
+                    message,
+                    "A transcrição de áudio não está configurada".into(),
+                );
+                return;
+            }
+            let downloaded = self
+                .conversations
+                .get(&chat)
+                .and_then(|conversation| conversation.message(&message))
+                .and_then(|message| message.content.media())
+                .is_some_and(|media| media.path.as_ref().is_some_and(|path| path.is_file()));
+            if !downloaded {
+                let request_id = self.take_ai_request();
+                self.account_mut().ai_transcripts.insert(
+                    key.clone(),
+                    crate::ai::audio::AiTranscriptState::Pending { request_id },
+                );
+                self.account_mut()
+                    .ai_pending_download_transcribe
+                    .insert(key);
+                self.backend.send(Command::Download {
+                    // The reader asked for this message's text, so the
+                    // automatic size limit does not apply.
+                    manual: true,
+                    card: None,
+                    chat,
+                    message,
+                });
+                return;
+            }
+        }
+        let request_id = self.take_ai_request();
+        self.account_mut().ai_transcripts.insert(
+            key,
+            crate::ai::audio::AiTranscriptState::Pending { request_id },
+        );
+        self.backend.send(Command::AiTranscribeAudio {
+            request_id,
+            chat,
+            message,
+            config,
+            force,
+        });
+    }
+
+    fn set_ai_transcript_failed(&mut self, chat: ChatId, message: String, reason: String) {
+        self.account_mut().ai_transcripts.insert(
+            (chat, message),
+            crate::ai::audio::AiTranscriptState::Failed(reason),
+        );
+    }
+
+    /// The message shown when the chosen mode cannot answer yet.
+    fn ai_missing_config_message(&self) -> String {
+        match self.settings.ai.connection_mode {
+            crate::settings::AiConnectionMode::McpPanel => crate::i18n::gettext(
+                self.locale,
+                "Adicione o token e a conta do painel em Configurações > IA.",
+            )
+            .into_owned(),
+            crate::settings::AiConnectionMode::Direct => {
+                let provider = self.settings.ai.direct_provider;
+                if provider.needs_api_key() && !self.ai_direct_key_loaded {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "A chave do provedor está sendo lida. Tente de novo em instantes.",
+                    )
+                    .into_owned()
+                } else if provider.needs_api_key() {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Salve a chave do provedor em Configurações > IA.",
+                    )
+                    .into_owned()
+                } else if provider.accepts_api_key() && !self.ai_direct_key_loaded {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "A chave do provedor está sendo lida. Tente de novo em instantes.",
+                    )
+                    .into_owned()
+                } else {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Escolha o provedor de IA em Configurações > IA.",
+                    )
+                    .into_owned()
+                }
+            }
+        }
+    }
+
+    /// Files the panel's bootstrap answer: its accounts, the slug this
+    /// number matches, its defaults and capabilities, and the models when it
+    /// carried them.
+    fn apply_ai_bootstrap(&mut self, info: crate::ai::AiBootstrapInfo) {
+        self.ai_bootstrap_loaded = true;
+        self.ai_bootstrap_error = None;
+        self.ai_panel_accounts = info.accounts.clone();
+        self.ai_capabilities = info.capabilities;
+        let _ = self.adopt_ai_account_slug(&info.accounts);
+        if self
+            .settings
+            .ai
+            .model
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+            && let Some(model) = info.default_model.clone()
+        {
+            self.settings.ai.model = Some(model);
+            self.mark_settings_dirty();
+        }
+        // The panel's defaults only fill a setting the reader never touched:
+        // the stock 40 messages and 180 seconds.
+        if self.settings.ai.context_limit == 40
+            && let Some(limit) = info
+                .default_context_limit
+                .filter(|limit| (5..=100).contains(limit))
+            && limit != self.settings.ai.context_limit
+        {
+            self.settings.ai.context_limit = limit;
+            self.mark_settings_dirty();
+        }
+        if self.settings.ai.timeout_secs == 180
+            && let Some(timeout) = info
+                .default_timeout_secs
+                .filter(|timeout| (15..=600).contains(timeout))
+            && timeout != self.settings.ai.timeout_secs
+        {
+            self.settings.ai.timeout_secs = timeout;
+            self.mark_settings_dirty();
+        }
+        if !info.providers.is_empty() {
+            self.ai_models = info.providers;
+            self.ai_models_loaded = true;
+            self.ai_models_error = None;
+            return;
+        }
+        if self.ai_models.is_empty()
+            && !self.ai_models_loaded
+            && self.ai_models_request.is_none()
+            && self.ai_models_error.is_none()
+            && self.ai_config().is_some()
+        {
+            self.request_ai_models();
+        }
+    }
+
+    /// Saves the panel account this WhatsApp account is, when its own JID or
+    /// privacy id names one exactly, or when there is one account on each
+    /// side. A slug chosen here wins, and the shared legacy slug is never
+    /// copied onto another account.
+    fn adopt_ai_account_slug(&mut self, accounts: &[crate::ai::AiPanelAccount]) -> Option<String> {
+        if self.ai_own_slug().is_some() {
+            return None;
+        }
+        let own_jids: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let matched = crate::ai::match_panel_account_identity(accounts, &own_jids)
+            .map(|account| account.slug.clone());
+        let matched = matched.or_else(|| {
+            let mut enabled = accounts.iter().filter(|account| account.enabled);
+            match (self.accounts.len(), enabled.next(), enabled.next()) {
+                (1, Some(account), None) => Some(account.slug.clone()),
+                _ => None,
+            }
+        });
+        if let Some(slug) = matched.as_deref() {
+            self.account_mut().settings.ai_account_slug = Some(slug.to_owned());
+            self.account_mut().mark_settings_dirty();
+        }
+        matched
+    }
+
     fn take_ai_request(&mut self) -> u64 {
         let request_id = self.next_ai_request;
         self.next_ai_request = self.next_ai_request.wrapping_add(1);
         request_id
+    }
+
+    /// Asks this computer which local providers it can reach, without
+    /// touching the network from the interface thread.
+    pub fn request_ai_detect_local(&mut self) {
+        if self.app_lock.is_locked() || self.ai_detect_request.is_some() {
+            return;
+        }
+        let request_id = self.take_ai_request();
+        self.ai_detect_request = Some(request_id);
+        self.ai_detect_loaded = false;
+        self.ai_detect_error = None;
+        self.backend.send(Command::AiDetectLocal { request_id });
+    }
+
+    /// Forgets the providers the last detection found and stops the one in
+    /// flight.
+    pub fn reset_ai_detection(&mut self) {
+        if let Some(request_id) = self.ai_detect_request.take() {
+            self.backend.send(Command::AiCancel { request_id });
+        }
+        self.ai_detected_providers.clear();
+        self.ai_detect_loaded = false;
+        self.ai_detect_error = None;
+    }
+
+    /// Reads the chosen provider's API key from the keyring, once.
+    pub fn ensure_ai_direct_key(&mut self) {
+        let provider = self.settings.ai.direct_provider;
+        if self.ai_direct_key_provider != Some(provider) {
+            // The cache belongs to another provider.
+            self.ai_direct_key = None;
+            self.ai_direct_key_loaded = false;
+            self.ai_direct_key_loading = false;
+            self.ai_direct_key_status = None;
+            self.ai_direct_key_rx = None;
+            self.ai_direct_key_remove_after = false;
+        }
+        self.ai_direct_key_provider = Some(provider);
+        if !provider.accepts_api_key() {
+            self.ai_direct_key = None;
+            self.ai_direct_key_loaded = true;
+            self.ai_direct_key_loading = false;
+            self.ai_direct_key_status = None;
+            return;
+        }
+        if self.ai_direct_key_loaded || self.ai_direct_key_loading {
+            return;
+        }
+        self.ai_direct_key_loading = true;
+        self.ai_direct_key_status = None;
+        self.ai_direct_key_rx = Some(Self::spawn_direct_key_job(
+            provider,
+            move || match crate::ai::read_direct_api_key(provider) {
+                Ok(key) => DirectKeyEvent::Loaded { provider, key },
+                Err(error) => DirectKeyEvent::Failed {
+                    provider,
+                    message: format!("{error}"),
+                },
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Saves the direct key typed in Settings in the keyring alone.
+    pub fn save_ai_direct_key(&mut self) {
+        if self.ai_direct_key_loading {
+            return;
+        }
+        let provider = self.settings.ai.direct_provider;
+        if !provider.accepts_api_key() {
+            self.ai_direct_key_status = Some((
+                false,
+                crate::i18n::gettext(self.locale, "Este provedor não usa chave.").into_owned(),
+            ));
+            return;
+        }
+        let key = self.ai_direct_key_draft.trim().to_owned();
+        if key.is_empty() {
+            self.ai_direct_key_status = Some((
+                false,
+                crate::i18n::gettext(self.locale, "Digite a chave do provedor primeiro.")
+                    .into_owned(),
+            ));
+            return;
+        }
+        self.ai_direct_key_remove_after = false;
+        self.ai_direct_key_loading = true;
+        self.ai_direct_key_status = None;
+        self.ai_direct_key_rx = Some(Self::spawn_direct_key_job(
+            provider,
+            move || match crate::ai::write_direct_api_key(provider, &key) {
+                Ok(()) => DirectKeyEvent::Saved {
+                    provider,
+                    key: crate::ai::PanelToken::new(key),
+                },
+                Err(error) => DirectKeyEvent::Failed {
+                    provider,
+                    message: format!("{error}"),
+                },
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Reads the keyring again after a failed read, on the reader's ask.
+    pub fn retry_ai_direct_key(&mut self) {
+        if self.ai_direct_key_loading {
+            return;
+        }
+        self.ai_direct_key_loaded = false;
+        self.ai_direct_key_status = None;
+        self.ensure_ai_direct_key();
+    }
+
+    /// Forgets the chosen provider's key, in the keyring and here.
+    pub fn remove_ai_direct_key(&mut self) {
+        if self.ai_direct_key_loading {
+            self.ai_direct_key_remove_after = true;
+            return;
+        }
+        let provider = self.settings.ai.direct_provider;
+        self.ai_direct_key_remove_after = false;
+        self.ai_direct_key_loading = true;
+        self.ai_direct_key_status = None;
+        self.ai_direct_key_rx = Some(Self::spawn_direct_key_job(
+            provider,
+            move || match crate::ai::delete_direct_api_key(provider) {
+                Ok(()) => DirectKeyEvent::Removed { provider },
+                Err(error) => DirectKeyEvent::Failed {
+                    provider,
+                    message: format!("{error}"),
+                },
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Forgets the cached key, e.g. after another provider was chosen. The
+    /// keyring entry itself stays.
+    fn reset_ai_direct_key(&mut self) {
+        self.ai_direct_key_rx = None;
+        self.ai_direct_key = None;
+        self.ai_direct_key_provider = None;
+        self.ai_direct_key_loaded = false;
+        self.ai_direct_key_loading = false;
+        self.ai_direct_key_draft.clear();
+        self.ai_direct_key_status = None;
+        self.ai_direct_key_remove_after = false;
+    }
+
+    fn poll_ai_direct_key(&mut self) {
+        let Some(receiver) = self.ai_direct_key_rx.as_ref() else {
+            return;
+        };
+        let current = self.settings.ai.direct_provider;
+        let event = match receiver.try_recv() {
+            Ok(event) => event,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => DirectKeyEvent::Failed {
+                provider: current,
+                message: crate::i18n::gettext(
+                    self.locale,
+                    "Não foi possível concluir a tarefa do chaveiro.",
+                )
+                .into_owned(),
+            },
+        };
+        self.ai_direct_key_rx = None;
+        self.ai_direct_key_loading = false;
+        // An answer for the provider that was chosen when the job started is
+        // dropped if another one is chosen meanwhile.
+        let event_provider = match &event {
+            DirectKeyEvent::Loaded { provider, .. }
+            | DirectKeyEvent::Saved { provider, .. }
+            | DirectKeyEvent::Removed { provider }
+            | DirectKeyEvent::Failed { provider, .. } => *provider,
+        };
+        if event_provider != current {
+            return;
+        }
+        match event {
+            DirectKeyEvent::Loaded { provider, key } => {
+                self.ai_direct_key_provider = Some(provider);
+                self.ai_direct_key = key;
+                self.ai_direct_key_loaded = true;
+            }
+            DirectKeyEvent::Saved { provider, key } => {
+                self.ai_direct_key_provider = Some(provider);
+                self.ai_direct_key = Some(key);
+                self.ai_direct_key_loaded = true;
+                self.ai_direct_key_draft.clear();
+                self.ai_direct_key_status = Some((
+                    true,
+                    crate::i18n::gettext(self.locale, "Chave salva.").into_owned(),
+                ));
+            }
+            DirectKeyEvent::Removed { provider } => {
+                self.ai_direct_key_provider = Some(provider);
+                self.ai_direct_key = None;
+                self.ai_direct_key_loaded = true;
+                self.ai_direct_key_draft.clear();
+                self.ai_direct_key_status = Some((
+                    true,
+                    crate::i18n::gettext(self.locale, "Chave removida.").into_owned(),
+                ));
+            }
+            DirectKeyEvent::Failed { provider, message } => {
+                // Do not retry the keyring on every frame; the status offers
+                // an explicit retry, and a save or removal can try again.
+                self.ai_direct_key_provider = Some(provider);
+                self.ai_direct_key_loaded = true;
+                self.ai_direct_key_status = Some((false, message));
+            }
+        }
+        if self.ai_direct_key_remove_after {
+            self.ai_direct_key_remove_after = false;
+            self.remove_ai_direct_key();
+        }
+    }
+
+    fn spawn_direct_key_job(
+        provider: crate::settings::DirectProviderKind,
+        job: impl FnOnce() -> DirectKeyEvent + Send + 'static,
+        waker: Waker,
+    ) -> std::sync::mpsc::Receiver<DirectKeyEvent> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let fallback = sender.clone();
+        let failed_waker = waker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ai-direct-key".into())
+            .spawn(move || {
+                let event = job();
+                let _ = sender.send(event);
+                waker.wake();
+            });
+        if spawned.is_err() {
+            let _ = fallback.send(DirectKeyEvent::Failed {
+                provider,
+                message: "Não foi possível iniciar a tarefa do chaveiro.".into(),
+            });
+            failed_waker.wake();
+        }
+        receiver
+    }
+
+    /// Reads the transcription endpoint's key from the keyring, once.
+    pub fn ensure_ai_whisper_key(&mut self) {
+        if self.ai_whisper_key_loaded || self.ai_whisper_key_loading {
+            return;
+        }
+        if !self.pauses_media {
+            // Tests and demos keep their own synthetic state, as the other
+            // keyring entries do.
+            self.ai_whisper_key_loaded = true;
+            return;
+        }
+        self.ai_whisper_key_loading = true;
+        self.ai_whisper_key_error = None;
+        self.ai_whisper_key_rx = Some(Self::spawn_whisper_key_job(
+            move || match crate::ai::read_whisper_api_key() {
+                Ok(key) => WhisperKeyEvent::Loaded(key),
+                Err(error) => WhisperKeyEvent::Failed(format!("{error}")),
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Saves the transcription endpoint's key typed in Settings in the
+    /// keyring alone.
+    pub fn save_ai_whisper_key(&mut self) {
+        if self.ai_whisper_key_loading {
+            return;
+        }
+        let key = self.ai_whisper_key_input.trim().to_owned();
+        if key.is_empty() {
+            self.ai_whisper_key_error = Some("Digite a chave da transcrição primeiro.".into());
+            return;
+        }
+        if !self.pauses_media {
+            self.ai_whisper_key = Some(crate::ai::PanelToken::new(key));
+            self.ai_whisper_key_loaded = true;
+            self.ai_whisper_key_input.clear();
+            self.ai_whisper_key_error = None;
+            return;
+        }
+        self.ai_whisper_key_remove_after = false;
+        self.ai_whisper_key_loading = true;
+        self.ai_whisper_key_error = None;
+        self.ai_whisper_key_rx = Some(Self::spawn_whisper_key_job(
+            move || match crate::ai::write_whisper_api_key(&key) {
+                Ok(()) => WhisperKeyEvent::Saved(crate::ai::PanelToken::new(key)),
+                Err(error) => WhisperKeyEvent::Failed(format!("{error}")),
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Reads the transcription keyring again after a failed read.
+    pub fn retry_ai_whisper_key(&mut self) {
+        if self.ai_whisper_key_loading {
+            return;
+        }
+        self.ai_whisper_key_loaded = false;
+        self.ai_whisper_key_error = None;
+        self.ensure_ai_whisper_key();
+    }
+
+    /// Forgets the transcription endpoint's key, in the keyring and here.
+    pub fn remove_ai_whisper_key(&mut self) {
+        if self.ai_whisper_key_loading {
+            self.ai_whisper_key_remove_after = true;
+            return;
+        }
+        if !self.pauses_media {
+            self.ai_whisper_key = None;
+            self.ai_whisper_key_loaded = true;
+            self.ai_whisper_key_input.clear();
+            self.ai_whisper_key_error = None;
+            return;
+        }
+        self.ai_whisper_key_remove_after = false;
+        self.ai_whisper_key_loading = true;
+        self.ai_whisper_key_error = None;
+        self.ai_whisper_key_rx = Some(Self::spawn_whisper_key_job(
+            move || match crate::ai::delete_whisper_api_key() {
+                Ok(()) => WhisperKeyEvent::Removed,
+                Err(error) => WhisperKeyEvent::Failed(format!("{error}")),
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    fn poll_ai_whisper_key(&mut self) {
+        let Some(receiver) = self.ai_whisper_key_rx.as_ref() else {
+            return;
+        };
+        let event = match receiver.try_recv() {
+            Ok(event) => event,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                WhisperKeyEvent::Failed("Não foi possível concluir a tarefa do chaveiro.".into())
+            }
+        };
+        self.ai_whisper_key_rx = None;
+        self.ai_whisper_key_loading = false;
+        match event {
+            WhisperKeyEvent::Loaded(key) => {
+                self.ai_whisper_key = key;
+                self.ai_whisper_key_loaded = true;
+                self.ai_whisper_key_error = None;
+            }
+            WhisperKeyEvent::Saved(key) => {
+                self.ai_whisper_key = Some(key);
+                self.ai_whisper_key_loaded = true;
+                self.ai_whisper_key_input.clear();
+                self.ai_whisper_key_error = None;
+            }
+            WhisperKeyEvent::Removed => {
+                self.ai_whisper_key = None;
+                self.ai_whisper_key_loaded = true;
+                self.ai_whisper_key_input.clear();
+                self.ai_whisper_key_error = None;
+            }
+            // Do not retry the keyring on every frame; the status offers an
+            // explicit retry, and a save or removal can try again.
+            WhisperKeyEvent::Failed(message) => {
+                self.ai_whisper_key_loaded = true;
+                self.ai_whisper_key_error = Some(message);
+            }
+        }
+        if self.ai_whisper_key_remove_after {
+            self.ai_whisper_key_remove_after = false;
+            self.remove_ai_whisper_key();
+        }
+    }
+
+    fn spawn_whisper_key_job(
+        job: impl FnOnce() -> WhisperKeyEvent + Send + 'static,
+        waker: Waker,
+    ) -> std::sync::mpsc::Receiver<WhisperKeyEvent> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let fallback = sender.clone();
+        let failed_waker = waker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ai-whisper-key".into())
+            .spawn(move || {
+                let event = job();
+                let _ = sender.send(event);
+                waker.wake();
+            });
+        if spawned.is_err() {
+            let _ = fallback.send(WhisperKeyEvent::Failed(
+                "Não foi possível iniciar a tarefa do chaveiro.".into(),
+            ));
+            failed_waker.wake();
+        }
+        receiver
+    }
+
+    /// Finds `ffmpeg` and a local `whisper` tool off the interface thread,
+    /// once per run, only when the audio settings ask for them.
+    pub fn ensure_ai_audio_tools(&mut self) {
+        if self.ai_audio_tools.is_some() || self.ai_audio_tools_pending {
+            return;
+        }
+        self.ai_audio_tools_pending = true;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let waker = self.waker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ai-audio-tools".into())
+            .spawn(move || {
+                let tools = crate::ai::audio::detect_audio_tools();
+                let _ = sender.send(tools);
+                waker.wake();
+            });
+        if spawned.is_err() {
+            self.ai_audio_tools_pending = false;
+            self.ai_audio_tools = Some(crate::ai::audio::AudioToolsDetected::default());
+            return;
+        }
+        self.ai_audio_tools_rx = Some(receiver);
+    }
+
+    fn poll_ai_audio_tools(&mut self) {
+        let Some(receiver) = self.ai_audio_tools_rx.as_ref() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(tools) => {
+                self.ai_audio_tools = Some(tools);
+                self.ai_audio_tools_pending = false;
+                self.ai_audio_tools_rx = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.ai_audio_tools_pending = false;
+                self.ai_audio_tools_rx = None;
+                self.ai_audio_tools = Some(crate::ai::audio::AudioToolsDetected::default());
+            }
+        }
+    }
+
+    /// The persona document every account shares, when one was chosen.
+    pub fn ai_persona_global_path(&self) -> Option<String> {
+        clean_ai_persona_path(self.settings.ai.persona_path.as_deref())
+    }
+
+    /// This account's own persona document, when it named one.
+    pub fn ai_persona_account_path(&self) -> Option<String> {
+        clean_ai_persona_path(self.account().settings.ai_persona_path.as_deref())
+    }
+
+    /// The persona document in use: this account's own, else the shared one.
+    pub fn ai_persona_path(&self) -> Option<PathBuf> {
+        self.ai_persona_account_path()
+            .or_else(|| self.ai_persona_global_path())
+            .map(PathBuf::from)
+    }
+
+    /// Whether an account's own document is in use.
+    pub fn ai_persona_uses_account(&self) -> bool {
+        self.ai_persona_account_path().is_some()
+    }
+
+    /// Where the document in use comes from, for the block's selector.
+    pub fn ai_persona_scope(&self) -> AiPersonaScope {
+        if self.ai_persona_uses_account() {
+            AiPersonaScope::Account
+        } else {
+            AiPersonaScope::Global
+        }
+    }
+
+    /// Changes one scope's document. The other scope stays as it was, so an
+    /// account that names no document keeps falling back to the shared one.
+    pub fn set_ai_persona_path(&mut self, scope: AiPersonaScope, path: Option<String>) {
+        let path = path.and_then(|path| clean_ai_persona_path(Some(&path)));
+        self.store_ai_persona_path(scope, path);
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+        self.reload_ai_persona();
+    }
+
+    fn store_ai_persona_path(&mut self, scope: AiPersonaScope, path: Option<String>) {
+        let account_id = self.account().id.clone();
+        self.store_ai_persona_path_for(&account_id, scope, path);
+    }
+
+    /// Stores one scope's document for the account that asked. The shared
+    /// document belongs to the window; an account's own is written only while
+    /// that account is still listed, so a late job never lands on whichever
+    /// account happens to be on screen when it finishes.
+    fn store_ai_persona_path_for(
+        &mut self,
+        account_id: &AccountId,
+        scope: AiPersonaScope,
+        path: Option<String>,
+    ) {
+        match scope {
+            AiPersonaScope::Global => {
+                if self.settings.ai.persona_path != path {
+                    self.settings.ai.persona_path = path;
+                    self.mark_settings_dirty();
+                }
+            }
+            AiPersonaScope::Account => {
+                let Some(account) = self
+                    .accounts
+                    .iter_mut()
+                    .find(|account| &account.id == account_id)
+                else {
+                    return;
+                };
+                if account.settings.ai_persona_path != path {
+                    account.settings.ai_persona_path = path;
+                    account.mark_settings_dirty();
+                }
+            }
+        }
+    }
+
+    /// Reads the persona in use, unless it was already read or a read is
+    /// under way. Nothing here touches the disk on a frame where the block is
+    /// merely drawn.
+    pub fn ensure_ai_persona(&mut self) {
+        if self.ai_persona_loading {
+            return;
+        }
+        let Some(path) = self.ai_persona_path() else {
+            self.ai_persona_rx = None;
+            self.ai_persona_status = None;
+            self.ai_persona_error = None;
+            self.ai_persona_loaded = true;
+            return;
+        };
+        if self.ai_persona_loaded {
+            return;
+        }
+        self.ai_persona_loading = true;
+        self.ai_persona_error = None;
+        let account_id = self.account().id.clone();
+        self.ai_persona_rx = Some(Self::spawn_persona_job(
+            move || {
+                let result =
+                    crate::ai::persona::load_persona(&path).map_err(|error| format!("{error:#}"));
+                PersonaEvent::Loaded {
+                    account_id,
+                    path,
+                    result,
+                }
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Reads the persona in use again, e.g. after the file was edited.
+    pub fn reload_ai_persona(&mut self) {
+        self.ai_persona_rx = None;
+        self.ai_persona_loading = false;
+        self.ai_persona_loaded = false;
+        self.ai_persona_error = None;
+        self.ensure_ai_persona();
+    }
+
+    /// Writes the persona template to a file the reader picks, and uses it in
+    /// the block's chosen scope.
+    pub fn export_ai_persona_template(&mut self) {
+        if self.ai_persona_loading {
+            return;
+        }
+        let scope = self.ai_persona_target;
+        let account_id = self.account().id.clone();
+        self.ai_persona_loading = true;
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+        self.ai_persona_rx = Some(Self::spawn_persona_job(
+            move || {
+                let Some(path) = rfd::FileDialog::new()
+                    .set_title("Salvar modelo de personalidade")
+                    .set_file_name(crate::ai::persona::DEFAULT_TEMPLATE_FILENAME)
+                    .add_filter("Markdown", &["md", "markdown"])
+                    .save_file()
+                else {
+                    return PersonaEvent::Cancelled;
+                };
+                let result = crate::ai::persona::export_template(&path)
+                    .map_err(|error| format!("{error:#}"));
+                PersonaEvent::Exported {
+                    account_id,
+                    scope,
+                    path,
+                    result,
+                }
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Picks a persona document and, once it reads, uses it in the block's
+    /// chosen scope.
+    pub fn import_ai_persona(&mut self) {
+        if self.ai_persona_loading {
+            return;
+        }
+        let scope = self.ai_persona_target;
+        let account_id = self.account().id.clone();
+        self.ai_persona_loading = true;
+        self.ai_persona_error = None;
+        self.ai_persona_message = None;
+        self.ai_persona_rx = Some(Self::spawn_persona_job(
+            move || {
+                let Some(path) = rfd::FileDialog::new()
+                    .set_title("Escolher personalidade")
+                    .add_filter("Markdown", &["md", "markdown", "txt"])
+                    .pick_file()
+                else {
+                    return PersonaEvent::Cancelled;
+                };
+                let result =
+                    crate::ai::persona::load_persona(&path).map_err(|error| format!("{error:#}"));
+                PersonaEvent::Imported {
+                    account_id,
+                    scope,
+                    path,
+                    result,
+                }
+            },
+            self.waker.clone(),
+        ));
+    }
+
+    /// Opens the persona document in the reader's own editor.
+    pub fn open_ai_persona(&mut self) {
+        let Some(path) = self.ai_persona_path() else {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(self.locale, "Escolha um arquivo de personalidade primeiro.")
+                    .into_owned(),
+            );
+            return;
+        };
+        if !path.is_file() {
+            self.ai_persona_error = Some(
+                crate::i18n::gettext(
+                    self.locale,
+                    "O arquivo de personalidade não foi encontrado.",
+                )
+                .into_owned(),
+            );
+            return;
+        }
+        match open::that_detached(&path) {
+            Ok(()) => self.ai_persona_error = None,
+            Err(error) => self.ai_persona_error = Some(format!("{error}")),
+        }
+    }
+
+    /// Forgets the block's chosen scope's document. An account then falls
+    /// back to the shared one, if it has one.
+    pub fn clear_ai_persona(&mut self) {
+        let scope = self.ai_persona_target;
+        self.store_ai_persona_path(scope, None);
+        self.reload_ai_persona();
+        self.ai_persona_message =
+            Some(crate::i18n::gettext(self.locale, "Personalidade removida.").into_owned());
+    }
+
+    fn poll_ai_persona(&mut self) {
+        let Some(receiver) = self.ai_persona_rx.as_ref() else {
+            return;
+        };
+        let event = match receiver.try_recv() {
+            Ok(event) => event,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => PersonaEvent::Failed(
+                crate::i18n::gettext(self.locale, "Não foi possível ler a personalidade.")
+                    .into_owned(),
+            ),
+        };
+        self.ai_persona_rx = None;
+        self.ai_persona_loading = false;
+        match event {
+            PersonaEvent::Loaded {
+                account_id,
+                path,
+                result,
+            } => {
+                // A job from another account, or for a document that is no
+                // longer the one in use, must not fill this account's cache.
+                if account_id != self.account().id
+                    || self.ai_persona_path().as_deref() != Some(path.as_path())
+                {
+                    return;
+                }
+                match result {
+                    Ok(persona) => {
+                        self.ai_persona_status = Some(AiPersonaStatus {
+                            path: persona.path,
+                            char_count: persona.char_count,
+                            truncated: persona.truncated,
+                        });
+                        self.ai_persona_error = None;
+                    }
+                    Err(error) => {
+                        self.ai_persona_status = None;
+                        self.ai_persona_error = Some(error);
+                    }
+                }
+                self.ai_persona_loaded = true;
+            }
+            PersonaEvent::Exported {
+                account_id,
+                scope,
+                path,
+                result,
+            } => {
+                let active = account_id == self.account().id;
+                if active {
+                    self.ai_persona_loaded = true;
+                }
+                match result {
+                    Ok(()) => {
+                        let Some(stored) = path.to_str().map(str::to_owned) else {
+                            if active {
+                                self.ai_persona_error = Some(
+                                    crate::i18n::gettext(
+                                        self.locale,
+                                        "O caminho escolhido não pôde ser salvo.",
+                                    )
+                                    .into_owned(),
+                                );
+                            }
+                            return;
+                        };
+                        // The account that asked owns this document, even if
+                        // it is no longer the one on screen.
+                        self.store_ai_persona_path_for(&account_id, scope, Some(stored));
+                        if !active {
+                            return;
+                        }
+                        if self.ai_persona_path().as_deref() == Some(path.as_path()) {
+                            self.ai_persona_status = Some(AiPersonaStatus {
+                                path: path.clone(),
+                                char_count: crate::ai::persona::PERSONA_TEMPLATE_MD.chars().count(),
+                                truncated: false,
+                            });
+                        } else {
+                            // Another scope's document is in use; show that one.
+                            self.reload_ai_persona();
+                        }
+                        self.ai_persona_error = None;
+                        self.ai_persona_message = Some(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Modelo de personalidade salvo em {path}.",
+                            )
+                            .replace("{path}", &path.display().to_string()),
+                        );
+                    }
+                    Err(error) => {
+                        if active {
+                            self.ai_persona_error = Some(error);
+                        }
+                    }
+                }
+            }
+            PersonaEvent::Imported {
+                account_id,
+                scope,
+                path,
+                result,
+            } => {
+                let active = account_id == self.account().id;
+                if active {
+                    self.ai_persona_loaded = true;
+                }
+                match result {
+                    Ok(persona) => {
+                        let Some(stored) = path.to_str().map(str::to_owned) else {
+                            if active {
+                                self.ai_persona_error = Some(
+                                    crate::i18n::gettext(
+                                        self.locale,
+                                        "O caminho escolhido não pôde ser salvo.",
+                                    )
+                                    .into_owned(),
+                                );
+                            }
+                            return;
+                        };
+                        // The account that asked owns this document, even if
+                        // it is no longer the one on screen (or was removed).
+                        self.store_ai_persona_path_for(&account_id, scope, Some(stored));
+                        if !active {
+                            return;
+                        }
+                        if self.ai_persona_path().as_deref() == Some(path.as_path()) {
+                            self.ai_persona_status = Some(AiPersonaStatus {
+                                path: persona.path,
+                                char_count: persona.char_count,
+                                truncated: persona.truncated,
+                            });
+                        } else {
+                            // Another scope's document is in use; show that one.
+                            self.reload_ai_persona();
+                        }
+                        self.ai_persona_error = None;
+                        self.ai_persona_message = None;
+                    }
+                    Err(error) => {
+                        if active {
+                            self.ai_persona_error = Some(error);
+                        }
+                    }
+                }
+            }
+            PersonaEvent::Cancelled => {}
+            PersonaEvent::Failed(message) => {
+                self.ai_persona_loaded = true;
+                self.ai_persona_error = Some(message);
+            }
+        }
+    }
+
+    fn spawn_persona_job(
+        job: impl FnOnce() -> PersonaEvent + Send + 'static,
+        waker: Waker,
+    ) -> std::sync::mpsc::Receiver<PersonaEvent> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let fallback = sender.clone();
+        let failed_waker = waker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ai-persona".into())
+            .spawn(move || {
+                let event = job();
+                let _ = sender.send(event);
+                waker.wake();
+            });
+        if spawned.is_err() {
+            let _ = fallback.send(PersonaEvent::Failed(
+                "Não foi possível iniciar a tarefa da personalidade.".into(),
+            ));
+            failed_waker.wake();
+        }
+        receiver
     }
 
     /// Reads the panel token from the keyring, once.
@@ -11877,9 +13694,17 @@ impl App {
         self.ai_token_loading = false;
         match outcome {
             crate::ui::ai::TokenOutcome::Loaded(token) => {
+                let has_token = token.as_ref().is_some_and(|token| !token.is_empty());
                 self.ai_token = token;
                 self.ai_token_loaded = true;
-                if self.ai_popup_open
+                if has_token
+                    && self.ai_panel_accounts.is_empty()
+                    && !self.ai_bootstrap_loaded
+                    && self.ai_bootstrap_request.is_none()
+                    && self.ai_bootstrap_error.is_none()
+                {
+                    self.request_ai_bootstrap();
+                } else if self.ai_popup_open
                     && self.ai_models.is_empty()
                     && !self.ai_models_loaded
                     && self.ai_models_request.is_none()
@@ -11893,31 +13718,31 @@ impl App {
                 self.ai_token = Some(token);
                 self.ai_token_loaded = true;
                 self.ai_token_draft.clear();
-                self.ai_models.clear();
-                self.ai_models_loaded = false;
-                self.ai_models_error = None;
-                self.ai_models_request = None;
+                self.reset_ai_models();
+                self.reset_ai_panel();
                 self.ai_token_status = Some((
                     true,
                     crate::i18n::gettext(self.locale, "Token salvo.").into_owned(),
                 ));
+                // The panel now has what it needs: read its accounts so the
+                // slug for this number can be picked without the reader
+                // typing it.
+                self.request_ai_bootstrap();
             }
             crate::ui::ai::TokenOutcome::Removed => {
                 self.ai_token = None;
                 self.ai_token_loaded = true;
                 self.ai_token_draft.clear();
-                self.ai_models.clear();
-                self.ai_models_loaded = false;
-                self.ai_models_error = None;
-                self.ai_models_request = None;
+                self.reset_ai_models();
+                self.reset_ai_panel();
                 self.ai_token_status = Some((
                     true,
                     crate::i18n::gettext(self.locale, "Token removido.").into_owned(),
                 ));
             }
             crate::ui::ai::TokenOutcome::Failed(error) => {
-                // Do not retry the keyring on every frame; the status says
-                // what happened, and a save or removal can try again.
+                // Do not retry the keyring on every frame; the status offers
+                // an explicit retry, and a save or removal can try again.
                 self.ai_token_loaded = true;
                 self.ai_token_status = Some((false, error));
             }
@@ -11928,13 +13753,29 @@ impl App {
         }
     }
 
-    /// Saves the token typed in Settings without keeping it in the clear.
+    /// Saves the token typed in Settings without keeping it in the clear. A
+    /// one-click bundle is accepted too, and sets the panel address it names.
     pub fn save_ai_token(&mut self) {
         if self.ai_token_loading {
             return;
         }
         self.ai_token_remove_after = false;
-        let token = self.ai_token_draft.trim().to_owned();
+        let mut token = self.ai_token_draft.trim().to_owned();
+        let mut bundle = false;
+        if let Some((base_url, bundle_token)) = crate::ai::parse_mcp_bundle(&token) {
+            if self.settings.ai.base_url != base_url {
+                self.settings.ai.base_url = base_url;
+                self.mark_settings_dirty();
+            }
+            token = bundle_token;
+            bundle = true;
+        } else if token.starts_with("zapwell-mcp:") {
+            self.ai_token_status = Some((
+                false,
+                crate::i18n::gettext(self.locale, "O link de conexão não é válido.").into_owned(),
+            ));
+            return;
+        }
         if token.is_empty() {
             self.ai_token_status = Some((
                 false,
@@ -11943,9 +13784,23 @@ impl App {
             ));
             return;
         }
+        if bundle {
+            self.reset_ai_models();
+            self.reset_ai_panel();
+        }
         self.ai_token_loading = true;
         self.ai_token_status = None;
         self.ai_token_rx = Some(crate::ui::ai::spawn_token_save(token, self.waker.clone()));
+    }
+
+    /// Reads the keyring again after a failed read, on the reader's ask.
+    pub fn retry_ai_token(&mut self) {
+        if self.ai_token_loading {
+            return;
+        }
+        self.ai_token_loaded = false;
+        self.ai_token_status = None;
+        self.ensure_ai_token();
     }
 
     /// Forgets the panel token, in the keyring and here.
@@ -11960,19 +13815,41 @@ impl App {
         self.ai_token_rx = Some(crate::ui::ai::spawn_token_remove(self.waker.clone()));
     }
 
-    /// Asks the panel for its providers and models.
+    /// Forgets the models on screen and stops the request that would replace
+    /// them, e.g. after the panel address or the account changed.
+    pub fn reset_ai_models(&mut self) {
+        if let Some(request_id) = self.ai_models_request.take() {
+            self.backend.send(Command::AiCancel { request_id });
+        }
+        self.ai_models.clear();
+        self.ai_models_loaded = false;
+        self.ai_models_error = None;
+    }
+
+    /// Forgets the discovered accounts and the last test, stopping either
+    /// request still in flight.
+    pub fn reset_ai_panel(&mut self) {
+        if let Some(request_id) = self.ai_bootstrap_request.take() {
+            self.backend.send(Command::AiCancel { request_id });
+        }
+        if let Some(request_id) = self.ai_test_request.take() {
+            self.backend.send(Command::AiCancel { request_id });
+        }
+        self.ai_panel_accounts.clear();
+        self.ai_bootstrap_loaded = false;
+        self.ai_bootstrap_error = None;
+        self.ai_test_status = None;
+        // The capabilities described the panel just forgotten.
+        self.ai_capabilities = Default::default();
+    }
+
+    /// Asks the chosen backend for its providers and models.
     pub fn request_ai_models(&mut self) {
-        if self.app_lock.is_locked() {
+        if self.app_lock.is_locked() || self.ai_models_request.is_some() {
             return;
         }
-        let Some(config) = self.ai_config() else {
-            self.ai_models_error = Some(
-                crate::i18n::gettext(
-                    self.locale,
-                    "Adicione o token e a conta do painel em Configurações > IA.",
-                )
-                .into_owned(),
-            );
+        let Some(config) = self.ai_backend_config() else {
+            self.ai_models_error = Some(self.ai_missing_config_message());
             return;
         };
         let request_id = self.take_ai_request();
@@ -11980,6 +13857,46 @@ impl App {
         self.ai_models_error = None;
         self.ai_models_loaded = false;
         self.backend.send(Command::AiModels { request_id, config });
+    }
+
+    /// Reads the panel's accounts, defaults and capabilities. A token is
+    /// needed; without one this does nothing and the UI asks for it.
+    pub fn request_ai_bootstrap(&mut self) {
+        if self.app_lock.is_locked() || self.ai_bootstrap_request.is_some() {
+            return;
+        }
+        let Some(config) = self.ai_panel_config() else {
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.ai_bootstrap_request = Some(request_id);
+        self.ai_bootstrap_error = None;
+        self.backend
+            .send(Command::AiBootstrap { request_id, config });
+    }
+
+    /// Pings the chosen model, keeping its real latency or error.
+    pub fn request_ai_test(&mut self) {
+        if self.app_lock.is_locked() || self.ai_test_request.is_some() {
+            return;
+        }
+        let Some(config) = self.ai_backend_config() else {
+            self.ai_test_status = Some((false, self.ai_missing_config_message()));
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.ai_test_request = Some(request_id);
+        self.ai_test_status = None;
+        let model = match &config {
+            crate::ai::AiBackendConfig::McpPanel(panel) => panel.model.clone(),
+            crate::ai::AiBackendConfig::Direct(direct) => direct.model.clone(),
+        }
+        .filter(|model| !model.trim().is_empty());
+        self.backend.send(Command::AiTest {
+            request_id,
+            config,
+            model,
+        });
     }
 
     /// Asks for a revision or completion of the composer text.
@@ -11994,14 +13911,8 @@ impl App {
             );
             return;
         };
-        let Some(config) = self.ai_config() else {
-            self.ai_error = Some(
-                crate::i18n::gettext(
-                    self.locale,
-                    "Adicione o token e a conta do painel em Configurações > IA.",
-                )
-                .into_owned(),
-            );
+        let Some(config) = self.ai_backend_config() else {
+            self.ai_error = Some(self.ai_missing_config_message());
             return;
         };
         if text.chars().count() > 4000 {
@@ -12049,14 +13960,8 @@ impl App {
             );
             return;
         };
-        let Some(config) = self.ai_config() else {
-            self.ai_error = Some(
-                crate::i18n::gettext(
-                    self.locale,
-                    "Adicione o token e a conta do painel em Configurações > IA.",
-                )
-                .into_owned(),
-            );
+        let Some(config) = self.ai_backend_config() else {
+            self.ai_error = Some(self.ai_missing_config_message());
             return;
         };
         let request_id = self.take_ai_request();
@@ -12075,9 +13980,14 @@ impl App {
         });
     }
 
-    /// Stops waiting for the panel. Its answer is discarded by request id.
+    /// Stops waiting for the panel and aborts its request there. Its answer
+    /// is discarded by request id.
     pub fn cancel_ai(&mut self) {
-        self.ai_pending = None;
+        if let Some(pending) = self.ai_pending.take() {
+            self.backend.send(Command::AiCancel {
+                request_id: pending.request_id,
+            });
+        }
         self.ai_error = None;
     }
 
@@ -12085,6 +13995,545 @@ impl App {
         self.ai_reply_preview = None;
         self.ai_reply_chat = None;
         self.ai_replace_confirm = false;
+    }
+
+    /// The panel connection that keeps this account's auto-reply rules, when
+    /// the account mirrors them there and the panel says it can.
+    fn auto_reply_sync_config(&self) -> Option<crate::ai::AiConfig> {
+        self.auto_reply_sync_config_for(self.account())
+    }
+
+    /// The same connection for one specific account, whose own panel slug is
+    /// the only one it may write to; the shared slug is borrowed only while
+    /// the window has a single account.
+    fn auto_reply_sync_config_for(&self, account: &Account) -> Option<crate::ai::AiConfig> {
+        // Only the panel mode hands the answer to the panel. In Direct mode
+        // this app answers, and a rule mirrored to the panel would let both
+        // of them answer the same message.
+        if self.settings.ai.connection_mode != crate::settings::AiConnectionMode::McpPanel {
+            return None;
+        }
+        if !self.settings.ai.enabled || !self.settings.ai.auto_reply_sync_mcp {
+            return None;
+        }
+        if self.ai_bootstrap_loaded && !self.ai_capabilities.chat_auto_reply {
+            return None;
+        }
+        let token = self.ai_token.clone()?;
+        if token.is_empty() {
+            return None;
+        }
+        let slug = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|slug| !slug.is_empty())
+                .map(str::to_owned)
+        };
+        let own = slug(account.settings.ai_account_slug.as_deref());
+        let shared = (self.accounts.len() == 1 && self.ai_panel_accounts.len() <= 1)
+            .then(|| slug(self.settings.ai.account_slug.as_deref()))
+            .flatten();
+        Some(crate::ai::AiConfig {
+            base_url: self.settings.ai.base_url.trim().to_owned(),
+            panel_token: token,
+            account_slug: own.or(shared)?,
+            model: self
+                .settings
+                .ai
+                .model
+                .clone()
+                .filter(|model| !model.trim().is_empty()),
+            context_limit: self.settings.ai.context_limit.clamp(5, 100),
+            timeout_secs: self.settings.ai.timeout_secs,
+        })
+    }
+
+    /// The rule the account holds for `chat`; a chat without one never answers.
+    pub fn chat_auto_reply_rule(&self, chat: &str) -> crate::settings::ChatAutoReplyRule {
+        self.account()
+            .ai_auto_reply_rules
+            .get(chat)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Stores one chat's rule through the worker, which also mirrors it to the
+    /// panel when this account asks for that.
+    pub fn set_chat_auto_reply(
+        &mut self,
+        chat: ChatId,
+        mode: crate::settings::ChatAutoReplyMode,
+        allow_group: bool,
+    ) {
+        let cooldown_secs = self.chat_auto_reply_rule(&chat).cooldown_secs;
+        let rule = crate::settings::ChatAutoReplyRule {
+            mode,
+            allow_group,
+            cooldown_secs,
+        };
+        let sync = self.auto_reply_sync_config();
+        self.backend
+            .send(Command::SetChatAutoReply { chat, rule, sync });
+    }
+
+    /// Pauses or resumes every automatic answer of every account, including
+    /// the ones already being written.
+    pub fn set_auto_reply_paused(&mut self, paused: bool) {
+        if self.settings.ai.auto_reply_paused == paused {
+            return;
+        }
+        self.settings.ai.auto_reply_paused = paused;
+        self.mark_settings_dirty();
+        // Each account mirrors the pause to its own panel slug, never the one
+        // of whichever account happens to be on screen.
+        let syncs: Vec<_> = self
+            .accounts
+            .iter()
+            .map(|account| self.auto_reply_sync_config_for(account))
+            .collect();
+        for (account, sync) in self.accounts.iter().zip(syncs) {
+            account
+                .backend
+                .send(Command::SyncAutoReplyPaused { paused, sync });
+        }
+        if paused {
+            for account in &mut self.accounts {
+                account.ai_auto_reply_guard.cancel_all_in_flight();
+            }
+        }
+    }
+
+    pub fn toggle_auto_reply_paused(&mut self) {
+        self.set_auto_reply_paused(!self.settings.ai.auto_reply_paused);
+    }
+
+    /// Decides one live message for auto-reply, and asks the worker for the
+    /// answer when the guard allows one. `live` says the event's account is
+    /// the one on screen, whose composer may hold typing worth keeping.
+    fn evaluate_auto_reply(&mut self, chat: &str, message_id: &str, timestamp: i64, live: bool) {
+        if !self.settings.ai.enabled {
+            return;
+        }
+        let Some(known) = self.chat(chat) else {
+            // Chats arrive before their messages in the same event batch, but
+            // never guess a chat the account does not list.
+            return;
+        };
+        let Some(config) = self.ai_backend_config() else {
+            return;
+        };
+        let now = Instant::now();
+        let age_secs = crate::util::now().saturating_sub(timestamp).max(0);
+        let input = crate::ai::auto_reply::AutoReplyInput {
+            chat,
+            message_id,
+            rule: self.chat_auto_reply_rule(chat),
+            account_cooldown_secs: self.settings.ai.auto_reply_cooldown_secs,
+            paused: self.settings.ai.auto_reply_paused,
+            app_locked: self.app_lock.is_locked(),
+            from_me: false,
+            age_secs,
+            is_syncing: self.syncing,
+            chat_locked: known.locked,
+            chat_archived: known.archived,
+            chat_muted: known.muted(crate::util::now()),
+            can_send: known.can_send(),
+            is_group: known.is_group(),
+            max_per_hour: self.settings.ai.auto_reply_max_per_hour,
+            mcp_handles_autosend: self.settings.ai.auto_reply_sync_mcp
+                && self.settings.ai.connection_mode == crate::settings::AiConnectionMode::McpPanel
+                && self.ai_capabilities.chat_auto_reply,
+        };
+        let decision = self.account_mut().ai_auto_reply_guard.decide(&input, now);
+        match decision {
+            crate::ai::auto_reply::AutoReplyDecision::Skip(_) => {}
+            crate::ai::auto_reply::AutoReplyDecision::Draft => {
+                // A draft lands in the composer only when nobody is writing
+                // there, and never over text the person already left in this
+                // chat, whether it is parked on another chat or belongs to an
+                // account that is not on screen.
+                if self.stored_draft_blocks(chat) {
+                    return;
+                }
+                if live && self.open_chat.as_deref() == Some(chat) && self.composer_busy() {
+                    return;
+                }
+                self.start_auto_reply(chat, config, now);
+            }
+            crate::ai::auto_reply::AutoReplyDecision::Send => {
+                self.start_auto_reply(chat, config, now);
+            }
+        }
+    }
+
+    fn start_auto_reply(&mut self, chat: &str, config: crate::ai::AiBackendConfig, now: Instant) {
+        self.account_mut()
+            .ai_auto_reply_guard
+            .mark_started(chat, now);
+        let request_id = self.take_ai_request();
+        self.backend.send(Command::AiAutoReplyRun {
+            request_id,
+            chat: chat.to_owned(),
+            config,
+            include_audio_transcripts: self.settings.ai.include_audio_transcripts,
+        });
+    }
+
+    /// Files an automatic answer: its guard slot is freed, and a draft fills
+    /// the chat only when nobody is typing in it.
+    fn finish_auto_reply(
+        &mut self,
+        chat: &str,
+        sent: bool,
+        result: Result<crate::ai::ReplyDraft, crate::ai::AiError>,
+        live: bool,
+    ) {
+        self.account_mut().ai_auto_reply_guard.mark_finished(chat);
+        let Ok(draft) = result else {
+            return;
+        };
+        if sent || draft.draft.trim().is_empty() {
+            return;
+        }
+        let open = live && self.open_chat.as_deref() == Some(chat);
+        if open {
+            // Never replace typing, an edit, or the caption of a staged file.
+            if self.app_lock.is_locked()
+                || !self.composer.trim().is_empty()
+                || self.editing.is_some()
+                || !self.pending.is_empty()
+            {
+                return;
+            }
+            self.composer = draft.draft;
+            self.composer_mentions.clear();
+            self.clear_composer_popups();
+            self.focus_composer = true;
+            return;
+        }
+        // The chat may hold text the person typed before leaving it: that
+        // draft is theirs, and this one waits for the next empty chat.
+        if self.stored_draft_blocks(chat) {
+            return;
+        }
+        self.account_mut()
+            .drafts
+            .insert(chat.to_owned(), draft.draft);
+    }
+
+    /// Whether `chat` already holds non-blank text the person typed and left
+    /// there, parked as a draft for a chat that is not the one on screen.
+    fn stored_draft_blocks(&self, chat: &str) -> bool {
+        self.account()
+            .drafts
+            .get(chat)
+            .is_some_and(|draft| !draft.trim().is_empty())
+    }
+
+    /// Whether the open chat holds something a draft must not replace: typed
+    /// text, an edit in progress, or a staged attachment with its caption.
+    fn composer_busy(&self) -> bool {
+        !self.composer.trim().is_empty() || self.editing.is_some() || !self.pending.is_empty()
+    }
+
+    /// The newest web address written in `chat`, in a message's text or in a
+    /// photo, video or document caption. `/link` without an argument reads it.
+    fn last_chat_link(&self, chat: &str) -> Option<String> {
+        self.conversations
+            .get(chat)?
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| {
+                let text = match &message.content {
+                    Content::Text { text, .. } | Content::Interactive { text, .. } => {
+                        Some(text.as_str())
+                    }
+                    Content::Image { caption, .. }
+                    | Content::Video { caption, .. }
+                    | Content::Document { caption, .. }
+                    | Content::StickerPack { caption, .. } => caption.as_deref(),
+                    _ => None,
+                }?;
+                crate::safety::first_link(text)
+            })
+    }
+
+    /// Runs the `/` command `text` names, as the composer's popup does.
+    fn run_slash_command(&mut self, text: &str) {
+        self.slash_start = None;
+        self.slash_index = 0;
+        if !self.settings.ai.enabled {
+            self.toast_error(crate::i18n::gettext(
+                self.locale,
+                "O assistente de IA está desligado nas configurações.",
+            ));
+            return;
+        }
+        let Some(invocation) = crate::ai::slash::parse_invocation(text) else {
+            self.toast_error(crate::i18n::gettext(
+                self.locale,
+                "Esse comando não existe.",
+            ));
+            return;
+        };
+        let Some(chat) = self.open_chat.clone() else {
+            self.toast_error(crate::i18n::gettext(
+                self.locale,
+                "Abra uma conversa antes de usar um comando.",
+            ));
+            return;
+        };
+        match invocation.command.name {
+            "pesquisa" => {
+                if invocation.argument.trim().is_empty() {
+                    self.toast(crate::i18n::gettext(self.locale, "Uso: /pesquisa <termo>"));
+                    return;
+                }
+                let text = invocation.argument.clone();
+                self.start_slash_ai(chat, invocation, text);
+            }
+            "link" => {
+                // An address in the line wins; without one, the newest link
+                // written in the chat is read, so `/link` alone works on a
+                // shared page.
+                let Some(url) = crate::safety::first_link(&invocation.argument)
+                    .or_else(|| self.last_chat_link(&chat))
+                else {
+                    self.toast(crate::i18n::gettext(self.locale, "Uso: /link <endereço>"));
+                    return;
+                };
+                self.start_slash_ai(chat, invocation, url);
+            }
+            "resumo" => {
+                let text = invocation.argument.clone();
+                self.start_slash_ai(chat, invocation, text);
+            }
+            "traduzir" | "tom" | "corrigir" => {
+                let Some(source) = self.slash_source_text(&chat) else {
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Não há texto nesta conversa para usar no comando.",
+                    ));
+                    return;
+                };
+                self.start_slash_ai(chat, invocation, source);
+            }
+            "responder" => self.start_slash_ai(chat, invocation, String::new()),
+            "audio" => self.run_slash_audio(&chat),
+            "auto" => self.run_slash_auto(&chat, &invocation),
+            "persona" => self.run_slash_persona(&invocation),
+            _ => {}
+        }
+    }
+
+    fn start_slash_ai(
+        &mut self,
+        chat: ChatId,
+        invocation: crate::ai::slash::Invocation,
+        text: String,
+    ) {
+        let Some(config) = self.ai_backend_config() else {
+            self.ai_error = Some(self.ai_missing_config_message());
+            self.ai_popup_open = self.open_chat.is_some();
+            self.ai_popup_chat = self.open_chat.clone();
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.ai_error = None;
+        self.ai_pending = Some(crate::ui::ai::AiPending {
+            request_id,
+            mode: crate::ui::ai::AiRequestKind::Reply,
+            chat: chat.clone(),
+            account: self.account().id.clone(),
+            text: String::new(),
+        });
+        self.backend.send(Command::AiSlashRun {
+            request_id,
+            chat,
+            invocation,
+            text,
+            config,
+            web_enabled: self.settings.ai.web_search_enabled,
+            include_audio_transcripts: self.settings.ai.include_audio_transcripts,
+        });
+    }
+
+    /// The text `/traduzir`, `/tom` and `/corrigir` rewrite: the replied
+    /// message when one is quoted, else the newest incoming text, else the
+    /// newest text of the chat.
+    fn slash_source_text(&self, chat: &str) -> Option<String> {
+        let conversation = self.conversations.get(chat)?;
+        let text_of = |message: &Message| match &message.content {
+            Content::Text { text, .. } | Content::Interactive { text, .. }
+                if !text.trim().is_empty() =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        };
+        if let Some(target) = &self.reply_to
+            && target.source_chat(chat) == chat
+            && let Some(message) = conversation.message(&target.id)
+            && let Some(text) = text_of(message)
+        {
+            return Some(text);
+        }
+        conversation
+            .messages
+            .iter()
+            .rev()
+            .filter(|message| !message.from_me)
+            .find_map(text_of)
+            .or_else(|| conversation.messages.iter().rev().find_map(text_of))
+    }
+
+    fn run_slash_audio(&mut self, chat: &str) {
+        if !self.ai_audio_enabled() {
+            self.toast_error(crate::i18n::gettext(
+                self.locale,
+                "A transcrição de áudio está desativada nas configurações do assistente de IA.",
+            ));
+            return;
+        }
+        let quoted = self
+            .reply_to
+            .as_ref()
+            .filter(|target| target.source_chat(chat) == chat)
+            .map(|target| target.id.clone());
+        let found = self.conversations.get(chat).and_then(|conversation| {
+            let mut newest = None;
+            for message in conversation.messages.iter().rev() {
+                if !matches!(message.content, Content::Audio { .. }) {
+                    continue;
+                }
+                if quoted.as_deref() == Some(message.id.as_str()) {
+                    return Some(message.id.clone());
+                }
+                newest.get_or_insert_with(|| message.id.clone());
+            }
+            newest
+        });
+        match found {
+            Some(message) => self.start_ai_transcribe(chat.to_owned(), message, false, false),
+            None => self.toast(crate::i18n::gettext(
+                self.locale,
+                "Nenhum áudio nesta conversa.",
+            )),
+        }
+    }
+
+    fn run_slash_auto(&mut self, chat: &str, invocation: &crate::ai::slash::Invocation) {
+        use crate::ai::slash::Subcommand;
+        let chat = chat.to_owned();
+        match invocation.subcommand {
+            Some(Subcommand::AutoStatus) => {
+                let rule = self.chat_auto_reply_rule(&chat);
+                let text = if self.settings.ai.auto_reply_paused {
+                    crate::i18n::gettext(
+                        self.locale,
+                        "Auto-resposta pausada nesta conta. Chat: {mode}.",
+                    )
+                } else {
+                    crate::i18n::gettext(self.locale, "Auto-resposta neste chat: {mode}.")
+                };
+                self.toast(text.replace("{mode}", rule.mode.label()));
+            }
+            Some(Subcommand::AutoMode(mode)) => {
+                let current = self.chat_auto_reply_rule(&chat);
+                let is_group = self.chat(&chat).is_some_and(Chat::is_group);
+                if is_group
+                    && mode == crate::settings::ChatAutoReplyMode::AutoSend
+                    && !current.allow_group
+                {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Em grupos, o envio automático precisa ser liberado no seletor do chat.",
+                    ));
+                    return;
+                }
+                self.set_chat_auto_reply(chat, mode, current.allow_group);
+            }
+            Some(Subcommand::AutoPaused(paused)) => self.set_auto_reply_paused(paused),
+            Some(Subcommand::Persona(_)) | None => {
+                self.toast(crate::i18n::gettext(
+                    self.locale,
+                    "Uso: /auto <off|draft|auto_send|pausar|retomar|status>",
+                ));
+            }
+        }
+    }
+
+    fn run_slash_persona(&mut self, invocation: &crate::ai::slash::Invocation) {
+        use crate::ai::slash::{PersonaTarget, Subcommand};
+        match invocation.subcommand {
+            Some(Subcommand::Persona(PersonaTarget::Current)) => self.show_persona_status(),
+            Some(Subcommand::Persona(PersonaTarget::Template)) => {
+                self.export_ai_persona_template();
+            }
+            Some(Subcommand::Persona(PersonaTarget::Path)) => match self.ai_persona_path() {
+                Some(path) => self.toast(path.display().to_string()),
+                None => self.toast(crate::i18n::gettext(
+                    self.locale,
+                    "Nenhuma personalidade configurada.",
+                )),
+            },
+            _ => {
+                let word = invocation
+                    .argument
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default();
+                match crate::util::search_key(word).as_str() {
+                    "abrir" | "escolher" => self.import_ai_persona(),
+                    "recarregar" => {
+                        self.reload_ai_persona();
+                        self.toast(crate::i18n::gettext(
+                            self.locale,
+                            "Personalidade recarregada.",
+                        ));
+                    }
+                    "limpar" => self.clear_ai_persona(),
+                    _ => self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Uso: /persona [ver|modelo|caminho|abrir|recarregar|limpar]",
+                    )),
+                }
+            }
+        }
+    }
+
+    fn show_persona_status(&mut self) {
+        self.ensure_ai_persona();
+        if self.ai_persona_loading {
+            self.toast(crate::i18n::gettext(self.locale, "Lendo a personalidade…"));
+            return;
+        }
+        match &self.ai_persona_status {
+            Some(status) => {
+                let text = crate::i18n::gettext(
+                    self.locale,
+                    "Personalidade: {path} ({count} caracteres).",
+                )
+                .replace("{path}", &status.path.display().to_string())
+                .replace("{count}", &status.char_count.to_string());
+                self.toast(text);
+            }
+            None => match self.ai_persona_path() {
+                Some(path) => {
+                    let text = crate::i18n::gettext(
+                        self.locale,
+                        "Personalidade configurada em {path}, ainda não lida.",
+                    )
+                    .replace("{path}", &path.display().to_string());
+                    self.toast(text);
+                }
+                None => self.toast(crate::i18n::gettext(
+                    self.locale,
+                    "Nenhuma personalidade configurada.",
+                )),
+            },
+        }
     }
 
     /// Puts a reply draft in the composer, with an undo step.
@@ -12104,6 +14553,9 @@ impl App {
         match mode {
             crate::ai::AssistMode::Revise => self.replace_composer_with_undo(ctx, text),
             crate::ai::AssistMode::Complete => self.complete_composer_with_undo(ctx, text),
+            // The extended modes rewrite the composer like a revision until
+            // their own stage decides otherwise.
+            _ => self.replace_composer_with_undo(ctx, text),
         }
     }
 
@@ -12151,8 +14603,7 @@ impl App {
         state.set_undoer(undo);
         egui::TextEdit::store_state(ctx, id, state);
         ctx.memory_mut(|memory| memory.request_focus(id));
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         self.focus_composer = true;
     }
 
@@ -12176,8 +14627,7 @@ impl App {
         state.cursor.set_char_range(Some(range));
         egui::TextEdit::store_state(ctx, id, state);
         ctx.memory_mut(|memory| memory.request_focus(id));
-        self.emoji_start = None;
-        self.mention_start = None;
+        self.clear_composer_popups();
         self.focus_composer = true;
     }
 
@@ -13282,6 +15732,9 @@ mod tests {
             analysis: "um cumprimento".into(),
             size: "curta".into(),
             chat_name: "Fulano".into(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
         };
         app.apply_backend_event(
             Event::AiReplyDraft {
@@ -13325,6 +15778,1288 @@ mod tests {
     }
 
     #[test]
+    fn slash_completions_replace_only_the_typed_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let ctx = egui::Context::default();
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat);
+        app.composer = "/pes".into();
+        app.slash_start = Some(0);
+        app.slash_index = 3;
+
+        app.apply(
+            Action::InsertSlashCompletion {
+                start: 0,
+                end: 4,
+                text: "/pesquisa ".into(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "/pesquisa ");
+        assert!(app.slash_start.is_none());
+        assert_eq!(app.slash_index, 0);
+
+        // A completion that does not point at a slash changes nothing.
+        app.composer = "texto".into();
+        app.apply(
+            Action::InsertSlashCompletion {
+                start: 0,
+                end: 5,
+                text: "/link ".into(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "texto");
+    }
+
+    fn direct_ai_ready(app: &mut App) {
+        app.settings.ai.enabled = true;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.ai_direct_key = None;
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+        app.ai_direct_key_loaded = true;
+    }
+
+    fn auto_draft(text: &str) -> crate::ai::ReplyDraft {
+        crate::ai::ReplyDraft {
+            draft: text.into(),
+            analysis: String::new(),
+            size: "curta".into(),
+            chat_name: "Ada".into(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
+        }
+    }
+
+    fn chat_rule(mode: crate::settings::ChatAutoReplyMode) -> crate::settings::ChatAutoReplyRule {
+        crate::settings::ChatAutoReplyRule {
+            mode,
+            allow_group: false,
+            cooldown_secs: Some(15),
+        }
+    }
+
+    #[test]
+    fn slash_auto_stores_a_rule_and_refuses_group_auto_send() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+
+        app.apply(
+            Action::RunSlashCommand("/auto draft".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::SetChatAutoReply {
+                chat: sent,
+                rule,
+                sync,
+            } => {
+                assert_eq!(sent, chat);
+                assert_eq!(rule.mode, crate::settings::ChatAutoReplyMode::Draft);
+                assert!(sync.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        // Without the group's own opt-in, `/auto auto_send` is refused.
+        let group = "120363000000000000@g.us".to_owned();
+        app.chats.push(Chat::new(group.clone(), "Grupo".into()));
+        app.open_chat = Some(group);
+        app.apply(
+            Action::RunSlashCommand("/auto auto_send".into()),
+            &egui::Context::default(),
+        );
+        assert!(commands.try_recv().is_err(), "no rule was stored");
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error),
+            "the refusal is shown"
+        );
+
+        // Once the group allows it, the same command goes through.
+        app.accounts[0].ai_auto_reply_rules.insert(
+            "120363000000000000@g.us".into(),
+            crate::settings::ChatAutoReplyRule {
+                mode: crate::settings::ChatAutoReplyMode::Off,
+                allow_group: true,
+                cooldown_secs: None,
+            },
+        );
+        app.apply(
+            Action::RunSlashCommand("/auto auto_send".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::SetChatAutoReply { rule, .. } => {
+                assert_eq!(rule.mode, crate::settings::ChatAutoReplyMode::AutoSend);
+                assert!(rule.allow_group);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn slash_translate_rewrites_the_newest_incoming_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        let mut incoming = message(&chat, "incoming", 10);
+        incoming.content = Content::text("Bom dia");
+        let mut outgoing = message(&chat, "outgoing", 11);
+        outgoing.from_me = true;
+        outgoing.content = Content::text("Bom dia!");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![incoming, outgoing];
+
+        app.apply(
+            Action::RunSlashCommand("/traduzir espanhol".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::AiSlashRun {
+                invocation, text, ..
+            } => {
+                assert_eq!(invocation.command.name, "traduzir");
+                assert_eq!(invocation.argument, "espanhol");
+                assert_eq!(text, "Bom dia");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(app.ai_pending.is_some());
+    }
+
+    #[test]
+    fn slash_link_reads_the_address_in_the_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+
+        // The first address in the line is read, with the punctuation a
+        // person writes around it trimmed away.
+        app.apply(
+            Action::RunSlashCommand("/link veja https://exemplo.com/a?b=1. valeu".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::AiSlashRun {
+                chat: sent,
+                invocation,
+                text,
+                web_enabled,
+                ..
+            } => {
+                assert_eq!(sent, chat);
+                assert_eq!(invocation.command.name, "link");
+                assert_eq!(text, "https://exemplo.com/a?b=1");
+                assert!(web_enabled);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        // Without an address the command only says how it is used.
+        app.apply(
+            Action::RunSlashCommand("/link sem endereço".into()),
+            &egui::Context::default(),
+        );
+        assert!(commands.try_recv().is_err());
+        let usage = crate::i18n::gettext(app.locale, "Uso: /link <endereço>");
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Info && toast.message == usage.as_ref()),
+            "the usage is shown: {:?}",
+            app.toasts
+                .iter()
+                .map(|toast| (toast.kind.clone(), toast.message.as_str()))
+                .collect::<Vec<_>>()
+        );
+
+        // With no address at all, the newest link written in the chat is
+        // read, from a message or from a media caption.
+        let mut older = message(&chat, "older", 10);
+        older.content = Content::text("veja https://exemplo.com/velho e depois");
+        let mut photo = message(&chat, "photo", 11);
+        photo.content = Content::Image {
+            caption: Some("a foto de https://exemplo.com/foto".into()),
+            motion: None,
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 1,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+        };
+        let mut newest = message(&chat, "newest", 12);
+        newest.content = Content::text("sem endereço nenhum");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![older, photo, newest];
+        app.toasts.clear();
+        app.apply(
+            Action::RunSlashCommand("/link".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::AiSlashRun {
+                invocation, text, ..
+            } => {
+                assert_eq!(invocation.command.name, "link");
+                assert_eq!(text, "https://exemplo.com/foto");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn slash_translate_without_a_language_reads_the_last_message() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+
+        let mut older = message(&chat, "older", 10);
+        older.content = Content::text("Bom dia");
+        let mut newer = message(&chat, "newer", 11);
+        newer.content = Content::text("Tudo bem?");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![older, newer];
+
+        // No language argument: the newest incoming text is what gets
+        // rewritten, and the field stays empty.
+        app.apply(
+            Action::RunSlashCommand("/traduzir".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::AiSlashRun {
+                invocation, text, ..
+            } => {
+                assert_eq!(invocation.command.name, "traduzir");
+                assert_eq!(invocation.argument, "");
+                assert_eq!(text, "Tudo bem?");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        // When only our own text exists, that is the text it reads.
+        let mut ours = message(&chat, "ours", 12);
+        ours.from_me = true;
+        ours.content = Content::text("Falo depois");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![ours];
+        app.apply(
+            Action::RunSlashCommand("/traduzir".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::AiSlashRun { text, .. } => assert_eq!(text, "Falo depois"),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        // An empty chat has nothing to rewrite, so nothing is sent.
+        let empty = "bob@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(empty.clone(), "Bob".into()));
+        app.open_chat = Some(empty);
+        app.apply(
+            Action::RunSlashCommand("/traduzir".into()),
+            &egui::Context::default(),
+        );
+        assert!(commands.try_recv().is_err());
+        let expected = crate::i18n::gettext(
+            app.locale,
+            "Não há texto nesta conversa para usar no comando.",
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Info && toast.message == expected.as_ref()),
+            "{:?}",
+            app.toasts
+                .iter()
+                .map(|toast| toast.message.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn slash_auto_pauses_and_resumes_the_whole_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat);
+
+        app.apply(
+            Action::RunSlashCommand("/auto pausar".into()),
+            &egui::Context::default(),
+        );
+        assert!(app.settings.ai.auto_reply_paused);
+        match commands.try_recv().unwrap() {
+            Command::SyncAutoReplyPaused { paused, .. } => assert!(paused),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        app.apply(
+            Action::RunSlashCommand("/auto retomar".into()),
+            &egui::Context::default(),
+        );
+        assert!(!app.settings.ai.auto_reply_paused);
+        match commands.try_recv().unwrap() {
+            Command::SyncAutoReplyPaused { paused, .. } => assert!(!paused),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn slash_persona_shows_its_status_and_can_clear_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.enabled = true;
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat);
+        let persona = directory.path().join("persona.md");
+        app.settings.ai.persona_path = Some(persona.display().to_string());
+        app.ai_persona_status = Some(AiPersonaStatus {
+            path: persona.clone(),
+            char_count: 321,
+            truncated: false,
+        });
+        app.ai_persona_loaded = true;
+
+        // `/persona status` reads like `/persona ver`: it names the document
+        // in use and how much of it the assistant sees.
+        app.apply(
+            Action::RunSlashCommand("/persona status".into()),
+            &egui::Context::default(),
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("persona.md") && toast.message.contains("321")),
+            "the status is shown: {:?}",
+            app.toasts
+                .iter()
+                .map(|toast| toast.message.as_str())
+                .collect::<Vec<_>>()
+        );
+
+        app.apply(
+            Action::RunSlashCommand("/persona limpar".into()),
+            &egui::Context::default(),
+        );
+        assert_eq!(app.settings.ai.persona_path, None);
+        assert_eq!(app.ai_persona_status, None);
+        let expected = crate::i18n::gettext(app.locale, "Personalidade removida.").into_owned();
+        assert_eq!(app.ai_persona_message.as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn the_app_lock_holds_an_automatic_answer_and_an_unmirrored_panel_sends() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::AutoSend),
+        );
+
+        // A locked app answers nothing, and asks for nothing.
+        app.app_lock.lock();
+        app.evaluate_auto_reply(&chat, "locked", crate::util::now(), true);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+
+        // The panel only owns the answer when it advertises the rules; a
+        // panel that does not leaves the answer to this app, once.
+        app.app_lock.release();
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        app.settings.ai.account_slug = Some("pessoal".into());
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+        app.ai_capabilities.chat_auto_reply = false;
+        app.evaluate_auto_reply(&chat, "panel", crate::util::now(), true);
+        match commands.try_recv().unwrap() {
+            Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 1);
+    }
+
+    #[test]
+    fn a_live_message_drafts_once_and_only_fills_an_empty_composer() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+
+        // Typing already in the composer keeps the guard from spending an
+        // answer on a draft nobody would see.
+        app.composer = "escrevendo".into();
+        app.evaluate_auto_reply(&chat, "first", crate::util::now(), true);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+
+        app.composer.clear();
+        app.evaluate_auto_reply(&chat, "second", crate::util::now(), true);
+        match commands.try_recv().unwrap() {
+            Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 1);
+
+        app.finish_auto_reply(&chat, false, Ok(auto_draft("Combinado")), true);
+        assert_eq!(app.composer, "Combinado");
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+
+        // A late draft never replaces text typed while it was being written.
+        app.evaluate_auto_reply(&chat, "third", crate::util::now(), true);
+        app.finish_auto_reply(&chat, false, Ok(auto_draft("Tarde demais")), true);
+        assert_eq!(app.composer, "Combinado");
+    }
+
+    #[test]
+    fn an_automatic_draft_never_replaces_text_the_person_left() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let elsewhere = "grace@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.chats.push(Chat::new(elsewhere.clone(), "Grace".into()));
+        app.open_chat = Some(elsewhere.clone());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+
+        // A draft parked in a chat that is not open is the person's own, so
+        // the answer is not even asked for.
+        app.drafts.insert(chat.clone(), "meu rascunho".into());
+        app.evaluate_auto_reply(&chat, "parked", crate::util::now(), true);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+
+        // An answer already being written never replaces it either, and the
+        // composer of the chat on screen is not touched.
+        app.finish_auto_reply(&chat, false, Ok(auto_draft("Da IA")), true);
+        assert_eq!(
+            app.drafts.get(&chat).map(String::as_str),
+            Some("meu rascunho")
+        );
+        assert_eq!(app.composer, "");
+    }
+
+    #[test]
+    fn a_hidden_account_keeps_its_own_parked_draft() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        direct_ai_ready(&mut app);
+        let (second_backend, mut commands, events) = Backend::recording_with_events();
+        let id = AccountId::parse("2").unwrap();
+        let account_dirs = dirs.account(&id);
+        account_dirs.ensure().unwrap();
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let mut second = Account::new(
+            id,
+            account_dirs,
+            crate::settings::AccountSettings::default(),
+            second_backend,
+        );
+        second.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        second.ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+        second
+            .drafts
+            .insert(chat.clone(), "rascunho da outra conta".into());
+        app.accounts.push(second);
+        app.active = 0;
+
+        events
+            .send(Event::LiveIncoming {
+                chat: chat.clone(),
+                message_id: "live".into(),
+                timestamp: crate::util::now(),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.accounts[1].ai_auto_reply_guard.in_flight_count(), 0);
+        assert_eq!(
+            app.accounts[1].drafts.get(&chat).map(String::as_str),
+            Some("rascunho da outra conta")
+        );
+    }
+
+    #[test]
+    fn only_the_panel_mode_mirrors_auto_reply_rules_to_the_panel() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        app.settings.ai.auto_reply_sync_mcp = true;
+        app.settings.ai.account_slug = Some("pessoal".into());
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+        app.ai_capabilities.chat_auto_reply = true;
+        app.ai_bootstrap_loaded = true;
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+
+        // Direct mode answers here, so a rule mirrored to the panel would let
+        // both of them answer the same message.
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        assert!(
+            app.auto_reply_sync_config_for(app.account()).is_none(),
+            "direct mode syncs nothing"
+        );
+        app.set_chat_auto_reply(
+            chat.clone(),
+            crate::settings::ChatAutoReplyMode::Draft,
+            false,
+        );
+        match commands.try_recv().unwrap() {
+            Command::SetChatAutoReply { sync, .. } => assert!(sync.is_none()),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        assert!(app.auto_reply_sync_config_for(app.account()).is_some());
+    }
+
+    #[test]
+    fn a_paused_or_panel_answered_account_starts_no_automatic_answer() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+
+        app.settings.ai.auto_reply_paused = true;
+        app.evaluate_auto_reply(&chat, "paused", crate::util::now(), true);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+
+        // The panel answers for this account, so asking here would double it.
+        app.settings.ai.auto_reply_paused = false;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        app.settings.ai.account_slug = Some("pessoal".into());
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+        app.ai_capabilities.chat_auto_reply = true;
+        app.evaluate_auto_reply(&chat, "panel", crate::util::now(), true);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+    }
+
+    #[test]
+    fn auto_reply_rules_and_pause_follow_every_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let (mut app, _) = App::headless(dirs.clone(), Settings::default());
+        let (first_backend, mut first_commands) = Backend::recording();
+        app.backend = first_backend;
+        let (second_backend, mut second_commands, _events) = Backend::recording_with_events();
+        let id = AccountId::parse("2").unwrap();
+        let account_dirs = dirs.account(&id);
+        account_dirs.ensure().unwrap();
+        let second = Account::new(
+            id,
+            account_dirs,
+            crate::settings::AccountSettings::default(),
+            second_backend,
+        );
+        app.accounts.push(second);
+        app.active = 0;
+
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let rule = chat_rule(crate::settings::ChatAutoReplyMode::Draft);
+        app.apply_backend_event(
+            Event::AutoReplyRulesLoaded(vec![(chat.clone(), rule)]),
+            true,
+        );
+        assert_eq!(app.chat_auto_reply_rule(&chat), rule);
+
+        // A refused write keeps the rule the account already had.
+        app.apply_backend_event(
+            Event::ChatAutoReplySaved {
+                chat: chat.clone(),
+                rule: chat_rule(crate::settings::ChatAutoReplyMode::AutoSend),
+                stored: false,
+            },
+            true,
+        );
+        assert_eq!(app.chat_auto_reply_rule(&chat), rule);
+        app.apply_backend_event(
+            Event::ChatAutoReplySaved {
+                chat: chat.clone(),
+                rule: chat_rule(crate::settings::ChatAutoReplyMode::AutoSend),
+                stored: true,
+            },
+            true,
+        );
+        assert_eq!(
+            app.chat_auto_reply_rule(&chat).mode,
+            crate::settings::ChatAutoReplyMode::AutoSend
+        );
+
+        app.accounts[0]
+            .ai_auto_reply_guard
+            .mark_started(&chat, Instant::now());
+        app.accounts[1]
+            .ai_auto_reply_guard
+            .mark_started(&chat, Instant::now());
+        app.set_auto_reply_paused(true);
+        assert!(app.settings.ai.auto_reply_paused);
+        assert_eq!(app.accounts[0].ai_auto_reply_guard.in_flight_count(), 0);
+        assert_eq!(app.accounts[1].ai_auto_reply_guard.in_flight_count(), 0);
+        for commands in [&mut first_commands, &mut second_commands] {
+            match commands.try_recv().unwrap() {
+                Command::SyncAutoReplyPaused { paused, .. } => assert!(paused),
+                other => panic!("unexpected command: {other:?}"),
+            }
+        }
+
+        app.toggle_auto_reply_paused();
+        assert!(!app.settings.ai.auto_reply_paused);
+    }
+
+    #[test]
+    fn a_hidden_accounts_auto_draft_stays_out_of_the_visible_composer() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        direct_ai_ready(&mut app);
+        let (second_backend, mut commands, events) = Backend::recording_with_events();
+        let id = AccountId::parse("2").unwrap();
+        let account_dirs = dirs.account(&id);
+        account_dirs.ensure().unwrap();
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let mut second = Account::new(
+            id,
+            account_dirs,
+            crate::settings::AccountSettings::default(),
+            second_backend,
+        );
+        second.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        second.ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+        app.accounts.push(second);
+        app.active = 0;
+        app.composer = "visível".into();
+
+        events
+            .send(Event::LiveIncoming {
+                chat: chat.clone(),
+                message_id: "live".into(),
+                timestamp: crate::util::now(),
+            })
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.composer, "visível");
+        assert_eq!(app.accounts[1].ai_auto_reply_guard.in_flight_count(), 1);
+        match commands.try_recv().unwrap() {
+            Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        events
+            .send(Event::AiAutoReplyDone {
+                request_id: 1,
+                chat: chat.clone(),
+                sent: false,
+                result: Ok(auto_draft("Da outra conta")),
+            })
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.composer, "visível");
+        assert_eq!(
+            app.accounts[1].drafts.get(&chat).map(String::as_str),
+            Some("Da outra conta")
+        );
+        assert_eq!(app.accounts[1].ai_auto_reply_guard.in_flight_count(), 0);
+    }
+
+    #[test]
+    fn opening_a_chat_asks_once_for_the_transcripts_it_lacks() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let audio = |id: &str, timestamp: i64| {
+            let mut row = message(&chat, id, timestamp);
+            row.content = Content::Audio {
+                media: Media {
+                    mime: "audio/ogg; codecs=opus".into(),
+                    size: 1,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: None,
+                    state: MediaState::Idle,
+                },
+                seconds: Some(2),
+                voice_note: true,
+                waveform: Vec::new(),
+            };
+            row
+        };
+        app.conversations.entry(chat.clone()).or_default().messages =
+            vec![audio("known", 1), audio("missing", 2)];
+        app.account_mut().ai_transcripts.insert(
+            (chat.clone(), "known".into()),
+            crate::ai::audio::AiTranscriptState::Ready {
+                text: "já estava aqui".into(),
+                source: "whisper-api".into(),
+            },
+        );
+        let ctx = egui::Context::default();
+        app.apply(Action::OpenChat(chat.clone()), &ctx);
+        let asked = std::iter::from_fn(|| commands.try_recv().ok())
+            .find_map(|command| match command {
+                Command::AiLoadTranscripts { chat, message_ids } => Some((chat, message_ids)),
+                _ => None,
+            })
+            .expect("the missing voice message is asked about");
+        assert_eq!(asked.0, chat);
+        assert_eq!(asked.1, ["missing"], "only the one without a state");
+
+        // A second open does not ask for the same message again.
+        app.apply(Action::OpenChat(chat.clone()), &ctx);
+        let again = std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| matches!(command, Command::AiLoadTranscripts { .. }));
+        assert!(!again, "a message whose cache was read is not asked again");
+    }
+
+    #[test]
+    fn transcribing_a_missing_audio_downloads_it_and_resumes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.settings.ai.audio_transcription_mode =
+            crate::settings::AudioTranscriptionMode::WhisperApi;
+        app.settings.ai.include_audio_transcripts = true;
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+        app.ai_direct_key_loaded = true;
+        app.ai_whisper_key = Some(crate::ai::PanelToken::new("demo-whisper"));
+        app.ai_whisper_key_loaded = true;
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let mut row = message(&chat, "voice", 1);
+        row.content = Content::Audio {
+            media: Media {
+                mime: "audio/ogg; codecs=opus".into(),
+                size: 1,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+            seconds: Some(2),
+            voice_note: true,
+            waveform: Vec::new(),
+        };
+        app.conversations.entry(chat.clone()).or_default().messages = vec![row];
+        let key = (chat.clone(), "voice".to_owned());
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::TranscribeAudio {
+                chat: chat.clone(),
+                message: "voice".into(),
+                force: false,
+            },
+            &ctx,
+        );
+        assert!(app.account().ai_pending_download_transcribe.contains(&key));
+        assert!(matches!(
+            app.account().ai_transcripts.get(&key),
+            Some(crate::ai::audio::AiTranscriptState::Pending { .. })
+        ));
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::Download { manual: true, message, .. } if message == "voice"
+            )),
+            "the direct mode downloads the audio before reading it: {sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::AiTranscribeAudio { .. })),
+            "the transcription waits for its file"
+        );
+
+        // Once the download lands, the transcription is asked for and the
+        // bubble is no longer pending on a download.
+        let file = tempfile::NamedTempFile::with_suffix(".ogg").unwrap();
+        std::fs::write(file.path(), b"audio fixture").unwrap();
+        app.handle_media(&chat, "voice", None, Ok(file.path().to_owned()));
+        assert!(!app.account().ai_pending_download_transcribe.contains(&key));
+        let request_id = std::iter::from_fn(|| commands.try_recv().ok())
+            .find_map(|command| match command {
+                Command::AiTranscribeAudio {
+                    request_id, force, ..
+                } => Some((request_id, force)),
+                _ => None,
+            })
+            .expect("the transcription is asked for once the file is here")
+            .0;
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Download { message, .. } if message == "voice"
+            ))
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&key),
+            Some(&crate::ai::audio::AiTranscriptState::Pending { request_id })
+        );
+    }
+
+    #[test]
+    fn an_older_transcript_answer_does_not_replace_a_newer_wait() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "voice".to_owned());
+        app.account_mut().ai_transcripts.insert(
+            key.clone(),
+            crate::ai::audio::AiTranscriptState::Pending { request_id: 7 },
+        );
+        app.account_mut()
+            .ai_pending_download_transcribe
+            .insert(key.clone());
+        app.apply_backend_event(
+            Event::AiAudioTranscript {
+                request_id: 8,
+                chat: chat.clone(),
+                message: "voice".into(),
+                result: Err(crate::ai::AiError::AudioFailed("antigo".into())),
+            },
+            true,
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&key),
+            Some(&crate::ai::audio::AiTranscriptState::Pending { request_id: 7 })
+        );
+        assert!(app.account().ai_pending_download_transcribe.contains(&key));
+
+        app.apply_backend_event(
+            Event::AiAudioTranscript {
+                request_id: 7,
+                chat: chat.clone(),
+                message: "voice".into(),
+                result: Ok(crate::ai::audio::AudioTranscriptResult {
+                    state: crate::ai::audio::AiTranscriptState::Ready {
+                        text: "pronto".into(),
+                        source: "whisper-api".into(),
+                    },
+                    cached: false,
+                }),
+            },
+            true,
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&key),
+            Some(&crate::ai::audio::AiTranscriptState::Ready {
+                text: "pronto".into(),
+                source: "whisper-api".into(),
+            })
+        );
+        assert!(!app.account().ai_pending_download_transcribe.contains(&key));
+    }
+
+    #[test]
+    fn a_hidden_account_keeps_its_own_transcript_answer() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = two_accounts(directory.path());
+        app.settings.ai.enabled = true;
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "voice".to_owned());
+        app.active = 1;
+        app.events_hidden = true;
+        app.apply_backend_event(
+            Event::AiAudioTranscript {
+                request_id: 3,
+                chat: chat.clone(),
+                message: "voice".into(),
+                result: Ok(crate::ai::audio::AudioTranscriptResult {
+                    state: crate::ai::audio::AiTranscriptState::Ready {
+                        text: "da outra conta".into(),
+                        source: "mcp".into(),
+                    },
+                    cached: true,
+                }),
+            },
+            false,
+        );
+        app.events_hidden = false;
+        app.active = 0;
+        assert!(
+            app.accounts[0].ai_transcripts.is_empty(),
+            "the account on screen keeps nothing from the hidden one"
+        );
+        assert_eq!(
+            app.accounts[1].ai_transcripts.get(&key),
+            Some(&crate::ai::audio::AiTranscriptState::Ready {
+                text: "da outra conta".into(),
+                source: "mcp".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn cached_transcripts_seed_only_the_messages_without_a_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let failed = (chat.clone(), "failed".to_owned());
+        let fresh = (chat.clone(), "fresh".to_owned());
+        app.account_mut().ai_transcripts.insert(
+            failed.clone(),
+            crate::ai::audio::AiTranscriptState::Failed("sem arquivo".into()),
+        );
+        app.apply_backend_event(
+            Event::AiCachedTranscripts {
+                chat: chat.clone(),
+                entries: vec![
+                    (
+                        "failed".into(),
+                        crate::ai::audio::AiTranscriptState::Ready {
+                            text: "cópia antiga".into(),
+                            source: "mcp".into(),
+                        },
+                    ),
+                    (
+                        "fresh".into(),
+                        crate::ai::audio::AiTranscriptState::Ready {
+                            text: "do cache".into(),
+                            source: "whisper-api".into(),
+                        },
+                    ),
+                ],
+            },
+            true,
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&failed),
+            Some(&crate::ai::audio::AiTranscriptState::Failed(
+                "sem arquivo".into()
+            )),
+            "a state the reader already has is not replaced by an older copy"
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&fresh),
+            Some(&crate::ai::audio::AiTranscriptState::Ready {
+                text: "do cache".into(),
+                source: "whisper-api".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_audio_download_ends_the_pending_transcript() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "voice".to_owned());
+        app.account_mut().ai_transcripts.insert(
+            key.clone(),
+            crate::ai::audio::AiTranscriptState::Pending { request_id: 4 },
+        );
+        app.account_mut()
+            .ai_pending_download_transcribe
+            .insert(key.clone());
+        app.handle_media(&chat, "voice", None, Err("sem rede".into()));
+        assert!(
+            !app.account().ai_pending_download_transcribe.contains(&key),
+            "nothing waits on a download that already failed"
+        );
+        assert!(matches!(
+            app.account().ai_transcripts.get(&key),
+            Some(crate::ai::audio::AiTranscriptState::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn turning_audio_transcripts_off_stops_asking_for_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        app.settings.ai.include_audio_transcripts = false;
+        assert!(!app.ai_audio_enabled());
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let mut row = message(&chat, "voice", 1);
+        row.content = Content::Audio {
+            media: Media {
+                mime: "audio/ogg; codecs=opus".into(),
+                size: 1,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+            seconds: Some(2),
+            voice_note: true,
+            waveform: Vec::new(),
+        };
+        app.conversations.entry(chat.clone()).or_default().messages = vec![row];
+        app.load_ai_transcripts(&chat);
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::AiLoadTranscripts { .. })),
+            "a turned-off transcription asks for no cached text"
+        );
+
+        // The direct mode's Disabled choice hides it too, and Auto shows it.
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.settings.ai.audio_transcription_mode =
+            crate::settings::AudioTranscriptionMode::Disabled;
+        assert!(!app.ai_audio_enabled());
+        app.settings.ai.include_audio_transcripts = true;
+        assert!(!app.ai_audio_enabled(), "the mode is still off");
+        app.settings.ai.audio_transcription_mode = crate::settings::AudioTranscriptionMode::Auto;
+        assert!(app.ai_audio_enabled());
+    }
+
+    #[test]
+    fn a_turned_off_audio_transcript_keeps_a_ready_text_and_asks_nothing() {
+        for mode in [
+            crate::settings::AiConnectionMode::McpPanel,
+            crate::settings::AiConnectionMode::Direct,
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+            let (backend, mut commands) = Backend::recording();
+            app.backend = backend;
+            app.settings.ai.enabled = true;
+            app.settings.ai.connection_mode = mode;
+            app.settings.ai.include_audio_transcripts = false;
+            if mode == crate::settings::AiConnectionMode::Direct {
+                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+                app.settings.ai.audio_transcription_mode =
+                    crate::settings::AudioTranscriptionMode::Auto;
+            }
+            assert!(!app.ai_audio_enabled(), "{mode:?}");
+            let chat = "audio@s.whatsapp.net".to_owned();
+            let key = (chat.clone(), "voice".to_owned());
+            let ready = crate::ai::audio::AiTranscriptState::Ready {
+                text: "pronto".into(),
+                source: "whisper-api".into(),
+            };
+            app.account_mut()
+                .ai_transcripts
+                .insert(key.clone(), ready.clone());
+            app.apply(
+                Action::TranscribeAudio {
+                    chat,
+                    message: "voice".into(),
+                    force: true,
+                },
+                &egui::Context::default(),
+            );
+            assert_eq!(
+                app.account().ai_transcripts.get(&key),
+                Some(&ready),
+                "{mode:?}: with transcription off, a ready text stays"
+            );
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Download { .. } | Command::AiTranscribeAudio { .. }
+                )),
+                "{mode:?}: with transcription off, nothing is asked for"
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_failure_does_not_replace_a_ready_transcript() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "voice".to_owned());
+        let ready = crate::ai::audio::AiTranscriptState::Ready {
+            text: "pronto".into(),
+            source: "whisper-api".into(),
+        };
+        app.account_mut()
+            .ai_transcripts
+            .insert(key.clone(), ready.clone());
+        app.apply_backend_event(
+            Event::AiAudioTranscript {
+                request_id: 9,
+                chat: chat.clone(),
+                message: "voice".into(),
+                result: Err(crate::ai::AiError::AudioFailed("tarde demais".into())),
+            },
+            true,
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&key),
+            Some(&ready),
+            "a failure that arrives after the text must not erase it"
+        );
+
+        // A newer transcript may still replace the one on screen.
+        app.apply_backend_event(
+            Event::AiAudioTranscript {
+                request_id: 10,
+                chat: chat.clone(),
+                message: "voice".into(),
+                result: Ok(crate::ai::audio::AudioTranscriptResult {
+                    state: crate::ai::audio::AiTranscriptState::Ready {
+                        text: "novo".into(),
+                        source: "whisper-api".into(),
+                    },
+                    cached: false,
+                }),
+            },
+            true,
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&key),
+            Some(&crate::ai::audio::AiTranscriptState::Ready {
+                text: "novo".into(),
+                source: "whisper-api".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_direct_audio_config_reads_the_settings_and_this_accounts_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.enabled = true;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
+        app.settings.ai.include_audio_transcripts = true;
+        app.settings.ai.audio_transcription_mode =
+            crate::settings::AudioTranscriptionMode::WhisperApi;
+        app.settings.ai.audio_whisper_base_url = "  https://api.openai.com/v1  ".into();
+        app.settings.ai.audio_whisper_model = "  whisper-1  ".into();
+        app.settings.ai.audio_whisper_cli_model = "  small  ".into();
+        app.ai_whisper_key = Some(crate::ai::PanelToken::new("chave-whisper"));
+        let config = app.ai_audio_config().expect("audio is on");
+        assert_eq!(
+            config.cache_dir,
+            app.account().dirs.ai_transcript_cache_dir(),
+            "the cache is this account's own"
+        );
+        assert_eq!(
+            config.mode,
+            crate::settings::AudioTranscriptionMode::WhisperApi
+        );
+        assert_eq!(
+            config.whisper_base_url.as_deref(),
+            Some("https://api.openai.com/v1")
+        );
+        assert_eq!(config.whisper_model.as_deref(), Some("whisper-1"));
+        assert_eq!(config.whisper_cli_model.as_deref(), Some("small"));
+        assert_eq!(
+            config.whisper_api_key.as_ref().map(|key| key.expose()),
+            Some("chave-whisper")
+        );
+        assert_eq!(
+            config.timeout_secs, 180,
+            "a short chat timeout never cuts a transcription off"
+        );
+
+        app.settings.ai.audio_transcription_mode =
+            crate::settings::AudioTranscriptionMode::Disabled;
+        assert!(app.ai_audio_config().is_none());
+        app.settings.ai.audio_transcription_mode = crate::settings::AudioTranscriptionMode::Auto;
+        app.settings.ai.include_audio_transcripts = false;
+        assert!(app.ai_audio_config().is_none());
+    }
+
+    #[test]
+    fn tests_and_demos_keep_the_whisper_key_in_memory() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.ensure_ai_whisper_key();
+        assert!(app.ai_whisper_key_loaded, "no keyring is read by a test");
+        app.save_ai_whisper_key();
+        assert!(
+            app.ai_whisper_key_error.is_some(),
+            "an empty key is refused"
+        );
+        app.ai_whisper_key_input = "  chave-local  ".into();
+        app.save_ai_whisper_key();
+        assert_eq!(
+            app.ai_whisper_key.as_ref().map(|key| key.expose()),
+            Some("chave-local")
+        );
+        assert!(app.ai_whisper_key_input.is_empty());
+        assert!(app.ai_whisper_key_error.is_none());
+        app.remove_ai_whisper_key();
+        assert!(app.ai_whisper_key.is_none());
+        assert!(app.ai_whisper_key_error.is_none());
+    }
+
+    #[test]
     fn ai_models_events_replace_the_catalog_only_for_their_request() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
@@ -13357,6 +17092,550 @@ mod tests {
         assert!(app.ai_models_request.is_none());
         assert!(app.ai_models_error.is_none());
         assert!(app.ai_models_loaded);
+
+        // An answer from an account that is not on screen changes nothing,
+        // even when its request id matches.
+        app.ai_models.clear();
+        app.ai_models_loaded = false;
+        app.ai_models_request = Some(5);
+        app.events_hidden = true;
+        app.apply_backend_event(
+            Event::AiModels {
+                request_id: 5,
+                result: Ok(vec![crate::ai::ProviderModels {
+                    id: "oculta".into(),
+                    models: vec!["modelo".into()],
+                }]),
+            },
+            false,
+        );
+        assert!(
+            app.ai_models.is_empty(),
+            "a hidden account's answer is dropped"
+        );
+        assert_eq!(app.ai_models_request, Some(5));
+    }
+
+    #[test]
+    fn a_direct_config_carries_a_base_url_only_where_the_provider_takes_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
+        app.settings.ai.direct_model = Some("qwen3".into());
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+        app.ai_direct_key_loaded = true;
+        let crate::ai::AiBackendConfig::Direct(config) = app
+            .ai_backend_config()
+            .expect("a local provider needs no key")
+        else {
+            panic!("the direct mode must build a direct config");
+        };
+        assert_eq!(config.base_url.as_deref(), Some("http://127.0.0.1:11434"));
+        assert_eq!(config.model.as_deref(), Some("qwen3"));
+        assert!(config.api_key.is_none(), "a local provider takes no key");
+
+        // A stale local address never follows the choice to a cloud provider.
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
+        app.ai_direct_key = Some(crate::ai::PanelToken::new("segredo"));
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::OpenAi);
+        app.ai_direct_key_loaded = true;
+        let crate::ai::AiBackendConfig::Direct(config) =
+            app.ai_backend_config().expect("the key is loaded")
+        else {
+            panic!("the direct mode must build a direct config");
+        };
+        assert!(config.base_url.is_none(), "OpenAI does not take one");
+        assert!(config.api_key.is_some());
+        assert!(
+            config.audio.is_some(),
+            "the direct config carries the audio settings"
+        );
+        app.settings.ai.include_audio_transcripts = false;
+        let crate::ai::AiBackendConfig::Direct(config) =
+            app.ai_backend_config().expect("the key is loaded")
+        else {
+            panic!("the direct mode must build a direct config");
+        };
+        assert!(
+            config.audio.is_none(),
+            "turning audio transcripts off takes them out of the direct config"
+        );
+    }
+
+    #[test]
+    fn bootstrap_fills_untouched_defaults_and_keeps_chosen_ones() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.context_limit = 40;
+        app.settings.ai.timeout_secs = 180;
+        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
+            default_context_limit: Some(60),
+            default_timeout_secs: Some(240),
+            capabilities: crate::ai::AiCapabilities {
+                audio_transcription: true,
+                web_search: true,
+                ai_test: true,
+                chat_auto_reply: true,
+            },
+            ..Default::default()
+        });
+        assert_eq!(app.settings.ai.context_limit, 60);
+        assert_eq!(app.settings.ai.timeout_secs, 240);
+        assert!(app.ai_capabilities.ai_test);
+
+        app.settings.ai.context_limit = 50;
+        app.settings.ai.timeout_secs = 30;
+        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
+            default_context_limit: Some(80),
+            default_timeout_secs: Some(300),
+            ..Default::default()
+        });
+        assert_eq!(app.settings.ai.context_limit, 50, "a chosen limit stays");
+        assert_eq!(app.settings.ai.timeout_secs, 30, "a chosen timeout stays");
+
+        // A default outside the allowed ranges is not adopted either.
+        app.settings.ai.context_limit = 40;
+        app.settings.ai.timeout_secs = 180;
+        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
+            default_context_limit: Some(101),
+            default_timeout_secs: Some(601),
+            ..Default::default()
+        });
+        assert_eq!(app.settings.ai.context_limit, 40);
+        assert_eq!(app.settings.ai.timeout_secs, 180);
+    }
+
+    #[test]
+    fn a_persona_falls_back_from_an_account_to_the_shared_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.settings.ai.persona_path = Some("global.md".into());
+        app.account_mut().settings.ai_persona_path = None;
+        assert_eq!(app.ai_persona_path(), Some(PathBuf::from("global.md")));
+        assert_eq!(app.ai_persona_scope(), AiPersonaScope::Global);
+
+        app.account_mut().settings.ai_persona_path = Some("conta.md".into());
+        assert_eq!(app.ai_persona_path(), Some(PathBuf::from("conta.md")));
+        assert!(app.ai_persona_uses_account());
+        assert_eq!(app.ai_persona_scope(), AiPersonaScope::Account);
+
+        app.account_mut().settings.ai_persona_path = None;
+        assert_eq!(app.ai_persona_path(), Some(PathBuf::from("global.md")));
+        app.settings.ai.persona_path = None;
+        assert!(app.ai_persona_path().is_none());
+    }
+
+    #[test]
+    fn local_detection_answers_only_its_own_request_and_only_on_screen() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let detected = crate::ai::DetectedProvider {
+            kind: crate::settings::DirectProviderKind::Ollama,
+            available: true,
+            detail: "2 modelos".into(),
+            base_url: Some("http://127.0.0.1:11434".into()),
+            binary_path: None,
+            models: vec!["qwen3".into()],
+        };
+        app.ai_detect_request = Some(9);
+        app.apply_backend_event(
+            Event::AiLocalDetected {
+                request_id: 8,
+                providers: vec![detected.clone()],
+            },
+            true,
+        );
+        assert!(app.ai_detected_providers.is_empty());
+        assert_eq!(app.ai_detect_request, Some(9), "a stale answer keeps it");
+
+        app.apply_backend_event(
+            Event::AiLocalDetected {
+                request_id: 9,
+                providers: vec![detected.clone()],
+            },
+            false,
+        );
+        assert!(app.ai_detected_providers.is_empty(), "hidden drops it");
+        assert!(app.ai_detect_request.is_none());
+
+        app.ai_detect_request = Some(10);
+        app.apply_backend_event(
+            Event::AiLocalDetected {
+                request_id: 10,
+                providers: vec![detected.clone()],
+            },
+            true,
+        );
+        assert_eq!(app.ai_detected_providers, vec![detected]);
+        assert!(app.ai_detect_loaded);
+        assert!(app.ai_detect_error.is_none());
+    }
+
+    #[test]
+    fn local_detection_is_asked_once_and_adopts_a_found_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        app.request_ai_detect_local();
+        let request_id = app.ai_detect_request.expect("a detection is in flight");
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::AiDetectLocal { request_id: sent }) if sent == request_id
+        ));
+        // A second ask while one is running neither queues another nor
+        // replaces the request whose answer is still wanted.
+        app.request_ai_detect_local();
+        assert_eq!(app.ai_detect_request, Some(request_id));
+        assert!(commands.try_recv().is_err());
+
+        app.ai_detected_providers = vec![
+            crate::ai::DetectedProvider {
+                kind: crate::settings::DirectProviderKind::Ollama,
+                available: true,
+                detail: "2 modelos".into(),
+                base_url: Some(" http://127.0.0.1:11434 ".into()),
+                binary_path: None,
+                models: vec!["qwen3".into()],
+            },
+            crate::ai::DetectedProvider {
+                kind: crate::settings::DirectProviderKind::OpenCodeServe,
+                available: false,
+                detail: "nada".into(),
+                base_url: None,
+                binary_path: None,
+                models: Vec::new(),
+            },
+        ];
+        assert!(app.select_detected_ai_provider(crate::settings::DirectProviderKind::Ollama));
+        assert_eq!(
+            app.settings.ai.direct_provider,
+            crate::settings::DirectProviderKind::Ollama
+        );
+        assert_eq!(
+            app.settings.ai.direct_base_url.as_deref(),
+            Some("http://127.0.0.1:11434"),
+            "the address the probe answered on is adopted, trimmed"
+        );
+        assert!(
+            !app.select_detected_ai_provider(crate::settings::DirectProviderKind::OpenCodeServe),
+            "a provider that was not found is not adopted"
+        );
+        assert_eq!(
+            app.settings.ai.direct_provider,
+            crate::settings::DirectProviderKind::Ollama,
+            "the refused choice changes nothing"
+        );
+        assert!(!app.select_detected_ai_provider(crate::settings::DirectProviderKind::Gemini));
+    }
+
+    #[test]
+    fn the_ai_test_pings_the_direct_model_and_not_the_panel_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.settings.ai.direct_model = Some("qwen3:8b".into());
+        // A panel model left from the other mode must not be pinged here.
+        app.settings.ai.model = Some("opencode/painel".into());
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+        app.ai_direct_key_loaded = true;
+
+        app.request_ai_test();
+        let request_id = app.ai_test_request.expect("a test is in flight");
+        match commands.try_recv() {
+            Ok(Command::AiTest {
+                request_id: sent,
+                config,
+                model,
+            }) => {
+                assert_eq!(sent, request_id);
+                assert_eq!(model.as_deref(), Some("qwen3:8b"));
+                assert!(matches!(
+                    config,
+                    crate::ai::AiBackendConfig::Direct(ref direct)
+                        if direct.model.as_deref() == Some("qwen3:8b")
+                ));
+            }
+            other => panic!("the direct mode must ask its own model: {other:?}"),
+        }
+
+        // Without a chosen direct model the test asks for the provider's
+        // default instead of borrowing the panel's model.
+        app.ai_test_request = None;
+        app.settings.ai.direct_model = None;
+        app.request_ai_test();
+        match commands.try_recv() {
+            Ok(Command::AiTest { config, model, .. }) => {
+                assert_eq!(model, None);
+                assert!(matches!(config, crate::ai::AiBackendConfig::Direct(_)));
+            }
+            other => panic!("the direct mode must still test directly: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn changing_the_ai_mode_or_provider_forgets_the_previous_answers() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        // A local provider never touches the keyring, so the mode switch
+        // stays off the operating system's secrets store.
+        app.set_ai_direct_provider(crate::settings::DirectProviderKind::Ollama);
+        app.ai_models = vec![crate::ai::ProviderModels {
+            id: "painel".into(),
+            models: vec!["modelo".into()],
+        }];
+        app.ai_models_loaded = true;
+        app.ai_test_request = Some(41);
+        app.ai_test_status = Some((true, "ok".into()));
+        app.ai_detect_request = Some(42);
+        app.ai_detected_providers = vec![crate::ai::DetectedProvider {
+            kind: crate::settings::DirectProviderKind::Ollama,
+            available: true,
+            detail: String::new(),
+            base_url: None,
+            binary_path: None,
+            models: Vec::new(),
+        }];
+        app.ai_detect_loaded = true;
+        app.ai_direct_key = Some(crate::ai::PanelToken::new("chave"));
+        app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
+        app.ai_direct_key_loaded = true;
+        app.ai_capabilities = crate::ai::AiCapabilities {
+            audio_transcription: true,
+            web_search: true,
+            ai_test: true,
+            chat_auto_reply: true,
+        };
+        app.ai_reply_preview = Some(crate::ai::ReplyDraft {
+            draft: "rascunho".into(),
+            analysis: String::new(),
+            size: String::new(),
+            chat_name: String::new(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
+        });
+        app.ai_reply_chat = Some("chat@s.whatsapp.net".into());
+        app.ai_replace_confirm = true;
+        app.ai_assist_apply = Some((crate::ai::AssistMode::Revise, "texto".into()));
+
+        app.set_ai_connection_mode(crate::settings::AiConnectionMode::Direct);
+        assert!(app.ai_models.is_empty());
+        assert!(!app.ai_models_loaded);
+        assert_eq!(app.ai_test_request, None);
+        assert_eq!(app.ai_test_status, None);
+        assert!(app.ai_detected_providers.is_empty());
+        assert!(!app.ai_detect_loaded);
+        assert!(app.ai_error.is_none());
+        assert!(app.settings_dirty);
+        assert_eq!(
+            app.ai_capabilities,
+            Default::default(),
+            "the previous panel's capabilities are forgotten"
+        );
+        assert!(
+            app.ai_reply_preview.is_none()
+                && app.ai_reply_chat.is_none()
+                && !app.ai_replace_confirm,
+            "a draft from the previous backend is not applied"
+        );
+        assert!(app.ai_assist_apply.is_none());
+        let cancelled: Vec<u64> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::AiCancel { request_id } => Some(request_id),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            cancelled.contains(&41) && cancelled.contains(&42),
+            "both requests in flight are cancelled: {cancelled:?}"
+        );
+
+        // Another provider does not inherit the last one's address, model or
+        // cached key, nor an answer waiting to be applied.
+        app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
+        app.settings.ai.direct_model = Some("qwen3".into());
+        app.ai_direct_key = Some(crate::ai::PanelToken::new("chave"));
+        app.ai_capabilities = crate::ai::AiCapabilities {
+            audio_transcription: true,
+            web_search: true,
+            ai_test: true,
+            chat_auto_reply: true,
+        };
+        app.ai_reply_preview = Some(crate::ai::ReplyDraft {
+            draft: "rascunho".into(),
+            analysis: String::new(),
+            size: String::new(),
+            chat_name: String::new(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
+        });
+        app.ai_assist_apply = Some((crate::ai::AssistMode::Complete, "mais".into()));
+        app.set_ai_direct_provider(crate::settings::DirectProviderKind::LmStudio);
+        assert_eq!(
+            app.ai_capabilities,
+            Default::default(),
+            "the previous provider's capabilities are forgotten"
+        );
+        assert!(app.ai_reply_preview.is_none());
+        assert!(app.ai_assist_apply.is_none());
+        assert_eq!(
+            app.settings.ai.direct_provider,
+            crate::settings::DirectProviderKind::LmStudio
+        );
+        assert_eq!(
+            app.settings.ai.direct_base_url, None,
+            "the old provider's address is forgotten"
+        );
+        assert_eq!(app.settings.ai.direct_model, None);
+        assert!(app.ai_direct_key.is_none());
+        assert_eq!(
+            app.ai_direct_key_provider,
+            Some(crate::settings::DirectProviderKind::LmStudio),
+            "the cache now belongs to the new provider, empty until it is read"
+        );
+        assert!(app.ai_direct_key_loaded);
+    }
+
+    #[test]
+    fn a_persona_answer_lands_in_the_account_that_asked() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = two_accounts(directory.path());
+        let second = app.accounts[1].id.clone();
+        // The job was started on the second account and ends after the first
+        // is on screen: the document belongs to the second account, and the
+        // visible cache is not touched.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.ai_persona_rx = Some(receiver);
+        app.ai_persona_loading = true;
+        sender
+            .send(PersonaEvent::Imported {
+                account_id: second.clone(),
+                scope: AiPersonaScope::Account,
+                path: PathBuf::from("segunda.md"),
+                result: Ok(crate::ai::persona::LoadedPersona {
+                    path: PathBuf::from("segunda.md"),
+                    content: "Olá".into(),
+                    truncated: false,
+                    char_count: 3,
+                }),
+            })
+            .unwrap();
+        app.poll_ai_persona();
+        assert_eq!(
+            app.accounts[1].settings.ai_persona_path.as_deref(),
+            Some("segunda.md")
+        );
+        assert!(
+            app.account().settings.ai_persona_path.is_none(),
+            "the account on screen did not ask for it"
+        );
+        assert!(
+            app.ai_persona_status.is_none(),
+            "the visible cache belongs to the account on screen"
+        );
+
+        // A removed account's late answer is discarded, never written to
+        // whoever is on screen now.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.ai_persona_rx = Some(receiver);
+        sender
+            .send(PersonaEvent::Imported {
+                account_id: AccountId::parse("9").unwrap(),
+                scope: AiPersonaScope::Account,
+                path: PathBuf::from("removida.md"),
+                result: Ok(crate::ai::persona::LoadedPersona {
+                    path: PathBuf::from("removida.md"),
+                    content: String::new(),
+                    truncated: false,
+                    char_count: 0,
+                }),
+            })
+            .unwrap();
+        app.poll_ai_persona();
+        assert!(
+            app.account().settings.ai_persona_path.is_none(),
+            "a removed account's document is not written to another"
+        );
+        assert_eq!(
+            app.accounts[1].settings.ai_persona_path.as_deref(),
+            Some("segunda.md"),
+            "the account that asked keeps its document"
+        );
+    }
+
+    #[test]
+    fn adding_or_removing_an_account_clears_the_previous_ai_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        app.ai_capabilities = crate::ai::AiCapabilities {
+            audio_transcription: true,
+            web_search: true,
+            ai_test: true,
+            chat_auto_reply: true,
+        };
+        app.ai_bootstrap_request = Some(51);
+        app.ai_models_request = Some(52);
+        app.ai_detect_request = Some(53);
+        app.ai_reply_preview = Some(crate::ai::ReplyDraft {
+            draft: "rascunho".into(),
+            analysis: String::new(),
+            size: String::new(),
+            chat_name: String::new(),
+            audio_summary: None,
+            sources: Vec::new(),
+            title: None,
+        });
+        app.ai_reply_chat = Some("chat@s.whatsapp.net".into());
+        app.ai_replace_confirm = true;
+        app.ai_assist_apply = Some((crate::ai::AssistMode::Revise, "texto".into()));
+
+        app.add_account();
+        assert_eq!(app.account().id.as_str(), "2");
+        assert_eq!(app.ai_bootstrap_request, None);
+        assert_eq!(app.ai_models_request, None);
+        assert_eq!(app.ai_detect_request, None);
+        assert_eq!(app.ai_capabilities, Default::default());
+        assert!(app.ai_reply_preview.is_none());
+        assert!(app.ai_reply_chat.is_none());
+        assert!(!app.ai_replace_confirm);
+        assert!(app.ai_assist_apply.is_none());
+        let cancelled: Vec<u64> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::AiCancel { request_id } => Some(request_id),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            cancelled.contains(&51) && cancelled.contains(&52) && cancelled.contains(&53),
+            "the previous account's requests are cancelled: {cancelled:?}"
+        );
+
+        // Removing the account that is on screen returns to the first one with
+        // the same clean slate.
+        app.ai_capabilities = crate::ai::AiCapabilities {
+            audio_transcription: true,
+            web_search: true,
+            ai_test: true,
+            chat_auto_reply: true,
+        };
+        app.ai_bootstrap_request = Some(54);
+        app.ai_assist_apply = Some((crate::ai::AssistMode::Complete, "mais".into()));
+        app.finish_removed(1);
+        assert_eq!(app.account().id.as_str(), "1");
+        assert_eq!(app.ai_bootstrap_request, None);
+        assert_eq!(app.ai_capabilities, Default::default());
+        assert!(app.ai_assist_apply.is_none());
     }
 
     /// Real keyboard undo cannot restore a previous chat/account's text
