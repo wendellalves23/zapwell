@@ -187,7 +187,7 @@ is shared by Carmine's Windows apps and managed in `crmne/terraform`
 No secret is involved. The Windows build jobs run in this repository's
 `windows-signing` environment, which deploys only from `v*` tags, and sign in
 through GitHub's OIDC token as the Entra app `GitHub zapwell Windows signing`.
-That app trusts only `repo:crmne@106617/zapwell@1350713137:environment:windows-signing` (GitHub's immutable subject, with the owner's and repository's ids) and holds
+That app trusts only `repo:wendellalves23@72266731/zapwell@1477324834:environment:windows-signing` (GitHub's immutable subject, with the owner's and repository's ids) and holds
 the "Artifact Signing Certificate Profile Signer" role on the account. The
 environment's variables, none of them secret, are `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
