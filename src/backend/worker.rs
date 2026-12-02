@@ -52,6 +52,8 @@ mod early_events;
 use early_events::WaitingReaction;
 mod favorite_chats;
 mod group_admin;
+pub use group_history::HistoryRecovery;
+mod group_history;
 mod interactive;
 mod link_preview;
 mod link_preview_setting;
@@ -1075,6 +1077,9 @@ pub async fn run(
         leave_generation: HashMap::new(),
         subject_generation: HashMap::new(),
         settings_generation: HashMap::new(),
+        history_recovery: HashMap::new(),
+        history_rounds: HashMap::new(),
+        group_history_busy: HashMap::new(),
         group_pictures_sent: HashMap::new(),
         description_generation: HashMap::new(),
         group_info_generation: HashMap::new(),
@@ -1269,6 +1274,7 @@ pub async fn run(
                 worker.pump_prefetch();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
+                worker.prune_group_history();
                 worker.reconcile_call().await;
             }
         }
@@ -1836,6 +1842,17 @@ struct Worker {
     /// metadata asked for before it (the library joins a query already in
     /// flight) must not bring the old permissions or members back.
     settings_generation: HashMap<String, u64>,
+    /// The state Try again resumes for each group's history share, held only
+    /// in memory for ten minutes.
+    history_recovery: HashMap<ChatId, group_history::TimedRecovery>,
+    /// The Add members round each group is on. A late answer from an earlier
+    /// round is not the open dialog's and is dropped.
+    history_rounds: HashMap<ChatId, u64>,
+    /// Groups whose add/prepare/deliver task is still running, with the round
+    /// it belongs to. A second add or retry answers Busy. A round that is no
+    /// longer current is pruned; the current one stays until its task answers,
+    /// so a hung library call needs an unlink or restart.
+    group_history_busy: HashMap<ChatId, u64>,
     /// The photo each group was last sent, kept until WhatsApp answers so an
     /// accepted one shows at once rather than after a lookup the server may
     /// still answer with the old picture.
@@ -6615,6 +6632,9 @@ impl Worker {
         self.group_info_queue.clear();
         self.group_info_tries.clear();
         self.group_info_retry.clear();
+        self.history_recovery.clear();
+        self.history_rounds.clear();
+        self.group_history_busy.clear();
         self.presence_subscribed.clear();
         self.read_sync = ReadSync::default();
         self.favorite_chats = Default::default();
@@ -10332,7 +10352,19 @@ impl Worker {
                 self.set_group_description(chat, description);
             }
             Command::GroupInviteLink { chat, reset } => self.group_invite_link(chat, reset),
-            Command::AddGroupMembers { chat, members } => self.add_group_members(chat, members),
+            Command::AddGroupMembers {
+                chat,
+                members,
+                history,
+                round,
+            } => self.add_group_members(chat, members, history, round),
+            Command::RetryGroupHistory { chat, round } => self.retry_group_history(chat, round),
+            Command::ForgetGroupHistory { chat, round } => self.forget_group_history(chat, round),
+            Command::GroupHistoryRecovery {
+                chat,
+                round,
+                recovery,
+            } => self.group_history_recovery(chat, round, recovery),
             Command::SetGroupPermission {
                 chat,
                 permission,
@@ -23407,6 +23439,9 @@ mod receipt_tests {
             leave_generation: HashMap::new(),
             subject_generation: HashMap::new(),
             settings_generation: HashMap::new(),
+            history_recovery: HashMap::new(),
+            history_rounds: HashMap::new(),
+            group_history_busy: HashMap::new(),
             group_pictures_sent: HashMap::new(),
             description_generation: HashMap::new(),
             group_info_generation: HashMap::new(),

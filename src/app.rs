@@ -2435,6 +2435,9 @@ impl App {
     }
 
     fn switch_account(&mut self, id: &AccountId) {
+        if self.add_members_busy() {
+            return;
+        }
         let Some(index) = self.accounts.iter().position(|account| &account.id == id) else {
             return;
         };
@@ -2534,6 +2537,17 @@ impl App {
         self.receipts_watch = None;
         self.unread_divider = None;
         self.scroll_anchor = None;
+        // The Add members dialog cannot survive an account switch; its
+        // worker should not keep a recovery nobody can reach.
+        if let Some((chat, round)) = self
+            .new_group
+            .as_ref()
+            .filter(|draft| draft.adding.is_some())
+            .and_then(|draft| draft.adding.clone().map(|chat| (chat, draft.round)))
+        {
+            self.backend
+                .send(Command::ForgetGroupHistory { chat, round });
+        }
         self.dialog = None;
         self.player.stop();
         self.video.stop();
@@ -5685,9 +5699,16 @@ impl App {
                 reset,
                 result,
             } => self.group_invite_link(chat, reset, result, live),
-            Event::GroupMembersAdded { chat, result } => {
-                self.group_members_added(chat, result, live)
-            }
+            Event::GroupMembersAdded {
+                chat,
+                round,
+                result,
+            } => self.group_members_added(chat, round, result, live),
+            Event::GroupHistoryShared {
+                chat,
+                round,
+                result,
+            } => self.group_history_shared(chat, round, result, live),
             Event::GroupPermissionSaved { result, .. } => {
                 if let Err(failure) = result
                     && live
@@ -8358,6 +8379,15 @@ impl App {
     }
 
     /// Applies one model action after drawing the views, respecting the app lock and account state.
+    /// Whether the Add members draft is in the middle of an add, a history
+    /// share or a retry. Nothing may dismiss or replace it until it answers,
+    /// even if a dialog was replaced programmatically.
+    fn add_members_busy(&self) -> bool {
+        self.new_group
+            .as_ref()
+            .is_some_and(|draft| draft.adding.is_some() && draft.busy())
+    }
+
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
         if self.app_lock.is_locked() && !allowed_while_locked(&action) {
             // A clicked notification opens its message once unlocked, and a
@@ -8400,6 +8430,31 @@ impl App {
                 _ => {}
             }
             return;
+        }
+        // An Add members round that is still running owns the window: no
+        // shortcut, notification or menu may replace its dialog meanwhile.
+        if action_replaces_dialog(&action) {
+            if self.add_members_busy() {
+                return;
+            }
+            if let Some((chat, round)) = self
+                .new_group
+                .as_ref()
+                .filter(|draft| draft.adding.is_some())
+                .and_then(|draft| draft.adding.clone().map(|chat| (chat, draft.round)))
+            {
+                self.backend
+                    .send(Command::ForgetGroupHistory { chat, round });
+                self.new_group = None;
+            }
+            if self
+                .new_group
+                .as_ref()
+                .is_some_and(|draft| draft.adding.is_none())
+            {
+                // A New group left for good has no answer to wait for.
+                self.new_group_request = None;
+            }
         }
         let Some(action) = self.apply_call_action(action, ctx) else {
             return;
@@ -10196,7 +10251,12 @@ impl App {
                         return;
                     };
                     self.new_chat_search.clear();
-                    self.new_group = Some(crate::new_group::Draft::adding(chat.clone(), existing));
+                    self.new_group_request = None;
+                    self.group_history_sequence = self.group_history_sequence.wrapping_add(1);
+                    let round = self.group_history_sequence;
+                    let mut draft = crate::new_group::Draft::adding(chat.clone(), existing);
+                    draft.round = round;
+                    self.new_group = Some(draft);
                 }
                 self.clear_composer_popups();
                 if matches!(&dialog, Dialog::CreatePoll(_)) && !self.poll_creating {
@@ -10233,10 +10293,37 @@ impl App {
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
+                // A running add cannot be recalled, so the dialog stays until
+                // the task answers.
+                if matches!(self.dialog, Some(Dialog::AddGroupMembers(_)))
+                    && self
+                        .new_group
+                        .as_ref()
+                        .is_some_and(|draft| draft.adding.is_some() && draft.busy())
+                {
+                    return;
+                }
+                if let Some((chat, round)) = self
+                    .new_group
+                    .as_ref()
+                    .filter(|draft| draft.stage == crate::new_group::Stage::Done)
+                    .and_then(|draft| draft.adding.clone().map(|chat| (chat, draft.round)))
+                {
+                    self.backend
+                        .send(Command::ForgetGroupHistory { chat, round });
+                }
                 if matches!(self.dialog, Some(Dialog::ExportChat { .. }))
                     && self.chat_export.is_some()
                 {
                     self.backend.send(Command::CancelChatExport);
+                }
+                if self
+                    .new_group
+                    .as_ref()
+                    .is_some_and(|draft| draft.adding.is_none())
+                {
+                    // A New group closed for good has no answer to wait for.
+                    self.new_group_request = None;
                 }
                 self.cancel_contact_dialog_request();
                 self.clear_chat_lock_entry();
@@ -10869,6 +10956,11 @@ impl App {
                 }
             }
             Action::NewGroupBack => {
+                let leaving = self
+                    .new_group
+                    .as_ref()
+                    .filter(|draft| draft.stage == crate::new_group::Stage::Done)
+                    .and_then(|draft| draft.adding.clone().map(|chat| (chat, draft.round)));
                 let adding = self
                     .new_group
                     .as_ref()
@@ -10878,6 +10970,17 @@ impl App {
                     .as_mut()
                     .is_some_and(|draft| draft.back() == crate::new_group::Step::Leave)
                 {
+                    if let Some((chat, round)) = leaving {
+                        self.backend
+                            .send(Command::ForgetGroupHistory { chat, round });
+                    }
+                    if self
+                        .new_group
+                        .as_ref()
+                        .is_some_and(|draft| draft.adding.is_none())
+                    {
+                        self.new_group_request = None;
+                    }
                     self.new_group = None;
                     // Add members has no plain list to step back to.
                     if adding {
@@ -10928,16 +11031,56 @@ impl App {
                 }
             }
             Action::AddGroupMembers => {
-                let Some(draft) = self.new_group.as_mut().filter(|draft| draft.can_add()) else {
+                let Some(chat) = self
+                    .new_group
+                    .as_ref()
+                    .filter(|draft| draft.can_add())
+                    .and_then(|draft| draft.adding.clone())
+                else {
+                    return;
+                };
+                // A group with disappearing messages on shares nothing, even
+                // if a tick was left from before the timer came on.
+                let ephemeral = self
+                    .chat(&chat)
+                    .is_some_and(|row| row.disappearing_timer().is_some());
+                let Some(draft) = self.new_group.as_mut() else {
+                    return;
+                };
+                let sharing = if ephemeral {
+                    draft.sharing.clear();
+                    Vec::new()
+                } else {
+                    draft.sharing.clone()
+                };
+                draft.creating = true;
+                draft.history_pending = !sharing.is_empty();
+                draft.retrying = false;
+                let members = draft.members.clone();
+                let round = draft.round;
+                self.backend.send(Command::AddGroupMembers {
+                    chat,
+                    members,
+                    history: sharing,
+                    round,
+                });
+            }
+            Action::ToggleGroupHistoryMember(id) => {
+                if let Some(draft) = self.new_group.as_mut() {
+                    draft.toggle_sharing(&id);
+                }
+            }
+            Action::RetryGroupHistory => {
+                let Some(draft) = self.new_group.as_mut().filter(|draft| draft.can_retry()) else {
                     return;
                 };
                 let Some(chat) = draft.adding.clone() else {
                     return;
                 };
-                draft.creating = true;
-                let members = draft.members.clone();
+                draft.retrying = true;
+                let round = draft.round;
                 self.backend
-                    .send(Command::AddGroupMembers { chat, members });
+                    .send(Command::RetryGroupHistory { chat, round });
             }
             Action::SetGroupPermission {
                 chat,
@@ -11246,8 +11389,17 @@ impl App {
             return;
         }
         self.new_group_request = None;
+        // A New group answer must not touch an Add members draft opened
+        // after the New group dialog was closed.
+        let add_members_open = self
+            .new_group
+            .as_ref()
+            .is_some_and(|draft| draft.adding.is_some());
         match result {
             Ok(created) => {
+                if add_members_open {
+                    return;
+                }
                 self.new_group = None;
                 if !live {
                     return;
@@ -11267,6 +11419,9 @@ impl App {
                 }
             }
             Err(failure) => {
+                if add_members_open {
+                    return;
+                }
                 if let Some(draft) = self.new_group.as_mut() {
                     draft.creating = false;
                 }
@@ -11318,27 +11473,46 @@ impl App {
         }
     }
 
-    /// WhatsApp answered Add members: the dialog closes, and the toasts say
-    /// who joined and who could not be added, by name.
+    /// WhatsApp answered Add members: the dialog stays open on its result,
+    /// and the toasts, when no result is showing, say who joined and who
+    /// could not be added, by name.
     fn group_members_added(
         &mut self,
         chat: ChatId,
+        round: u64,
         result: Result<crate::group_admin::Added, crate::group_admin::Failure>,
         live: bool,
     ) {
-        let waiting = self
-            .new_group
-            .as_ref()
-            .is_some_and(|draft| draft.adding.as_deref() == Some(chat.as_str()));
+        let waiting = self.new_group.as_ref().is_some_and(|draft| {
+            draft.adding.as_deref() == Some(chat.as_str()) && draft.round == round
+        });
+        // A different round of the same chat is a late answer nobody waits
+        // for, not a result to announce.
+        if !waiting
+            && self
+                .new_group
+                .as_ref()
+                .is_some_and(|draft| draft.adding.as_deref() == Some(chat.as_str()))
+        {
+            return;
+        }
         match result {
             Ok(added) => {
-                if waiting {
-                    self.new_group = None;
-                    if self.dialog == Some(Dialog::AddGroupMembers(chat.clone())) {
-                        self.dialog = None;
+                if live
+                    && waiting
+                    && let Some(draft) = self.new_group.as_mut()
+                {
+                    draft.creating = false;
+                    draft.added = Some(added.clone());
+                    draft.stage = crate::new_group::Stage::Done;
+                    // An add without history has no second answer to wait for.
+                    // Nor has one that added nobody: the worker answers its
+                    // history list itself with nobody to send it to.
+                    if draft.sharing.is_empty() || added.added.is_empty() {
+                        draft.history_pending = false;
                     }
                 }
-                if !live {
+                if !live || waiting {
                     return;
                 }
                 if !added.added.is_empty() {
@@ -11362,14 +11536,66 @@ impl App {
                 }
             }
             Err(failure) => {
-                if waiting && let Some(draft) = self.new_group.as_mut() {
+                if live
+                    && waiting
+                    && let Some(draft) = self.new_group.as_mut()
+                {
                     draft.creating = false;
+                    draft.history_pending = false;
+                    draft.retrying = false;
                 }
                 if live {
                     let said = failure.message(self.locale);
                     self.toast_error(said);
                 }
             }
+        }
+    }
+
+    /// The history part of an Add members request, or its Try again. The
+    /// result stays in the dialog; a toast only says it when no result is
+    /// showing, so a hidden account never changes the dialog on screen.
+    fn group_history_shared(
+        &mut self,
+        chat: ChatId,
+        round: u64,
+        result: crate::group_admin::HistoryResult,
+        live: bool,
+    ) {
+        let waiting = self.new_group.as_ref().is_some_and(|draft| {
+            draft.adding.as_deref() == Some(chat.as_str()) && draft.round == round
+        });
+        if !waiting
+            && self
+                .new_group
+                .as_ref()
+                .is_some_and(|draft| draft.adding.as_deref() == Some(chat.as_str()))
+        {
+            return;
+        }
+        if live
+            && waiting
+            && let Some(draft) = self.new_group.as_mut()
+        {
+            draft.history_pending = false;
+            draft.retrying = false;
+            draft.stage = crate::new_group::Stage::Done;
+            match result.clone() {
+                Ok(share) => {
+                    draft.history = Some(share);
+                    draft.history_error = None;
+                }
+                Err(failure) => {
+                    draft.history = None;
+                    draft.history_error = Some(failure);
+                }
+            }
+        }
+        if live
+            && !waiting
+            && let Some(said) = crate::group_admin::history_message(self.locale, &result)
+        {
+            self.toast(said);
         }
     }
 
@@ -16111,6 +16337,34 @@ fn notification_sound(
         None if is_group && !settings.group_sounds => NotificationSound::None,
         None => settings.message_sound.clone(),
     }
+}
+
+/// Whether an action would leave or replace the Add members dialog, which a
+/// running add/history share must keep on screen.
+fn action_replaces_dialog(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Open(_)
+            | Action::ToggleSettings
+            | Action::NavigateBack
+            | Action::NavigateForward
+            | Action::OpenChat(_)
+            | Action::OpenUnreadChats
+            | Action::OpenAssistantSettings
+            | Action::PickCall { .. }
+            | Action::OpenMessage { .. }
+            | Action::ShowDialog(_)
+            | Action::SwitchAccount(_)
+            | Action::ReturnToCall
+            | Action::OpenLockedFolder
+            | Action::StartNewGroup
+            | Action::MessageYourself
+            | Action::OpenUrl(_)
+            | Action::StartChat {
+                dismiss_dialog: true,
+                ..
+            }
+    )
 }
 
 /// What may still happen while the app lock is on: the lock screen's own
@@ -27070,6 +27324,499 @@ mod tests {
         app.apply(Action::ToggleNewGroupMember(ada.into()), &ctx);
         app.apply(Action::ToggleNewGroupMember(ada.into()), &ctx);
         assert!(app.new_group.is_none());
+    }
+
+    /// Add members stays open through its two steps and its result; the
+    /// dialog cannot be dismissed while WhatsApp works, Try again sends the
+    /// retry command, and closing the result forgets the recovery.
+    #[test]
+    fn adding_members_keeps_its_result_and_forgets_it_on_close() {
+        use crate::group_admin::{Added, HistoryProblem, HistoryShare};
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "120363000000000001@g.us";
+        app.contacts.insert(
+            "15550000002@s.whatsapp.net".into(),
+            Contact {
+                id: "15550000002@s.whatsapp.net".into(),
+                full_name: Some("Grace Hopper".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        let mut row = Chat::new(chat.into(), "Club".into());
+        row.admin = true;
+        row.participants = vec!["15550000001@s.whatsapp.net".into()];
+        row.group_settings = Some(crate::model::GroupSettings {
+            admins: vec!["15550000001@s.whatsapp.net".into()],
+            ..Default::default()
+        });
+        app.chats.push(row);
+        app.dialog = Some(Dialog::AddGroupMembers(chat.into()));
+        let mut draft = Draft::adding(chat.into(), vec!["15550000001@s.whatsapp.net".into()]);
+        draft.toggle("15550000002@s.whatsapp.net");
+        app.new_group = Some(draft);
+
+        app.apply(Action::NewGroupNext, &ctx);
+        assert_eq!(
+            app.new_group.as_ref().map(|draft| draft.stage),
+            Some(Stage::Sharing)
+        );
+        app.apply(
+            Action::ToggleGroupHistoryMember("15550000002@s.whatsapp.net".into()),
+            &ctx,
+        );
+        app.apply(Action::AddGroupMembers, &ctx);
+        let round = app.new_group.as_ref().unwrap().round;
+        let sharing = app.new_group.as_ref().unwrap();
+        assert!(sharing.creating && sharing.history_pending);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::AddGroupMembers { members, history, round: got, .. })
+                if members == ["15550000002@s.whatsapp.net"]
+                    && history == ["15550000002@s.whatsapp.net"]
+                    && got == round
+        ));
+        // Close, Back and another add all wait for the one in flight.
+        app.apply(Action::CloseDialog, &ctx);
+        app.apply(Action::NewGroupBack, &ctx);
+        app.apply(Action::AddGroupMembers, &ctx);
+        assert_eq!(app.dialog, Some(Dialog::AddGroupMembers(chat.into())));
+        assert_eq!(
+            app.new_group.as_ref().map(|draft| draft.stage),
+            Some(Stage::Sharing)
+        );
+        assert!(
+            commands.try_recv().is_err(),
+            "nothing was recalled or resent"
+        );
+
+        app.apply_backend_event(
+            Event::GroupMembersAdded {
+                chat: chat.into(),
+                round,
+                result: Ok(Added {
+                    chat: chat.into(),
+                    added: vec!["15550000002@s.whatsapp.net".into()],
+                    refused: Vec::new(),
+                }),
+            },
+            true,
+        );
+        let done = app.new_group.as_ref().unwrap();
+        assert_eq!(done.stage, Stage::Done);
+        assert!(done.history_pending, "the history answer is still coming");
+        assert!(app.toasts.is_empty(), "the result is on screen");
+        app.apply(Action::CloseDialog, &ctx);
+        assert!(app.dialog.is_some(), "still busy");
+
+        app.apply_backend_event(
+            Event::GroupHistoryShared {
+                chat: chat.into(),
+                round,
+                result: Ok(HistoryShare::Failed(HistoryProblem::Uncertain)),
+            },
+            true,
+        );
+        let done = app.new_group.as_ref().unwrap();
+        assert!(!done.history_pending && !done.retrying);
+        assert!(done.can_retry());
+        app.apply(Action::RetryGroupHistory, &ctx);
+        assert!(app.new_group.as_ref().unwrap().retrying);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::RetryGroupHistory { chat: got, round: got_round })
+                if got == chat && got_round == round
+        ));
+        app.apply_backend_event(
+            Event::GroupHistoryShared {
+                chat: chat.into(),
+                round,
+                result: Ok(HistoryShare::Shared { messages: 2 }),
+            },
+            true,
+        );
+        assert!(!app.new_group.as_ref().unwrap().can_retry());
+        app.apply(Action::CloseDialog, &ctx);
+        assert_eq!(app.dialog, None);
+        assert!(app.new_group.is_none());
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::ForgetGroupHistory { chat: got, round: got_round })
+                if got == chat && got_round == round
+        ));
+    }
+
+    /// A history list whose ticks the worker filters out still reaches Done
+    /// and can close, and no shortcut replaces the dialog while it runs.
+    #[test]
+    fn filtered_history_finishes_the_dialog_and_busy_blocks_shortcuts() {
+        use crate::group_admin::{Added, HistoryShare};
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "120363000000000001@g.us";
+        app.chats.push(Chat::new(chat.into(), "Club".into()));
+        let mut draft = Draft::adding(chat.into(), Vec::new());
+        draft.round = 5;
+        draft.stage = Stage::Sharing;
+        draft.members = vec!["15550000002@s.whatsapp.net".into()];
+        draft.sharing = draft.members.clone();
+        draft.creating = true;
+        draft.history_pending = true;
+        app.new_group = Some(draft);
+        app.dialog = Some(Dialog::AddGroupMembers(chat.into()));
+
+        for action in [
+            Action::ShowDialog(Dialog::Shortcuts),
+            Action::Open(Page::Settings),
+            Action::StartNewGroup,
+            Action::StartChat {
+                id: "15550000003@s.whatsapp.net".into(),
+                name: "Ada".into(),
+                dismiss_dialog: true,
+            },
+        ] {
+            app.apply(action, &ctx);
+            assert_eq!(
+                app.dialog,
+                Some(Dialog::AddGroupMembers(chat.into())),
+                "a running add keeps its dialog"
+            );
+            assert_eq!(app.new_group.as_ref().unwrap().round, 5);
+        }
+
+        app.apply_backend_event(
+            Event::GroupMembersAdded {
+                chat: chat.into(),
+                round: 5,
+                result: Ok(Added {
+                    chat: chat.into(),
+                    added: Vec::new(),
+                    refused: Vec::new(),
+                }),
+            },
+            true,
+        );
+        let done = app.new_group.as_ref().unwrap();
+        assert_eq!(done.stage, Stage::Done);
+        assert!(
+            !done.busy(),
+            "a round that added nobody cannot be left busy by a filtered history list"
+        );
+        app.apply_backend_event(
+            Event::GroupHistoryShared {
+                chat: chat.into(),
+                round: 5,
+                result: Ok(HistoryShare::Skipped(
+                    crate::group_admin::HistorySkip::NoRecipients,
+                )),
+            },
+            true,
+        );
+        let done = app.new_group.as_ref().unwrap();
+        assert_eq!(done.stage, Stage::Done);
+        assert!(!done.busy());
+        assert!(!done.can_retry());
+        app.apply(Action::CloseDialog, &ctx);
+        assert_eq!(app.dialog, None);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::ForgetGroupHistory { chat: got, round: 5 }) if got == chat
+        ));
+    }
+
+    /// An answer from an earlier round never lands in the dialog that opened
+    /// after it.
+    #[test]
+    fn a_late_round_does_not_land_in_the_newer_dialog() {
+        use crate::group_admin::{Added, HistoryShare};
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "120363000000000001@g.us";
+        app.chats.push(Chat::new(chat.into(), "Club".into()));
+        let mut draft = Draft::adding(chat.into(), Vec::new());
+        draft.round = 2;
+        draft.stage = Stage::Done;
+        app.new_group = Some(draft);
+        app.dialog = Some(Dialog::AddGroupMembers(chat.into()));
+
+        app.apply_backend_event(
+            Event::GroupMembersAdded {
+                chat: chat.into(),
+                round: 1,
+                result: Ok(Added {
+                    chat: chat.into(),
+                    added: vec!["15550000001@s.whatsapp.net".into()],
+                    refused: Vec::new(),
+                }),
+            },
+            true,
+        );
+        app.apply_backend_event(
+            Event::GroupHistoryShared {
+                chat: chat.into(),
+                round: 1,
+                result: Ok(HistoryShare::Shared { messages: 2 }),
+            },
+            true,
+        );
+        let draft = app.new_group.as_ref().unwrap();
+        assert_eq!(draft.round, 2);
+        assert!(draft.added.is_none(), "round 1 did not add anyone here");
+        assert!(draft.history.is_none(), "nor share anything here");
+        assert_eq!(draft.stage, Stage::Done);
+        assert!(app.toasts.is_empty(), "a stale answer is not announced");
+    }
+
+    #[test]
+    fn a_new_group_can_still_be_closed_while_it_is_created() {
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.dialog = Some(Dialog::NewChat);
+        app.new_group = Some(Draft {
+            stage: Stage::Naming,
+            members: vec!["1@s.whatsapp.net".into()],
+            name: "Trip".into(),
+            creating: true,
+            ..Draft::default()
+        });
+        app.apply(Action::CloseDialog, &ctx);
+        assert_eq!(app.dialog, None);
+        assert!(app.new_group.is_none(), "New group keeps its old close");
+    }
+
+    /// A running add keeps its account too: switching away would leave the
+    /// task on a window nobody sees.
+    #[test]
+    fn a_running_add_keeps_its_account() {
+        use crate::new_group::{Draft, Stage};
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        let chat = "120363000000000001@g.us";
+        let mut draft = Draft::adding(chat.into(), Vec::new());
+        draft.round = 4;
+        draft.stage = Stage::Sharing;
+        draft.members = vec!["1@s.whatsapp.net".into()];
+        draft.creating = true;
+        app.new_group = Some(draft);
+        app.dialog = Some(Dialog::AddGroupMembers(chat.into()));
+        let other = app.accounts[1].id.clone();
+        app.apply(Action::SwitchAccount(other), &ctx);
+        assert_eq!(app.active, 0);
+        assert_eq!(app.dialog, Some(Dialog::AddGroupMembers(chat.into())));
+    }
+
+    /// A late New group answer, after Add members opened, leaves that draft
+    /// and its busy state alone.
+    #[test]
+    fn a_late_new_group_answer_leaves_an_add_members_draft_alone() {
+        use crate::new_group::{CreateFailure, Created, Draft, Stage};
+        let mut app = app();
+        let chat = "120363000000000001@g.us";
+        let mut draft = Draft::adding(chat.into(), Vec::new());
+        draft.round = 4;
+        draft.stage = Stage::Sharing;
+        draft.members = vec!["1@s.whatsapp.net".into()];
+        draft.creating = true;
+        app.new_group = Some(draft);
+        app.dialog = Some(Dialog::AddGroupMembers(chat.into()));
+        app.new_group_request = Some(7);
+        app.apply_backend_event(
+            Event::GroupCreated {
+                request: 7,
+                result: Ok(Created {
+                    chat: "120363000000000002@g.us".into(),
+                    unadded: Vec::new(),
+                }),
+            },
+            true,
+        );
+        let draft = app.new_group.as_ref().unwrap();
+        assert_eq!(draft.round, 4);
+        assert!(draft.creating, "the add is still running");
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::AddGroupMembers(chat.into())),
+            "the New group answer did not close the Add dialog"
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::OpenChat(_))),
+            "and did not open the new group behind it"
+        );
+
+        app.new_group_request = Some(8);
+        app.apply_backend_event(
+            Event::GroupCreated {
+                request: 8,
+                result: Err(CreateFailure::RateLimited),
+            },
+            true,
+        );
+        let draft = app.new_group.as_ref().unwrap();
+        assert_eq!(draft.round, 4);
+        assert!(
+            draft.creating,
+            "a late New group failure cannot unblock the Add dialog"
+        );
+    }
+
+    /// A programmatic dialog replacement does not disarm the Add members
+    /// lock: a private-call notification and the locked-folder follow-up are
+    /// both held while the draft is busy.
+    #[test]
+    fn a_private_call_notification_cannot_replace_a_busy_add_dialog() {
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let chat = "120363000000000001@g.us";
+        let mut draft = Draft::adding(chat.into(), Vec::new());
+        draft.round = 6;
+        draft.stage = Stage::Sharing;
+        draft.members = vec!["1@s.whatsapp.net".into()];
+        draft.creating = true;
+        app.new_group = Some(draft);
+        // A dialog replaced by code, not by the reader, must not change this.
+        app.dialog = Some(Dialog::Shortcuts);
+        app.apply(Action::OpenLockedFolder, &ctx);
+        assert_eq!(app.dialog, Some(Dialog::Shortcuts));
+
+        app.notification_opens
+            .lock()
+            .unwrap()
+            .push(crate::notify::NotificationTarget {
+                account: app.account().id.clone(),
+                chat: "1@s.whatsapp.net".into(),
+                message: None,
+            });
+        app.handle_notification_opens();
+        app.apply_actions(&ctx);
+        assert_eq!(app.new_group.as_ref().unwrap().round, 6);
+        assert!(
+            app.new_group.as_ref().unwrap().busy(),
+            "the add is still running"
+        );
+        assert_eq!(app.dialog, Some(Dialog::Shortcuts));
+    }
+
+    #[test]
+    fn opening_add_members_twice_uses_a_new_round() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let chat = "120363000000000001@g.us";
+        let mut row = Chat::new(chat.into(), "Club".into());
+        row.admin = true;
+        app.chats.push(row);
+        app.apply(
+            Action::ShowDialog(Dialog::AddGroupMembers(chat.into())),
+            &ctx,
+        );
+        let first = app.new_group.as_ref().unwrap().round;
+        app.apply(
+            Action::ShowDialog(Dialog::AddGroupMembers(chat.into())),
+            &ctx,
+        );
+        let second = app.new_group.as_ref().unwrap().round;
+        assert_ne!(first, second, "a reopened dialog is a new round");
+    }
+
+    #[test]
+    fn try_again_expired_is_not_offered() {
+        use crate::group_admin::{HistoryProblem, HistoryShare};
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let mut draft = Draft::adding("120363000000000001@g.us".into(), Vec::new());
+        draft.stage = Stage::Done;
+        draft.history = Some(HistoryShare::Failed(HistoryProblem::RetryExpired));
+        app.new_group = Some(draft);
+        assert!(!app.new_group.as_ref().unwrap().can_retry());
+    }
+
+    /// An event from an account that is not on screen leaves the dialog on
+    /// screen untouched, and only toasts when no result is showing.
+    #[test]
+    fn a_hidden_account_does_not_change_the_add_members_dialog() {
+        use crate::group_admin::{Added, HistoryShare};
+        use crate::new_group::{Draft, Stage};
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let shown = "120363000000000001@g.us";
+        let hidden = "120363000000000002@g.us";
+        app.dialog = Some(Dialog::AddGroupMembers(shown.into()));
+        let mut draft = Draft::adding(shown.into(), Vec::new());
+        draft.stage = Stage::Done;
+        draft.added = Some(crate::group_admin::Added {
+            chat: shown.into(),
+            added: vec!["1@s.whatsapp.net".into()],
+            refused: Vec::new(),
+        });
+        draft.history_pending = true;
+        let round = draft.round;
+        app.new_group = Some(draft);
+        app.apply_backend_event(
+            Event::GroupHistoryShared {
+                chat: hidden.into(),
+                round,
+                result: Ok(HistoryShare::Shared { messages: 4 }),
+            },
+            true,
+        );
+        assert!(app.new_group.as_ref().unwrap().history_pending);
+        assert_eq!(
+            app.new_group.as_ref().unwrap().adding.as_deref(),
+            Some(shown)
+        );
+        assert_eq!(app.dialog, Some(Dialog::AddGroupMembers(shown.into())));
+
+        app.toasts.clear();
+        app.apply_backend_event(
+            Event::GroupHistoryShared {
+                chat: shown.into(),
+                round,
+                result: Ok(HistoryShare::Shared { messages: 4 }),
+            },
+            false,
+        );
+        assert!(
+            app.new_group.as_ref().unwrap().history_pending,
+            "a hidden account never answers the dialog on screen"
+        );
+        assert!(app.toasts.is_empty());
+
+        for result in [
+            Ok(Added {
+                chat: shown.into(),
+                added: vec!["1@s.whatsapp.net".into()],
+                refused: Vec::new(),
+            }),
+            Err(crate::group_admin::Failure::Offline),
+        ] {
+            app.apply_backend_event(
+                Event::GroupMembersAdded {
+                    chat: shown.into(),
+                    round,
+                    result,
+                },
+                false,
+            );
+            assert!(
+                app.new_group.as_ref().unwrap().history_pending,
+                "a hidden account's member answer changes nothing"
+            );
+            assert!(app.toasts.is_empty());
+        }
     }
 
     #[test]

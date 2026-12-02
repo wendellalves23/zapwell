@@ -10,11 +10,13 @@
 
 use super::*;
 use crate::backend::{GroupAnswer, MemberAnswer};
-use crate::group_admin::{Added, Failure, InviteLink, MemberChange, Permission, Refusal};
+use crate::group_admin::{
+    Added, Failure, HistoryShare, HistorySkip, InviteLink, MemberChange, Permission, Refusal,
+};
 use crate::model::GroupSettings;
 use whatsapp_rust::{
-    GroupError, GroupMetadata, MemberAddMode, MemberLinkMode, MembershipApprovalMode,
-    ParticipantChangeResponse,
+    GroupError, GroupMetadata, HistorySharePreparation, MemberAddMode, MemberLinkMode,
+    MembershipApprovalMode, ParticipantChangeResponse,
 };
 
 impl Worker {
@@ -77,12 +79,50 @@ impl Worker {
         });
     }
 
-    /// Adds `members` to the group. Ourselves and anyone already in it are
-    /// left out.
-    pub(super) fn add_group_members(&mut self, chat: ChatId, members: Vec<ChatId>) {
+    /// Adds `members` to the group, and offers the recent text messages to the
+    /// picked people in `history` who also opted in. Ourselves and anyone
+    /// already in it are left out. `round` names the Add members dialog.
+    pub(super) fn add_group_members(
+        &mut self,
+        chat: ChatId,
+        members: Vec<ChatId>,
+        history: Vec<ChatId>,
+        round: u64,
+    ) {
+        if self.group_history_busy.contains_key(&chat) {
+            self.emit(Event::GroupMembersAdded {
+                chat,
+                round,
+                result: Err(Failure::Busy),
+            });
+            return;
+        }
+        // Every dialog is one step after the last, including the wrap from
+        // the largest value to zero. Answers compare by equality; an older
+        // round is answered with a failure and never becomes current.
+        if let Some(current) = self.history_rounds.get(&chat)
+            && *current != round.wrapping_sub(1)
+        {
+            self.emit(Event::GroupMembersAdded {
+                chat,
+                round,
+                result: Err(Failure::Busy),
+            });
+            return;
+        }
+        self.history_rounds.insert(chat.clone(), round);
+        // A new round supersedes any result the previous one left.
+        self.history_recovery.remove(&chat);
         let Some(row) = self.managed_group(&chat).filter(Chat::can_add_members) else {
-            return self.group_managed(chat, GroupAnswer::Added(Err(Failure::Refused)));
+            return self.group_managed(
+                chat,
+                GroupAnswer::Added {
+                    round,
+                    result: Err(Failure::Refused),
+                },
+            );
         };
+        let history_requested = !history.is_empty();
         let mut picked: Vec<ChatId> = Vec::new();
         for member in members {
             let member = self.canonical_id(&member);
@@ -93,35 +133,386 @@ impl Worker {
                 picked.push(member);
             }
         }
+        let mut opted_in: Vec<ChatId> = Vec::new();
+        for member in history {
+            let member = self.canonical_id(&member);
+            if picked.contains(&member) && !opted_in.contains(&member) {
+                opted_in.push(member);
+            }
+        }
         let jids: Vec<Jid> = picked.iter().filter_map(|id| Self::jid_of(id)).collect();
         if jids.is_empty() {
-            return self.group_managed(chat, GroupAnswer::Added(Ok(Vec::new())));
+            // Nothing to add, but the dialog still waits for the history
+            // answer it asked for. Release it with nobody to tell.
+            self.group_managed(
+                chat.clone(),
+                GroupAnswer::Added {
+                    round,
+                    result: Ok(Vec::new()),
+                },
+            );
+            if history_requested {
+                self.group_managed(
+                    chat,
+                    GroupAnswer::History {
+                        round,
+                        result: Ok(HistoryShare::Skipped(HistorySkip::NoRecipients)),
+                    },
+                );
+            }
+            return;
         }
+        let recipient_jids: Vec<Jid> = opted_in.iter().filter_map(|id| Self::jid_of(id)).collect();
         let (client, jid) = match self.group_link(&chat) {
             Ok(link) => link,
-            Err(failure) => return self.group_managed(chat, GroupAnswer::Added(Err(failure))),
+            Err(failure) => {
+                return self.group_managed(
+                    chat,
+                    GroupAnswer::Added {
+                        round,
+                        result: Err(failure),
+                    },
+                );
+            }
         };
-        log::info!("adding {} people to a group", jids.len());
+        let wants_history = !recipient_jids.is_empty();
+        let messages = if wants_history {
+            let now = crate::util::now();
+            let candidates = self.archive.group_history_candidates(
+                &chat,
+                now.saturating_sub(group_history::HISTORY_WINDOW_SECS),
+                now,
+                group_history::HISTORY_SCAN_LIMIT,
+            );
+            match candidates {
+                Ok(candidates) => group_history::shareable_history(candidates),
+                Err(_) => {
+                    log::warn!("could not read a group's recent messages");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        log::info!(
+            "adding {} people to a group; {} opted in to history",
+            jids.len(),
+            recipient_jids.len()
+        );
         self.emit(Event::GroupSaving {
             chat: chat.clone(),
             saving: true,
         });
+        // A new add supersedes any result an older one left for Try again.
+        self.group_history_busy.insert(chat.clone(), round);
         let lids = self.lid_to_pn.clone();
         let commands = self.commands.clone();
         let waker = self.waker.clone();
         tokio::spawn(async move {
+            // The archive's timer can be stale; ask WhatsApp before sharing.
+            let mut history_after = if history_requested && !wants_history {
+                Some(Ok(HistoryShare::Skipped(HistorySkip::NoRecipients)))
+            } else {
+                None
+            };
+            if wants_history {
+                match group_history::fresh_timer(&client, &jid).await {
+                    Ok(expiration) => {
+                        if let Some(skip) =
+                            group_history::timer_skip(group_history::timer_state(expiration))
+                        {
+                            history_after = Some(skip);
+                        }
+                    }
+                    // The timer could not be checked, so nothing is shared;
+                    // the people are still added.
+                    Err(_) => {
+                        history_after = Some(Ok(HistoryShare::Skipped(HistorySkip::Unavailable)));
+                    }
+                }
+            }
+            if wants_history && history_after.is_none() {
+                match client
+                    .groups()
+                    .prepare_group_history_share(jid, &jids, &recipient_jids, &messages)
+                    .await
+                {
+                    Err(error) => {
+                        let failure = failure_of(&error);
+                        let finished =
+                            group_history::finished(&chat, round, Err(failure), None, None);
+                        for command in finished {
+                            let _ = commands.send(command);
+                        }
+                        waker.wake();
+                    }
+                    Ok(HistorySharePreparation::Settled(result)) => {
+                        let added = member_answers(&result.participants, &lids);
+                        let history = Some(Ok(group_history::share_of(&result.history_share)));
+                        let recovery = group_history::recovery_for(&result.history_share, None);
+                        for command in
+                            group_history::finished(&chat, round, Ok(added), history, recovery)
+                        {
+                            let _ = commands.send(command);
+                        }
+                        waker.wake();
+                    }
+                    Ok(HistorySharePreparation::Ready(prepared)) => {
+                        let added = member_answers(&prepared.participants, &lids);
+                        // The people reach the window before the share that
+                        // may still take a moment, so the dialog can say who
+                        // joined while it waits.
+                        let _ = commands.send(Command::GroupManaged {
+                            chat: chat.clone(),
+                            answer: GroupAnswer::Added {
+                                round,
+                                result: Ok(added),
+                            },
+                        });
+                        waker.wake();
+                        let outcome = client
+                            .groups()
+                            .deliver_prepared_history_share(&prepared)
+                            .await;
+                        let recovery = group_history::recovery_for(&outcome, Some(prepared));
+                        let _ = commands.send(Command::GroupHistoryRecovery {
+                            chat: chat.clone(),
+                            round,
+                            recovery: recovery.map(Box::new),
+                        });
+                        let _ = commands.send(Command::GroupManaged {
+                            chat,
+                            answer: GroupAnswer::History {
+                                round,
+                                result: Ok(group_history::share_of(&outcome)),
+                            },
+                        });
+                        waker.wake();
+                    }
+                    Ok(_) => {
+                        // A preparation the library grows later: say the add
+                        // failed rather than leave the dialog waiting, and
+                        // release the group.
+                        let finished = group_history::finished(
+                            &chat,
+                            round,
+                            Err(Failure::Failed),
+                            Some(Ok(HistoryShare::Failed(
+                                crate::group_admin::HistoryProblem::Unavailable,
+                            ))),
+                            None,
+                        );
+                        for command in finished {
+                            let _ = commands.send(command);
+                        }
+                        waker.wake();
+                    }
+                }
+                return;
+            }
             let result = client
                 .groups()
                 .add_participants(jid, &jids)
                 .await
                 .map(|answers| member_answers(&answers, &lids))
                 .map_err(|error| failure_of(&error));
+            let history = match (&result, history_after) {
+                (Ok(_), Some(history)) => Some(history),
+                _ => None,
+            };
+            for command in group_history::finished(&chat, round, result, history, None) {
+                let _ = commands.send(command);
+            }
+            waker.wake();
+        });
+    }
+
+    /// Tries the history share that did not finish, while its result dialog is
+    /// still open. This never runs on reconnect.
+    pub(super) fn retry_group_history(&mut self, chat: ChatId, round: u64) {
+        if self
+            .history_rounds
+            .get(&chat)
+            .is_some_and(|current| *current != round)
+        {
+            return;
+        }
+        self.history_rounds.entry(chat.clone()).or_insert(round);
+        if self.group_history_busy.get(&chat) == Some(&round) {
+            return self.emit(Event::GroupHistoryShared {
+                chat,
+                round,
+                result: Err(Failure::Busy),
+            });
+        }
+        if self.managed_group(&chat).is_none() {
+            self.history_recovery.remove(&chat);
+            return self.emit(Event::GroupHistoryShared {
+                chat,
+                round,
+                result: Err(Failure::Refused),
+            });
+        }
+        let Some(timed) = self
+            .history_recovery
+            .remove(&chat)
+            .filter(|timed| timed.round == round && timed.alive(Instant::now()))
+        else {
+            return self.emit(Event::GroupHistoryShared {
+                chat,
+                round,
+                result: Ok(HistoryShare::Failed(
+                    crate::group_admin::HistoryProblem::RetryExpired,
+                )),
+            });
+        };
+        let Some(client) = self.client.clone() else {
+            // Keep the recovery: Try again may follow a reconnect, but only
+            // when the reader asks, never by itself.
+            self.history_recovery.insert(chat.clone(), timed);
+            return self.emit(Event::GroupHistoryShared {
+                chat,
+                round,
+                result: Err(Failure::Offline),
+            });
+        };
+        let Some(jid) = Self::jid_of(&chat) else {
+            self.history_recovery.remove(&chat);
+            return self.emit(Event::GroupHistoryShared {
+                chat,
+                round,
+                result: Err(Failure::Failed),
+            });
+        };
+        log::info!("retrying a group history share");
+        self.group_history_busy.insert(chat.clone(), round);
+        let commands = self.commands.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let notice = timed.recovery.notice_stage();
+            let timer = if notice {
+                Ok(None)
+            } else {
+                group_history::fresh_timer(&client, &jid).await
+            };
+            match group_history::retry_timer_gate(notice, timer) {
+                group_history::TimerGate::Proceed => {}
+                group_history::TimerGate::Stop(result) => {
+                    let _ = commands.send(Command::GroupHistoryRecovery {
+                        chat: chat.clone(),
+                        round,
+                        recovery: None,
+                    });
+                    let _ = commands.send(Command::GroupManaged {
+                        chat,
+                        answer: GroupAnswer::History { round, result },
+                    });
+                    waker.wake();
+                    return;
+                }
+                group_history::TimerGate::Keep(result) => {
+                    // Keep the recovery: the metadata lookup failed, not the
+                    // share. The dialog offers Try again.
+                    let _ = commands.send(Command::GroupHistoryRecovery {
+                        chat: chat.clone(),
+                        round,
+                        recovery: Some(Box::new(timed.recovery)),
+                    });
+                    let _ = commands.send(Command::GroupManaged {
+                        chat,
+                        answer: GroupAnswer::History { round, result },
+                    });
+                    waker.wake();
+                    return;
+                }
+            }
+            let outcome = match timed.recovery {
+                group_history::HistoryRecovery::Prepared(prepared) => {
+                    client
+                        .groups()
+                        .deliver_prepared_history_share(&prepared)
+                        .await
+                }
+                group_history::HistoryRecovery::Retry { token, .. } => {
+                    client.groups().retry_group_history(&token).await
+                }
+            };
+            let recovery = group_history::recovery_for(&outcome, None);
+            let share = if notice {
+                group_history::share_of_notice_retry(&outcome)
+            } else {
+                group_history::share_of(&outcome)
+            };
+            let _ = commands.send(Command::GroupHistoryRecovery {
+                chat: chat.clone(),
+                round,
+                recovery: recovery.map(Box::new),
+            });
             let _ = commands.send(Command::GroupManaged {
                 chat,
-                answer: GroupAnswer::Added(result),
+                answer: GroupAnswer::History {
+                    round,
+                    result: Ok(share),
+                },
             });
             waker.wake();
         });
+    }
+
+    /// Drops a result dialog's recovery once it closes.
+    pub(super) fn forget_group_history(&mut self, chat: ChatId, round: u64) {
+        if self
+            .history_recovery
+            .get(&chat)
+            .is_some_and(|timed| timed.round == round)
+        {
+            self.history_recovery.remove(&chat);
+        }
+    }
+
+    /// Keeps the recovery a finished task left, and releases the group's busy
+    /// mark. A command from an older round changes nothing.
+    pub(super) fn group_history_recovery(
+        &mut self,
+        chat: ChatId,
+        round: u64,
+        recovery: Option<Box<group_history::HistoryRecovery>>,
+    ) {
+        if self.history_rounds.get(&chat) != Some(&round) {
+            return;
+        }
+        if self
+            .group_history_busy
+            .get(&chat)
+            .is_some_and(|busy_round| *busy_round == round)
+        {
+            self.group_history_busy.remove(&chat);
+        }
+        match recovery {
+            Some(recovery) => {
+                self.history_recovery
+                    .insert(chat, group_history::TimedRecovery::new(*recovery, round));
+            }
+            None => {
+                if self
+                    .history_recovery
+                    .get(&chat)
+                    .is_some_and(|timed| timed.round == round)
+                {
+                    self.history_recovery.remove(&chat);
+                }
+            }
+        }
+    }
+
+    /// Forgets recoveries once their ten minutes are up, and busy marks from
+    /// rounds that are no longer current. The current round's mark stays even
+    /// if its task is slow, so a second add cannot slip in behind it.
+    pub(super) fn prune_group_history(&mut self) {
+        let now = Instant::now();
+        self.history_recovery.retain(|_, timed| timed.alive(now));
+        self.group_history_busy
+            .retain(|chat, round| self.history_rounds.get(chat) == Some(round));
     }
 
     /// Changes one of the group's permissions, for its admins.
@@ -252,7 +643,21 @@ impl Worker {
 
     /// Files what WhatsApp accepted and tells the window.
     pub(super) fn group_managed(&mut self, chat: ChatId, answer: GroupAnswer) {
-        if !matches!(answer, GroupAnswer::Link { .. }) {
+        // The member and history answers name the round that asked for them;
+        // a late answer from an earlier Add members dialog is not this one's.
+        let round = match &answer {
+            GroupAnswer::Added { round, .. } | GroupAnswer::History { round, .. } => Some(*round),
+            _ => None,
+        };
+        if let Some(round) = round
+            && self.history_rounds.get(&chat) != Some(&round)
+        {
+            return;
+        }
+        if !matches!(
+            answer,
+            GroupAnswer::Link { .. } | GroupAnswer::History { .. }
+        ) {
             self.emit(Event::GroupSaving {
                 chat: chat.clone(),
                 saving: false,
@@ -260,9 +665,12 @@ impl Worker {
         }
         let refused = match &answer {
             GroupAnswer::Link { result, .. } => result.as_ref().err().copied(),
-            GroupAnswer::Added(result) => result.as_ref().err().copied(),
+            GroupAnswer::Added { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Permission { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Member { result, .. } => result.as_ref().err().copied(),
+            // A history failure already names itself in the result dialog;
+            // it does not mean our rights changed.
+            GroupAnswer::History { .. } => None,
         };
         if let Some(failure) = refused {
             log::warn!("a group change did not happen ({})", failure.kind());
@@ -280,9 +688,20 @@ impl Worker {
                     result,
                 });
             }
-            GroupAnswer::Added(result) => {
+            GroupAnswer::Added { round, result } => {
                 let result = result.map(|answers| self.members_added(&chat, answers));
-                self.emit(Event::GroupMembersAdded { chat, result });
+                self.emit(Event::GroupMembersAdded {
+                    chat,
+                    round,
+                    result,
+                });
+            }
+            GroupAnswer::History { round, result } => {
+                self.emit(Event::GroupHistoryShared {
+                    chat,
+                    round,
+                    result,
+                });
             }
             GroupAnswer::Permission {
                 permission,
@@ -506,7 +925,7 @@ fn approval_mode(on: bool) -> MembershipApprovalMode {
 }
 
 /// What a failed group request comes to, in the window's terms.
-fn failure_of(error: &GroupError) -> Failure {
+pub(super) fn failure_of(error: &GroupError) -> Failure {
     use whatsapp_rust::IqError;
     match error {
         GroupError::Iq(IqError::Timeout) => Failure::Timeout,
@@ -646,6 +1065,8 @@ mod tests {
             .handle_command(Command::AddGroupMembers {
                 chat: GROUP.into(),
                 members: vec![GRACE.into()],
+                history: Vec::new(),
+                round: 1,
             })
             .await;
         worker
@@ -712,14 +1133,18 @@ mod tests {
     async fn added_people_are_filed_and_the_refused_named_by_reason() {
         let (mut worker, events) = group_worker(true);
         let tom = "15550000003@s.whatsapp.net";
+        worker.history_rounds.insert(GROUP.to_owned(), 1);
         worker
             .handle_command(Command::GroupManaged {
                 chat: GROUP.into(),
-                answer: GroupAnswer::Added(Ok(vec![
-                    answer(GRACE, None),
-                    answer(tom, Some("403")),
-                    answer(ADA, Some("409")),
-                ])),
+                answer: GroupAnswer::Added {
+                    round: 1,
+                    result: Ok(vec![
+                        answer(GRACE, None),
+                        answer(tom, Some("403")),
+                        answer(ADA, Some("409")),
+                    ]),
+                },
             })
             .await;
         assert_eq!(row(&worker).participants, [ME, ADA, GRACE]);
@@ -852,6 +1277,294 @@ mod tests {
             _ => None,
         });
         assert_eq!(changed, Some(Err(Failure::Refused)));
+    }
+
+    #[tokio::test]
+    async fn users_are_added_before_the_history_answer_is_filed() {
+        let (mut worker, events) = group_worker(true);
+        worker.history_rounds.insert(GROUP.to_owned(), 1);
+        let before = worker.settings_generation.get(GROUP).copied().unwrap_or(0);
+        for answer in [
+            GroupAnswer::Added {
+                round: 1,
+                result: Ok(vec![answer(GRACE, None), answer(ADA, Some("409"))]),
+            },
+            GroupAnswer::History {
+                round: 1,
+                result: Ok(crate::group_admin::HistoryShare::Shared { messages: 2 }),
+            },
+        ] {
+            worker
+                .handle_command(Command::GroupManaged {
+                    chat: GROUP.into(),
+                    answer,
+                })
+                .await;
+        }
+        let filed: Vec<_> = events.try_iter().collect();
+        let added_at = filed
+            .iter()
+            .position(|event| matches!(event, Event::GroupMembersAdded { .. }));
+        let history_at = filed
+            .iter()
+            .position(|event| matches!(event, Event::GroupHistoryShared { .. }));
+        assert!(
+            added_at.is_some() && added_at < history_at,
+            "the people reach the window before the history: {filed:?}"
+        );
+        assert_eq!(
+            worker.settings_generation.get(GROUP).copied().unwrap_or(0),
+            before + 1,
+            "the accepted add invalidates older metadata"
+        );
+        assert_eq!(
+            row(&worker).participants,
+            [ME, ADA, GRACE],
+            "409 means already in, which is a success for the people list"
+        );
+        assert!(
+            filed.iter().any(|event| matches!(
+                event,
+                Event::GroupMembersAdded { result: Ok(added), .. }
+                    if added.added == [GRACE, ADA]
+            )),
+            "and is reported as added"
+        );
+    }
+
+    /// A second add, or a retry, never runs behind the first: the busy mark
+    /// answers at once without reaching WhatsApp.
+    #[tokio::test]
+    async fn a_busy_group_refuses_another_add_or_retry() {
+        let (mut worker, events) = group_worker(true);
+        worker.history_rounds.insert(GROUP.to_owned(), 1);
+        worker.group_history_busy.insert(GROUP.to_owned(), 1);
+        worker
+            .handle_command(Command::AddGroupMembers {
+                chat: GROUP.into(),
+                members: vec![GRACE.into()],
+                history: vec![GRACE.into()],
+                round: 2,
+            })
+            .await;
+        worker
+            .handle_command(Command::RetryGroupHistory {
+                chat: GROUP.into(),
+                round: 1,
+            })
+            .await;
+        let answers: Vec<_> = events.try_iter().collect();
+        assert!(answers.iter().any(|event| matches!(
+            event,
+            Event::GroupMembersAdded {
+                round: 2,
+                result: Err(Failure::Busy),
+                ..
+            }
+        )));
+        assert!(answers.iter().any(|event| matches!(
+            event,
+            Event::GroupHistoryShared {
+                round: 1,
+                result: Err(Failure::Busy),
+                ..
+            }
+        )));
+        assert_eq!(row(&worker).participants, [ME, ADA], "nothing was sent");
+        assert_eq!(
+            worker.history_rounds.get(GROUP),
+            Some(&1),
+            "a refused add does not adopt the newer round"
+        );
+    }
+
+    /// The task's one recovery command releases the group, but only for the
+    /// round the busy mark belongs to.
+    #[tokio::test]
+    async fn a_finished_task_releases_only_its_own_round() {
+        let (mut worker, _events) = group_worker(true);
+        worker.history_rounds.insert(GROUP.to_owned(), 2);
+        worker.group_history_busy.insert(GROUP.to_owned(), 2);
+        worker
+            .handle_command(Command::GroupHistoryRecovery {
+                chat: GROUP.into(),
+                round: 1,
+                recovery: None,
+            })
+            .await;
+        assert!(
+            worker.group_history_busy.contains_key(GROUP),
+            "an old round cannot free the new one"
+        );
+        worker
+            .handle_command(Command::GroupHistoryRecovery {
+                chat: GROUP.into(),
+                round: 2,
+                recovery: None,
+            })
+            .await;
+        assert!(!worker.group_history_busy.contains_key(GROUP));
+        assert!(!worker.history_recovery.contains_key(GROUP));
+    }
+
+    /// A history list whose people were all filtered out still answers the
+    /// dialog, so it cannot stay busy forever.
+    #[tokio::test]
+    async fn a_filtered_history_list_still_answers() {
+        let (mut worker, events) = group_worker(true);
+        worker
+            .handle_command(Command::AddGroupMembers {
+                chat: GROUP.into(),
+                members: vec![ADA.into()],
+                history: vec![ADA.into()],
+                round: 9,
+            })
+            .await;
+        let filed: Vec<_> = events.try_iter().collect();
+        assert!(filed.iter().any(|event| matches!(
+            event,
+            Event::GroupMembersAdded {
+                round: 9,
+                result: Ok(added),
+                ..
+            } if added.added.is_empty()
+        )));
+        assert!(filed.iter().any(|event| matches!(
+            event,
+            Event::GroupHistoryShared {
+                round: 9,
+                result: Ok(crate::group_admin::HistoryShare::Skipped(
+                    crate::group_admin::HistorySkip::NoRecipients
+                )),
+                ..
+            }
+        )));
+    }
+
+    /// The round sequence may wrap; a new round after the last is different,
+    /// not older, and must still be answered.
+    #[tokio::test]
+    async fn a_wrapped_round_is_a_new_round() {
+        let (mut worker, events) = group_worker(true);
+        worker.history_rounds.insert(GROUP.to_owned(), u64::MAX);
+        worker
+            .handle_command(Command::AddGroupMembers {
+                chat: GROUP.into(),
+                members: vec![ADA.into()],
+                history: vec![ADA.into()],
+                round: 0,
+            })
+            .await;
+        assert_eq!(worker.history_rounds.get(GROUP), Some(&0));
+        let filed: Vec<_> = events.try_iter().collect();
+        assert!(
+            filed
+                .iter()
+                .any(|event| matches!(event, Event::GroupMembersAdded { round: 0, .. }))
+        );
+        assert!(
+            filed
+                .iter()
+                .any(|event| matches!(event, Event::GroupHistoryShared { round: 0, .. }))
+        );
+    }
+
+    /// A late answer from an older Add members round reaches nothing.
+    #[tokio::test]
+    async fn an_older_rounds_answer_is_dropped() {
+        let (mut worker, events) = group_worker(true);
+        worker.history_rounds.insert(GROUP.to_owned(), 2);
+        for answer in [
+            GroupAnswer::Added {
+                round: 1,
+                result: Ok(vec![answer(GRACE, None)]),
+            },
+            GroupAnswer::History {
+                round: 1,
+                result: Ok(crate::group_admin::HistoryShare::Shared { messages: 1 }),
+            },
+        ] {
+            worker
+                .handle_command(Command::GroupManaged {
+                    chat: GROUP.into(),
+                    answer,
+                })
+                .await;
+        }
+        assert!(
+            events.try_iter().next().is_none(),
+            "nothing from round 1 reaches the window"
+        );
+        assert_eq!(row(&worker).participants, [ME, ADA], "nor the archive");
+        worker
+            .handle_command(Command::RetryGroupHistory {
+                chat: GROUP.into(),
+                round: 1,
+            })
+            .await;
+        assert!(
+            events.try_iter().next().is_none(),
+            "an old round cannot deliver a share meant for the new one"
+        );
+        worker
+            .handle_command(Command::AddGroupMembers {
+                chat: GROUP.into(),
+                members: vec![ADA.into()],
+                history: Vec::new(),
+                round: 1,
+            })
+            .await;
+        assert!(
+            events.try_iter().any(|event| matches!(
+                event,
+                Event::GroupMembersAdded {
+                    round: 1,
+                    result: Err(Failure::Busy),
+                    ..
+                }
+            )),
+            "an old add is answered with a failure"
+        );
+        assert_eq!(worker.history_rounds.get(GROUP), Some(&2));
+    }
+
+    /// Without a recovery, Try again says it expired and offers no retry;
+    /// Forget clears whatever a result dialog left.
+    #[tokio::test]
+    async fn try_again_without_recovery_expires_and_forget_clears_it() {
+        let (mut worker, events) = group_worker(true);
+        worker.history_rounds.insert(GROUP.to_owned(), 3);
+        worker
+            .handle_command(Command::ForgetGroupHistory {
+                chat: GROUP.into(),
+                round: 3,
+            })
+            .await;
+        worker
+            .handle_command(Command::RetryGroupHistory {
+                chat: GROUP.into(),
+                round: 3,
+            })
+            .await;
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::GroupHistoryShared {
+                round: 3,
+                result: Ok(crate::group_admin::HistoryShare::Failed(
+                    crate::group_admin::HistoryProblem::RetryExpired
+                )),
+                ..
+            }
+        )));
+
+        // A busy mark from a round that is no longer current is forgotten on
+        // the tick; the current round's mark is not.
+        worker.group_history_busy.insert(GROUP.to_owned(), 2);
+        worker.prune_group_history();
+        assert!(!worker.group_history_busy.contains_key(GROUP));
+        worker.group_history_busy.insert(GROUP.to_owned(), 3);
+        worker.prune_group_history();
+        assert!(worker.group_history_busy.contains_key(GROUP));
     }
 
     #[tokio::test]

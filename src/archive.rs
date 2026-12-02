@@ -1801,6 +1801,59 @@ impl Archive {
         Ok(messages)
     }
 
+    /// Returns the plain-text rows that may be shared as group history: this
+    /// chat's text messages with their raw protobuf still stored, unedited,
+    /// inside `[since, until]`, newest first, at most `limit`. Status and
+    /// payload eligibility are judged by the worker.
+    pub fn group_history_candidates(
+        &self,
+        chat: &str,
+        since: i64,
+        until: i64,
+        limit: usize,
+    ) -> Result<Vec<(Message, Vec<u8>)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, raw
+             FROM messages
+             WHERE chat = ?1 AND timestamp >= ?2 AND timestamp <= ?3
+               AND edited = 0 AND raw IS NOT NULL
+               AND json_valid(content) AND json_extract(content, '$.kind') = 'text'
+             ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC
+             LIMIT ?4",
+        )?;
+        let rows = statement.query_map(params![chat, since, until, limit as i64], |row| {
+            let content: String = row.get(5)?;
+            let quoted: Option<String> = row.get(7)?;
+            let reactions: String = row.get(8)?;
+            let mentions: String = row.get(11)?;
+            Ok((
+                Message {
+                    id: row.get(0)?,
+                    chat: chat.to_owned(),
+                    sender: row.get(1)?,
+                    sender_name: row.get(2)?,
+                    from_me: row.get(3)?,
+                    timestamp: row.get(4)?,
+                    content: serde_json::from_str(&content).unwrap_or(Content::Unsupported {
+                        what: "unreadable".into(),
+                    }),
+                    status: status_from_rank(row.get(6)?),
+                    delivered_at: row.get(13)?,
+                    read_at: row.get(14)?,
+                    quoted: quoted.and_then(|quoted| serde_json::from_str(&quoted).ok()),
+                    reactions: serde_json::from_str(&reactions).unwrap_or_default(),
+                    history_order: row.get(15)?,
+                    edited: row.get(9)?,
+                    mentions: serde_json::from_str(&mentions).unwrap_or_default(),
+                    forwarded: row.get(12)?,
+                    thumbnail: row.get(10)?,
+                },
+                row.get::<_, Vec<u8>>(16)?,
+            ))
+        })?;
+        rows.collect()
+    }
+
     /// Searches one chat, optionally inside a Unix-second range (`from`
     /// inclusive, `until` exclusive). Same fields as the global search.
     ///
@@ -3627,6 +3680,57 @@ pub(crate) mod tests {
         );
         notice.content = Content::DisappearingTimer { seconds: 86_400 };
         notice
+    }
+
+    #[test]
+    fn group_history_candidates_are_plain_text_rows_with_raw_in_the_window() {
+        let archive = super::Archive::in_memory().unwrap();
+        let chat = "120363000000000001@g.us";
+        archive.ensure_chat(chat, "Club").unwrap();
+        let raw = b"synthetic raw".as_slice();
+        for (id, timestamp, edited, with_raw) in [
+            ("old", 100, false, true),
+            ("text-1", 200, false, true),
+            ("text-2", 300, false, true),
+            ("text-3", 400, false, true),
+            ("edited", 500, true, true),
+            ("no-raw", 600, false, false),
+            ("media", 700, false, true),
+        ] {
+            let mut row = message(chat, id, timestamp, false);
+            row.edited = edited;
+            if id == "media" {
+                row.content = Content::Image {
+                    motion: None,
+                    caption: None,
+                    media: crate::model::Media {
+                        mime: "image/jpeg".into(),
+                        size: 10,
+                        width: None,
+                        height: None,
+                        album: None,
+                        path: None,
+                        state: crate::model::MediaState::default(),
+                    },
+                };
+            }
+            archive
+                .insert_message(&row, with_raw.then_some(raw))
+                .unwrap();
+        }
+        let rows = archive.group_history_candidates(chat, 150, 650, 2).unwrap();
+        let ids: Vec<&str> = rows.iter().map(|(row, _)| row.id.as_str()).collect();
+        assert_eq!(ids, ["text-3", "text-2"], "newest first, cut at the limit");
+        assert!(rows.iter().all(|(_, raw)| raw == b"synthetic raw"));
+        let rows = archive
+            .group_history_candidates(chat, 150, 650, 10)
+            .unwrap();
+        let ids: Vec<&str> = rows.iter().map(|(row, _)| row.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["text-3", "text-2", "text-1"],
+            "no edited, rawless, media or out-of-window row"
+        );
     }
 
     #[test]

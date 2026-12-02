@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{Chat, ChatId};
 
 /// One of WhatsApp's "Group permissions".
@@ -185,6 +185,8 @@ pub enum Failure {
     /// We may not make it (no longer an admin, a locked setting).
     Refused,
     RateLimited,
+    /// Another change to the same group is still running.
+    Busy,
     /// Anything else.
     Failed,
 }
@@ -196,7 +198,28 @@ impl Failure {
             Self::Timeout => "timeout",
             Self::Refused => "refused",
             Self::RateLimited => "rate limited",
+            Self::Busy => "busy",
             Self::Failed => "failed",
+        }
+    }
+
+    /// Whether asking again may help. Nothing retries by itself; the result
+    /// dialog's Try again is the only retry.
+    pub fn can_retry(self) -> bool {
+        matches!(
+            self,
+            Self::Offline | Self::Timeout | Self::RateLimited | Self::Busy | Self::Failed
+        )
+    }
+
+    fn history_problem(self) -> HistoryProblem {
+        match self {
+            Self::Offline => HistoryProblem::Offline,
+            Self::Timeout => HistoryProblem::Timeout,
+            Self::RateLimited => HistoryProblem::RateLimited,
+            Self::Busy => HistoryProblem::Busy,
+            Self::Refused => HistoryProblem::Rejected,
+            Self::Failed => HistoryProblem::Unavailable,
         }
     }
 
@@ -217,6 +240,10 @@ impl Failure {
             Self::Timeout => gettext(locale, "WhatsApp did not answer in time. Try again."),
             Self::Refused => gettext(locale, "Only group admins can do that."),
             Self::RateLimited => gettext(locale, "Too many changes at once. Try again later."),
+            Self::Busy => gettext(
+                locale,
+                "Another change to this group is still running. Try again.",
+            ),
             Self::Failed => gettext(locale, "Could not change the group. Try again."),
         }
         .into_owned()
@@ -230,6 +257,242 @@ impl Failure {
             _ => gettext(locale, "Could not get the invite link."),
         }
         .into_owned()
+    }
+}
+
+/// Why recent history was not shared, when WhatsApp declined to send it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistorySkip {
+    /// The group's disappearing-message timer is on: recent messages are
+    /// never shared, because a retry could not take them back.
+    Ephemeral,
+    /// No message in the last window could be shared as plain text.
+    NoMessages,
+    /// No one who joined was picked to receive the recent messages.
+    NoRecipients,
+    /// We may not share history in this group.
+    NotAllowed,
+    /// This kind of group cannot receive history.
+    Unsupported,
+    /// WhatsApp has not said whether history can be shared.
+    Unavailable,
+    /// Sharing history is off for this account.
+    Disabled,
+}
+
+/// Why sharing recent history did not finish, in the result dialog's terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryProblem {
+    /// Another change to this group is still running.
+    Busy,
+    /// There is no link to WhatsApp.
+    Offline,
+    /// WhatsApp did not answer in time.
+    Timeout,
+    /// WhatsApp asked us to slow down.
+    RateLimited,
+    /// The history could not be sent.
+    NotSent,
+    /// WhatsApp did not confirm whether the history was accepted.
+    Uncertain,
+    /// The history was shared, but the group notice could not be posted.
+    NoticeNotSent,
+    /// The history was shared, but WhatsApp did not confirm the notice.
+    NoticeUncertain,
+    /// The history was shared, but WhatsApp asked to slow down before the
+    /// notice.
+    NoticeRateLimited,
+    /// The history was shared, but WhatsApp refused the notice.
+    NoticeRejected,
+    /// The history was shared, but the notice could not be posted and there
+    /// is nothing left to retry.
+    NoticeUnavailable,
+    /// WhatsApp refused the share.
+    Rejected,
+    /// WhatsApp could not prepare the share.
+    Unavailable,
+    /// The result dialog stayed open past the ten-minute recovery.
+    RetryExpired,
+}
+
+impl HistoryProblem {
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::Offline => "offline",
+            Self::Timeout => "timeout",
+            Self::RateLimited => "rate limited",
+            Self::NotSent => "not sent",
+            Self::Uncertain => "uncertain",
+            Self::NoticeNotSent => "notice not sent",
+            Self::NoticeUncertain => "notice uncertain",
+            Self::NoticeRateLimited => "notice rate limited",
+            Self::NoticeRejected => "notice rejected",
+            Self::NoticeUnavailable => "notice unavailable",
+            Self::Rejected => "rejected",
+            Self::Unavailable => "unavailable",
+            Self::RetryExpired => "retry expired",
+        }
+    }
+
+    /// Whether Try again is offered. A refusal or a share that never left
+    /// this computer's hands no longer has anything to retry.
+    pub fn can_retry(self) -> bool {
+        !matches!(
+            self,
+            Self::Rejected
+                | Self::Unavailable
+                | Self::NoticeRejected
+                | Self::RetryExpired
+                | Self::NoticeUnavailable
+        )
+    }
+
+    /// The line under the names in the result dialog.
+    pub fn message(self, locale: Locale) -> String {
+        match self {
+            Self::Busy => gettext(
+                locale,
+                "Another change to this group is still running. Try again.",
+            ),
+            Self::Offline => gettext(
+                locale,
+                "Connect to WhatsApp to share recent messages again.",
+            ),
+            Self::Timeout => gettext(
+                locale,
+                "WhatsApp did not answer in time, so the recent messages were not shared.",
+            ),
+            Self::RateLimited => gettext(
+                locale,
+                "WhatsApp asked to slow down. Try sharing the recent messages again later.",
+            ),
+            Self::NotSent => gettext(locale, "The recent messages could not be sent. Try again."),
+            Self::Uncertain => gettext(
+                locale,
+                "WhatsApp did not confirm whether the recent messages were shared. Try again.",
+            ),
+            Self::NoticeNotSent => gettext(
+                locale,
+                "Recent messages were shared, but the group notice could not be posted. Try again.",
+            ),
+            Self::NoticeUncertain => gettext(
+                locale,
+                "Recent messages were shared, but WhatsApp did not confirm the group notice. Try again.",
+            ),
+            Self::NoticeRateLimited => gettext(
+                locale,
+                "Recent messages were shared, but WhatsApp asked to slow down before the group notice. Try again later.",
+            ),
+            Self::NoticeRejected => gettext(
+                locale,
+                "Recent messages were shared, but WhatsApp did not accept the group notice.",
+            ),
+            Self::NoticeUnavailable => gettext(
+                locale,
+                "Recent messages were shared, but the group notice could not be posted.",
+            ),
+            Self::Rejected => gettext(locale, "WhatsApp did not accept the recent messages."),
+            Self::Unavailable => gettext(
+                locale,
+                "WhatsApp could not prepare the recent messages to share.",
+            ),
+            Self::RetryExpired => gettext(
+                locale,
+                "This result is too old to try again. Choose Add members to share recent messages with new people.",
+            ),
+        }
+        .into_owned()
+    }
+}
+
+impl HistorySkip {
+    /// The line under the names in the result dialog.
+    pub fn message(self, locale: Locale) -> String {
+        match self {
+            Self::Ephemeral => gettext(
+                locale,
+                "Disappearing messages are on, so recent messages were not shared.",
+            )
+            .into_owned(),
+            Self::NoMessages => gettext(locale, "No recent messages could be shared.").into_owned(),
+            Self::NoRecipients => gettext(
+                locale,
+                "Recent messages were not shared with anyone who joined.",
+            )
+            .into_owned(),
+            Self::NotAllowed => gettext(
+                locale,
+                "WhatsApp does not allow sharing recent messages in this group.",
+            )
+            .into_owned(),
+            Self::Unsupported => {
+                gettext(locale, "This kind of group cannot receive recent messages.").into_owned()
+            }
+            Self::Unavailable => gettext(
+                locale,
+                "WhatsApp could not check whether recent messages can be shared.",
+            )
+            .into_owned(),
+            Self::Disabled => gettext(
+                locale,
+                "Sharing recent messages is turned off for this account.",
+            )
+            .into_owned(),
+        }
+    }
+}
+
+/// What happened to the recent messages offered while adding people.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HistoryShare {
+    /// Nobody was asked for the recent messages.
+    NotRequested,
+    /// The recent messages went out, and WhatsApp accepted the bundle.
+    Shared { messages: usize },
+    /// Nothing was shared, for a reason WhatsApp gave.
+    Skipped(HistorySkip),
+    /// The share did not finish; Try again may help.
+    Failed(HistoryProblem),
+}
+
+impl HistoryShare {
+    /// The result dialog's line, or none when nobody asked for history.
+    pub fn message(&self, locale: Locale) -> Option<String> {
+        match self {
+            Self::NotRequested => None,
+            Self::Shared { messages } => Some(
+                ngettext(
+                    locale,
+                    "{count} recent message shared",
+                    "{count} recent messages shared",
+                    *messages as u32,
+                )
+                .replace("{count}", &messages.to_string()),
+            ),
+            Self::Skipped(reason) => Some(reason.message(locale)),
+            Self::Failed(problem) => Some(problem.message(locale)),
+        }
+    }
+}
+
+/// WhatsApp's answer to a history share, or why the request could not run.
+pub type HistoryResult = Result<HistoryShare, Failure>;
+
+/// Whether the result dialog offers Try again.
+pub fn can_retry(result: &HistoryResult) -> bool {
+    match result {
+        Ok(HistoryShare::Failed(problem)) => problem.can_retry(),
+        Ok(_) => false,
+        Err(failure) => failure.can_retry(),
+    }
+}
+
+/// The result dialog's line for a history answer, or none when nobody asked.
+pub fn history_message(locale: Locale, result: &HistoryResult) -> Option<String> {
+    match result {
+        Ok(share) => share.message(locale),
+        Err(failure) => Some(failure.history_problem().message(locale)),
     }
 }
 
@@ -415,6 +678,70 @@ mod tests {
         assert!(InviteLink::new("https://example.com/AbC123".into()).is_none());
         assert!(InviteLink::new("https://chat.whatsapp.com/".into()).is_none());
         assert!(InviteLink::new("https://chat.whatsapp.com/a/../b".into()).is_none());
+    }
+
+    #[test]
+    fn history_problems_say_when_try_again_can_help() {
+        for problem in [
+            HistoryProblem::Busy,
+            HistoryProblem::Offline,
+            HistoryProblem::Timeout,
+            HistoryProblem::RateLimited,
+            HistoryProblem::NotSent,
+            HistoryProblem::Uncertain,
+            HistoryProblem::NoticeNotSent,
+            HistoryProblem::NoticeUncertain,
+            HistoryProblem::NoticeRateLimited,
+        ] {
+            assert!(problem.can_retry(), "{problem:?}");
+            assert!(!problem.message(Locale::English).is_empty());
+        }
+        for problem in [
+            HistoryProblem::Rejected,
+            HistoryProblem::Unavailable,
+            HistoryProblem::NoticeRejected,
+            HistoryProblem::RetryExpired,
+            HistoryProblem::NoticeUnavailable,
+        ] {
+            assert!(!problem.can_retry(), "{problem:?}");
+            assert!(!problem.message(Locale::English).is_empty());
+        }
+        assert!(!can_retry(&Ok(HistoryShare::Failed(
+            HistoryProblem::RetryExpired
+        ))));
+        assert!(can_retry(&Ok(HistoryShare::Failed(
+            HistoryProblem::Uncertain
+        ))));
+        assert!(!can_retry(&Ok(HistoryShare::Failed(
+            HistoryProblem::Rejected
+        ))));
+        assert!(!can_retry(&Ok(HistoryShare::Shared { messages: 1 })));
+        assert!(can_retry(&Err(Failure::Busy)));
+        assert!(!can_retry(&Err(Failure::Refused)));
+        for skip in [
+            HistorySkip::Ephemeral,
+            HistorySkip::NoMessages,
+            HistorySkip::NoRecipients,
+            HistorySkip::NotAllowed,
+            HistorySkip::Unsupported,
+            HistorySkip::Unavailable,
+            HistorySkip::Disabled,
+        ] {
+            assert!(!skip.message(Locale::English).is_empty(), "{skip:?}");
+        }
+        assert_eq!(
+            HistoryShare::Shared { messages: 2 }
+                .message(Locale::English)
+                .unwrap(),
+            "2 recent messages shared"
+        );
+        assert!(
+            HistoryShare::NotRequested
+                .message(Locale::English)
+                .is_none()
+        );
+        assert!(Failure::Busy.can_retry());
+        assert_eq!(Failure::Busy.kind(), "busy");
     }
 
     #[test]

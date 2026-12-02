@@ -23,7 +23,7 @@ pub(crate) mod sticker_import;
 mod sticker_maker;
 pub(crate) mod sticker_store;
 mod worker;
-pub use worker::{PINNED_CHATS, PLUS_PINNED_CHATS, host_owned_presence};
+pub use worker::{HistoryRecovery, PINNED_CHATS, PLUS_PINNED_CHATS, host_owned_presence};
 
 /// Result of a deletion request, without protocol errors crossing the bridge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -727,10 +727,32 @@ pub enum Command {
         reset: bool,
     },
     /// Adds people to a group, answered by `Event::GroupMembersAdded`.
-    /// `members` are canonical chat ids.
+    /// `members` are canonical chat ids. `history` names the picked people who
+    /// also opted in to receive recent text messages, if any.
     AddGroupMembers {
         chat: ChatId,
         members: Vec<ChatId>,
+        history: Vec<ChatId>,
+        /// The Add members dialog this command belongs to.
+        round: u64,
+    },
+    /// Tries a history share that did not finish, while its result dialog is
+    /// open. Answered by `Event::GroupHistoryShared`.
+    RetryGroupHistory {
+        chat: ChatId,
+        round: u64,
+    },
+    /// Drops the recovery of a history share once its result dialog closes.
+    ForgetGroupHistory {
+        chat: ChatId,
+        round: u64,
+    },
+    /// Internal: the group-history task finished, keeping (or releasing) the
+    /// handle its result dialog's Try again needs. Never reaches the window.
+    GroupHistoryRecovery {
+        chat: ChatId,
+        round: u64,
+        recovery: Option<Box<HistoryRecovery>>,
     },
     /// Changes one of a group's permissions, for its admins: `members`
     /// true lets every member (for approval, turns it on).
@@ -1768,7 +1790,14 @@ pub enum Event {
     /// `Command::AddGroupMembers` finished.
     GroupMembersAdded {
         chat: ChatId,
+        round: u64,
         result: Result<crate::group_admin::Added, crate::group_admin::Failure>,
+    },
+    /// The history part of `Command::AddGroupMembers`, or a retry of it.
+    GroupHistoryShared {
+        chat: ChatId,
+        round: u64,
+        result: crate::group_admin::HistoryResult,
     },
     /// `Command::SetGroupPermission` finished; on success the chat is
     /// already updated.
@@ -1885,7 +1914,14 @@ pub enum GroupAnswer {
         reset: bool,
         result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
     },
-    Added(Result<Vec<MemberAnswer>, crate::group_admin::Failure>),
+    Added {
+        round: u64,
+        result: Result<Vec<MemberAnswer>, crate::group_admin::Failure>,
+    },
+    History {
+        round: u64,
+        result: crate::group_admin::HistoryResult,
+    },
     Permission {
         permission: crate::group_admin::Permission,
         members: bool,

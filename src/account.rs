@@ -124,6 +124,9 @@ pub struct Account {
     /// The group being put together in the New chat dialog, if any.
     pub new_group: Option<crate::new_group::Draft>,
     pub(crate) new_group_sequence: u64,
+    /// The round of the last Add members dialog this account opened. A late
+    /// answer from an earlier round is ignored.
+    pub(crate) group_history_sequence: u64,
     /// The `CreateGroup` the window waits for; an earlier one's answer files
     /// its group and opens nothing.
     pub(crate) new_group_request: Option<u64>,
@@ -261,6 +264,7 @@ impl Account {
             new_contact_dialog_request: None,
             new_group: None,
             new_group_sequence: 0,
+            group_history_sequence: 0,
             new_group_request: None,
             pair_phone: String::new(),
             show_archived: false,

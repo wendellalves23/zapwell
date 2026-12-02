@@ -3316,6 +3316,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             | "group-admin-menu"
             | "group-permissions"
             | "group-add-members"
+            | "group-add-members-sharing"
+            | "group-add-members-done"
+            | "group-add-members-done-error"
             | "group-reset-link"
             | "group-remove-member" => {
                 // Family, which we run: its invite link, its permissions, a
@@ -3337,13 +3340,42 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 ));
                 match part {
                     "group-admin-menu" => app.open_member_menu = Some(JONAS.to_owned()),
-                    "group-add-members" => {
+                    "group-add-members" | "group-add-members-sharing" => {
                         let existing = app
                             .chat(group)
                             .map(|chat| chat.participants.clone())
                             .unwrap_or_default();
                         let mut draft = crate::new_group::Draft::adding(group.to_owned(), existing);
+                        draft.round = 1;
                         draft.toggle(DOROTHY);
+                        if part == "group-add-members-sharing" {
+                            draft.advance();
+                            draft.toggle_sharing(DOROTHY);
+                        }
+                        app.new_group = Some(draft);
+                        app.dialog = Some(Dialog::AddGroupMembers(group.to_owned()));
+                    }
+                    "group-add-members-done" | "group-add-members-done-error" => {
+                        let existing = app
+                            .chat(group)
+                            .map(|chat| chat.participants.clone())
+                            .unwrap_or_default();
+                        let mut draft = crate::new_group::Draft::adding(group.to_owned(), existing);
+                        draft.round = 1;
+                        draft.members = vec![DOROTHY.to_owned()];
+                        draft.stage = crate::new_group::Stage::Done;
+                        draft.added = Some(crate::group_admin::Added {
+                            chat: group.to_owned(),
+                            added: vec![DOROTHY.to_owned()],
+                            refused: Vec::new(),
+                        });
+                        draft.history = Some(if part == "group-add-members-done" {
+                            crate::group_admin::HistoryShare::Shared { messages: 3 }
+                        } else {
+                            crate::group_admin::HistoryShare::Failed(
+                                crate::group_admin::HistoryProblem::Uncertain,
+                            )
+                        });
                         app.new_group = Some(draft);
                         app.dialog = Some(Dialog::AddGroupMembers(group.to_owned()));
                     }
@@ -10126,6 +10158,9 @@ mod tests {
             "group-admin-menu",
             "group-permissions",
             "group-add-members",
+            "group-add-members-sharing",
+            "group-add-members-done",
+            "group-add-members-done-error",
             "group-reset-link",
             "group-remove-member",
             "forward",
@@ -10272,6 +10307,61 @@ mod tests {
             render(&mut app, &ctx);
             assert!(!app.is_linked());
         }
+    }
+
+    /// The sharing and result steps of Add members fit a wide window and a
+    /// narrow one, with their check boxes and Try again reachable.
+    #[test]
+    fn group_history_steps_lay_out_wide_and_narrow() {
+        use crate::ui::new_group::sharing_row_id;
+        let wide = egui::vec2(1180.0, 780.0);
+        let narrow = egui::vec2(480.0, 720.0);
+        for (page, size) in [
+            ("group-add-members-sharing", wide),
+            ("group-add-members-sharing", narrow),
+            ("group-add-members-done", wide),
+            ("group-add-members-done", narrow),
+            ("group-add-members-done-error", narrow),
+        ] {
+            let mut app = self::app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            render_sized(&mut app, &ctx, size);
+            if page == "group-add-members-sharing" {
+                let drawn = ctx.data(|data| data.get_temp::<egui::Rect>(sharing_row_id(DOROTHY)));
+                assert!(drawn.is_some(), "{page} at {size:?} draws the consent row");
+            }
+        }
+    }
+
+    /// Each picked person has one check box, not one on the row and one more
+    /// inside it.
+    #[test]
+    fn the_history_consent_list_has_one_checkbox_per_person() {
+        use egui::accesskit::Role;
+        let mut app = self::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("group-add-members-sharing"));
+        render(&mut app, &ctx);
+        let tree = tree_after(&mut app, &ctx, None);
+        let checks: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::CheckBox)
+            .collect();
+        assert_eq!(checks.len(), 1, "one ticked person, one check box");
+        assert!(
+            checks
+                .iter()
+                .any(|(_, node)| node.label().is_some_and(|label| label.contains("Dorothy"))),
+            "{:?}",
+            checks
+                .iter()
+                .map(|(_, node)| node.label())
+                .collect::<Vec<_>>()
+        );
     }
 
     /// The permanent-rules block lays out with no rule, one, and the list at
@@ -12082,7 +12172,8 @@ mod tests {
     }
 
     /// Add members offers only people outside the group, and Add sends the
-    /// picked ones.
+    /// picked ones, through the sharing step, and Add sends them with the
+    /// people ticked there.
     #[test]
     fn add_members_offers_outsiders_and_sends_the_picked() {
         use crate::backend::Command;
@@ -12099,13 +12190,54 @@ mod tests {
         };
         assert!(drawn(DOROTHY), "someone outside the group");
         assert!(!drawn(JONAS), "a member is not offered");
+        app.actions.push(crate::model::Action::NewGroupNext);
+        render(&mut app, &ctx);
+        assert_eq!(
+            app.new_group.as_ref().map(|draft| draft.stage),
+            Some(crate::new_group::Stage::Sharing)
+        );
         app.actions.push(crate::model::Action::AddGroupMembers);
         render(&mut app, &ctx);
-        assert!(app.backend.take_demo_commands().iter().any(|command| matches!(
-            command,
-            Command::AddGroupMembers { chat, members } if chat == FAMILY && members == &[DOROTHY.to_owned()]
-        )));
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    Command::AddGroupMembers { chat, members, history, .. }
+                        if chat == FAMILY && members == &[DOROTHY.to_owned()] && history.is_empty()
+                ))
+        );
         assert!(app.new_group.as_ref().is_some_and(|draft| draft.creating));
+
+        // Ticking someone sends their consent, and waits for the history
+        // answer after the member answer.
+        let mut ticked = self::app();
+        let ctx = egui::Context::default();
+        ticked.attach(&ctx);
+        ticked.backend.record_demo_commands();
+        apply_flags(&mut ticked, Some("group-add-members-sharing"));
+        render(&mut ticked, &ctx);
+        assert!(
+            ticked
+                .new_group
+                .as_ref()
+                .is_some_and(|draft| draft.sharing(DOROTHY)),
+            "the fixture shows a ticked person"
+        );
+        ticked.actions.push(crate::model::Action::AddGroupMembers);
+        render(&mut ticked, &ctx);
+        assert!(ticked.backend.take_demo_commands().iter().any(|command| matches!(
+            command,
+            Command::AddGroupMembers { chat, members, history, .. }
+                if chat == FAMILY && members == &[DOROTHY.to_owned()] && history == &[DOROTHY.to_owned()]
+        )));
+        assert!(
+            ticked
+                .new_group
+                .as_ref()
+                .is_some_and(|draft| draft.history_pending)
+        );
     }
 
     /// The member menu offers what the member may be made: Mira is an admin,

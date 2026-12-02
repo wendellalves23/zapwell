@@ -3299,8 +3299,13 @@ pub enum Action {
     CopyInviteLink(ChatId),
     /// Revokes the group's invite link; WhatsApp answers with a new one.
     ResetInviteLink(ChatId),
-    /// Adds the people picked in the Add members dialog to its group.
+    /// Adds the people picked in the Add members dialog to its group, with
+    /// recent messages for the ones ticked in its sharing step.
     AddGroupMembers,
+    /// Ticks or unticks one picked person for recent messages.
+    ToggleGroupHistoryMember(ChatId),
+    /// Tries the recent-message share that did not finish.
+    RetryGroupHistory,
     /// Changes one of the group's permissions: `members` true lets every
     /// member, false only admins (for approval: true turns it on).
     SetGroupPermission {

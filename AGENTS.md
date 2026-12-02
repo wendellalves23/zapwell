@@ -488,10 +488,20 @@ protocol. These notes are for coding agents and new contributors.
   `set_member_add_mode`, `set_membership_approval`) and each member's menu
   (`promote_participants`, `demote_participants`, `remove_participants`);
   the worker checks the same rights again. Add members is New group's
-  `Draft` made with `Draft::adding` (the choosing step alone, without the
-  group's members), sent with `add_participants`, whose per-person error
-  codes name who was refused and why (403 privacy, 408 recently left; 409,
-  already in, counts as added). Each answer returns as
+  `Draft` made with `Draft::adding`: choosing people, then ticking, all off by
+  default, who among the successful adds receives recent plain text, sent as
+  `Command::AddGroupMembers` with the picked and consented ids and a per-chat
+  round. With no ticks it uses `add_participants`; with ticks it uses
+  `groups().prepare_group_history_share` and
+  `deliver_prepared_history_share` in `backend/worker/group_history.rs`,
+  selecting only unedited plain conversation rows inside the window and
+  checking the group's current timer from fresh metadata before prepare and
+  retry. The worker keeps a prepared share or retry token in memory for ten
+  minutes, tied to the round; a second add or retry answers Busy, stale round
+  completions are ignored, and Forget drops the recovery when the result
+  closes. Never retry by itself on reconnect. Per-person error codes name who
+  was refused and why (403 privacy, 408 recently left; 409, already in, counts
+  as added but not as a history recipient). Each answer returns as
   `Command::GroupManaged`; `group_managed` files only what WhatsApp accepted
   and bumps `settings_generation`, so metadata asked for earlier (the library
   joins a query in flight) cannot undo it, and a refusal re-asks the

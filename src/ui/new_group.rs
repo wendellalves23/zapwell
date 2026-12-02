@@ -1,5 +1,6 @@
 //! New chat's New group steps: choosing the members, then naming the group.
-//! The group info panel's Add members dialog is the choosing step alone.
+//! The group info panel's Add members dialog chooses people, then who among
+//! them receives recent text messages.
 //!
 //! The draft lives in `Account::new_group`; this view edits only its name
 //! and the dialog's search, and pushes `Action`s for everything else.
@@ -21,6 +22,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     match app.new_group.as_ref().map(|draft| draft.stage) {
         Some(Stage::Choosing) => choosing(app, ui),
         Some(Stage::Naming) => naming(app, ui),
+        Some(Stage::Sharing) => sharing(app, ui),
+        Some(Stage::Done) => done(app, ui),
         None => {}
     }
 }
@@ -31,35 +34,48 @@ pub fn member_row_id(id: &str) -> egui::Id {
     egui::Id::unique(("new-group-member", id))
 }
 
-/// The dialog's heading, with Back before it and Close after it.
-fn header(app: &mut App, ui: &mut egui::Ui, label: &str) {
+/// The id of the rect a sharing row was drawn in, for tests.
+#[cfg(any(test, feature = "demo"))]
+pub fn sharing_row_id(id: &str) -> egui::Id {
+    egui::Id::unique(("group-history-member", id))
+}
+
+/// The dialog's heading, with Back before it and Close after it. While a
+/// request is running both are disabled: the add cannot be recalled.
+fn header(app: &mut App, ui: &mut egui::Ui, label: &str, blocked: bool) {
     let palette = app.palette;
     let back = crate::i18n::gettext(app.locale, "Back");
     ui.horizontal(|ui| {
-        if theme::icon_button(
-            ui,
-            Icon::ArrowLeft,
-            16.0,
-            palette.secondary,
-            palette.text,
-            &back,
-        )
-        .clicked()
-        {
+        let back = ui
+            .add_enabled_ui(!blocked, |ui| {
+                theme::icon_button(
+                    ui,
+                    Icon::ArrowLeft,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    &back,
+                )
+            })
+            .inner;
+        if back.clicked() {
             app.actions.push(Action::NewGroupBack);
         }
         theme::text(ui, label, theme::bold(18.0), palette.text);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(
-                ui,
-                Icon::X,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Close"),
-            )
-            .clicked()
-            {
+            let close = ui
+                .add_enabled_ui(!blocked, |ui| {
+                    theme::icon_button(
+                        ui,
+                        Icon::X,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "Close"),
+                    )
+                })
+                .inner;
+            if close.clicked() {
                 app.actions.push(Action::CloseDialog);
             }
         });
@@ -73,7 +89,7 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
         .new_group
         .as_ref()
         .is_some_and(|draft| draft.adding.is_some());
-    let busy = app.new_group.as_ref().is_some_and(|draft| draft.creating);
+    let busy = app.new_group.as_ref().is_some_and(|draft| draft.busy());
     let members = app
         .new_group
         .as_ref()
@@ -83,13 +99,10 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
         member_picker(app, ui, &members, adding, height);
     });
     ui.add_space(8.0);
-    let ready = app.new_group.as_ref().is_some_and(|draft| {
-        if adding {
-            draft.can_add()
-        } else {
-            draft.can_advance()
-        }
-    });
+    let ready = app
+        .new_group
+        .as_ref()
+        .is_some_and(crate::new_group::Draft::can_advance);
     ui.horizontal(|ui| {
         if busy {
             theme::spinner(ui, 16.0, palette.accent);
@@ -107,11 +120,7 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let next = if adding {
-                crate::i18n::pgettext(app.locale, "add group members", "Add")
-            } else {
-                crate::i18n::gettext(app.locale, "Next")
-            };
+            let next = crate::i18n::gettext(app.locale, "Next");
             let pick = crate::i18n::gettext(app.locale, "Choose at least one person");
             let clicked = ui
                 .add_enabled_ui(ready, |ui| {
@@ -120,11 +129,7 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
                 .inner
                 .clicked();
             if clicked && ready {
-                app.actions.push(if adding {
-                    Action::AddGroupMembers
-                } else {
-                    Action::NewGroupNext
-                });
+                app.actions.push(Action::NewGroupNext);
             }
         });
     });
@@ -150,7 +155,12 @@ fn member_picker(app: &mut App, ui: &mut egui::Ui, members: &[String], adding: b
     } else {
         crate::i18n::gettext(app.locale, "Add group members")
     };
-    header(app, ui, &heading);
+    header(
+        app,
+        ui,
+        &heading,
+        app.new_group.as_ref().is_some_and(Draft::busy),
+    );
     if !members.is_empty() {
         egui::ScrollArea::vertical()
             .id_salt("new-group-picked-members")
@@ -313,6 +323,267 @@ fn member_row(app: &mut App, ui: &mut egui::Ui, id: &str, picked: bool) {
     }
 }
 
+fn sharing(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let Some(draft) = app.new_group.clone() else {
+        return;
+    };
+    let Some(chat) = draft.adding.clone() else {
+        return;
+    };
+    let ephemeral = app
+        .chat(&chat)
+        .is_some_and(|chat| chat.disappearing_timer().is_some());
+    body(ui, "group-history-sharing", |ui, height| {
+        sharing_details(app, ui, &draft, ephemeral, height);
+    });
+    ui.add_space(8.0);
+
+    let ready = app
+        .new_group
+        .as_ref()
+        .is_some_and(crate::new_group::Draft::can_add);
+    let sharing = !ephemeral && !draft.sharing.is_empty();
+    let primary = if sharing {
+        crate::i18n::gettext(app.locale, "Add and share")
+    } else {
+        crate::i18n::gettext(app.locale, "Add without sharing")
+    };
+    ui.horizontal(|ui| {
+        if draft.busy() {
+            theme::spinner(ui, 16.0, palette.accent);
+            let said = if sharing {
+                crate::i18n::gettext(app.locale, "Adding and sharing recent messages…")
+            } else {
+                crate::i18n::gettext(app.locale, "Adding…")
+            };
+            theme::text(ui, said, theme::regular(12.5), palette.secondary);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let clicked = ui
+                .add_enabled_ui(ready, |ui| theme::pill_button(ui, &palette, &primary, true))
+                .inner
+                .clicked();
+            if clicked && ready {
+                app.actions.push(Action::AddGroupMembers);
+            }
+            let back = crate::i18n::gettext(app.locale, "Back");
+            if ui
+                .add_enabled_ui(!draft.busy(), |ui| {
+                    theme::pill_button(ui, &palette, &back, false)
+                })
+                .inner
+                .clicked()
+            {
+                app.actions.push(Action::NewGroupBack);
+            }
+        });
+    });
+}
+
+/// A wrapped paragraph that keeps its own layout (and bidi) rather than a
+/// label's.
+fn paragraph(ui: &mut egui::Ui, text: &str, font: egui::FontId, color: egui::Color32, rows: usize) {
+    let line = super::widgets::line(ui, text, font, color, ui.available_width(), rows);
+    let (spot, _) = ui.allocate_exact_size(line.size(), Sense::hover());
+    line.paint(ui, spot.min, color);
+}
+
+fn sharing_details(app: &mut App, ui: &mut egui::Ui, draft: &Draft, ephemeral: bool, height: f32) {
+    let palette = app.palette;
+    let heading = crate::i18n::gettext(app.locale, "Add members");
+    header(app, ui, &heading, draft.busy());
+    ui.add_space(4.0);
+    let blurb = crate::i18n::gettext(
+        app.locale,
+        "Recent text messages can be shared with the people you add. Choose who receives them. Nothing is shared with anyone left unticked.",
+    );
+    paragraph(ui, &blurb, theme::regular(13.5), palette.secondary, 4);
+    ui.add_space(8.0);
+    if ephemeral {
+        let note = crate::i18n::gettext(
+            app.locale,
+            "Disappearing messages are on in this group, so recent messages will not be shared.",
+        );
+        paragraph(ui, &note, theme::regular(13.5), palette.text, 4);
+        return;
+    }
+    let max_height = (height * 0.6).clamp(ROW_HEIGHT, 420.0);
+    egui::ScrollArea::vertical()
+        .id_salt("group-history-members")
+        .max_height(max_height)
+        .min_scrolled_height(0.0)
+        .auto_shrink([false, true])
+        .show_rows(ui, ROW_HEIGHT, draft.members.len(), |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for id in &draft.members[range] {
+                sharing_row(app, ui, id, draft.sharing(id), !draft.busy());
+            }
+        });
+}
+
+/// One picked person and the check box that decides whether recent messages
+/// go to them. Nothing is ticked until the reader ticks it.
+fn sharing_row(app: &mut App, ui: &mut egui::Ui, id: &str, ticked: bool, enabled: bool) {
+    let palette = app.palette;
+    let name = app.display_name(id);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    theme::reveal_focus(&response);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+    #[cfg(any(test, feature = "demo"))]
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(sharing_row_id(id), rect));
+    let mut toggled = false;
+    if ui.is_rect_visible(rect) {
+        if response.hovered() || ticked {
+            super::widgets::dialog_row_highlight(ui, rect, palette.surface_hover);
+        }
+        let check = Rect::from_center_size(
+            pos2(rect.right() - 18.0, rect.center().y),
+            egui::Vec2::splat(20.0),
+        );
+        toggled = super::widgets::round_check(ui, &palette, check, id, ticked, enabled, &name);
+        let avatar = Rect::from_center_size(
+            pos2(rect.left() + 23.0, rect.center().y),
+            egui::Vec2::splat(38.0),
+        );
+        let picture = app.avatar(id);
+        super::widgets::paint_avatar(ui, &palette, avatar, &name, id, picture.as_deref());
+        let left = rect.left() + 50.0;
+        let width = rect.width() - 90.0;
+        let line = super::widgets::line(ui, &name, theme::medium(14.5), palette.text, width, 1);
+        line.paint(
+            ui,
+            pos2(left, rect.center().y - line.size().y / 2.0),
+            if enabled { palette.text } else { palette.dim },
+        );
+    }
+    if enabled
+        && (response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+            || toggled)
+    {
+        app.actions
+            .push(Action::ToggleGroupHistoryMember(id.to_owned()));
+    }
+}
+
+fn done(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let Some(draft) = app.new_group.clone() else {
+        return;
+    };
+    let busy = draft.busy();
+    let added_names: Vec<String> = draft
+        .added
+        .as_ref()
+        .map(|added| added.added.iter().map(|id| app.display_name(id)).collect())
+        .unwrap_or_default();
+    let refused: Vec<(String, crate::group_admin::Refusal)> = draft
+        .added
+        .as_ref()
+        .map(|added| {
+            added
+                .refused
+                .iter()
+                .map(|(id, why)| (app.display_name(id), *why))
+                .collect()
+        })
+        .unwrap_or_default();
+    let refused_lines = crate::group_admin::refused_messages(app.locale, &refused);
+    let history_line = draft
+        .history_result()
+        .and_then(|result| crate::group_admin::history_message(app.locale, &result));
+    body(ui, "group-history-result", |ui, _| {
+        let heading = crate::i18n::gettext(app.locale, "Add members");
+        header(app, ui, &heading, busy);
+        ui.add_space(8.0);
+        if !added_names.is_empty() {
+            let count = added_names.len();
+            let said = crate::i18n::ngettext(
+                app.locale,
+                "{count} person added to the group",
+                "{count} people added to the group",
+                count as u32,
+            )
+            .replace("{count}", &count.to_string());
+            theme::text(ui, said, theme::medium(14.5), palette.text);
+            let names = super::widgets::line(
+                ui,
+                &added_names.join(", "),
+                theme::regular(13.0),
+                palette.secondary,
+                ui.available_width(),
+                3,
+            );
+            let (spot, _) = ui.allocate_exact_size(names.size(), Sense::hover());
+            names.paint(ui, spot.min, palette.secondary);
+        }
+        for line in &refused_lines {
+            paragraph(ui, line, theme::regular(13.0), palette.secondary, 4);
+        }
+        if added_names.is_empty() && refused_lines.is_empty() {
+            theme::text(
+                ui,
+                crate::i18n::gettext(app.locale, "Nobody was added."),
+                theme::regular(13.0),
+                palette.secondary,
+            );
+        }
+        ui.add_space(8.0);
+        if draft.history_pending || draft.retrying {
+            ui.horizontal(|ui| {
+                theme::spinner(ui, 16.0, palette.accent);
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(app.locale, "Sharing recent messages…"),
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+            });
+        } else if let Some(line) = history_line {
+            paragraph(ui, &line, theme::regular(13.5), palette.text, 4);
+        }
+    });
+    ui.add_space(8.0);
+    let retry = app
+        .new_group
+        .as_ref()
+        .is_some_and(crate::new_group::Draft::can_retry);
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add_enabled_ui(!busy, |ui| {
+                    theme::pill_button(
+                        ui,
+                        &palette,
+                        &crate::i18n::gettext(app.locale, "Done"),
+                        true,
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+            if retry
+                && theme::soft_button(
+                    ui,
+                    &palette,
+                    None,
+                    &crate::i18n::gettext(app.locale, "Try again"),
+                    false,
+                )
+                .clicked()
+            {
+                app.actions.push(Action::RetryGroupHistory);
+            }
+        });
+    });
+}
+
 fn naming(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let Some(draft) = app.new_group.clone() else {
@@ -362,7 +633,9 @@ fn naming(app: &mut App, ui: &mut egui::Ui) {
 fn naming_details(app: &mut App, ui: &mut egui::Ui, draft: &Draft) -> bool {
     let palette = app.palette;
     let heading = crate::i18n::gettext(app.locale, "New group");
-    header(app, ui, &heading);
+    // New group keeps its old behaviour: its title bar can still close while
+    // WhatsApp creates it. Only the Add members sharing/result steps lock.
+    header(app, ui, &heading, false);
     ui.add_space(4.0);
     // The photo, optional: the group dialog's picking and cropping.
     ui.vertical_centered(|ui| {

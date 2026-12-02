@@ -958,9 +958,27 @@ as WhatsApp's own apps do:
   longer join with it. Anyone with the link can join, so share it only with
   people you would add yourself.
 - **Add members** opens the same list as **New group**, without the people
-  already in it: check the ones to add and choose **Add**. When someone's
+  already in it. Check the ones to add and choose **Next**, then decide, one
+  person at a time, who should receive recent text messages. Every box starts
+  unticked, every time the dialog opens: with none ticked, **Add without
+  sharing** only adds the people, and with some ticked, **Add and share** sends
+  the recent messages to those among them whom WhatsApp actually adds; people
+  it refuses, or who were already in the group, do not receive them. Only
+  plain text messages from the last 30 days are considered: no photos, videos,
+  documents, stickers, voice messages, captions, quotes, link previews, polls,
+  edited messages or disappearing messages. ZapWell asks WhatsApp for the
+  group's current disappearing-message setting before sharing; if it is on, or
+  cannot be checked, nothing is shared. The choice cannot be undone once the
+  add starts, and the dialog stays put, with Back and Close disabled, until
+  WhatsApp answers. The result names who joined and who could not be added.
+  When sharing did not finish, **Try again** resumes it without adding anyone
+  twice, only while the result is open; the prepared share or retry token is
+  kept for ten minutes, and closing the result discards it. ZapWell does not
+  retry a share by itself after reconnecting. When someone's
   privacy settings do not let you add them, or they left the group recently,
-  ZapWell names them; send them the invite link instead.
+  ZapWell names them; send them the
+  invite link instead. Sharing group history with the official WhatsApp apps
+  has not been verified in live use.
 - **Group permissions** has WhatsApp's switches: whether members (not only
   admins) may edit the group's settings, send messages and add other members,
   and whether admins approve new members before they join. A switch moves
