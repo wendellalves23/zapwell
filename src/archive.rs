@@ -23,7 +23,10 @@ pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key}
 mod favorites;
 pub use favorites::Favorite;
 mod labels;
-pub use labels::{DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT};
+pub use labels::{
+    DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT, WIRE_LABEL_COLORS, WIRE_LABEL_LIMIT, WaLabelChange,
+    WaLabelRow, WaLabelState, WaMembershipRow, wire_label_color,
+};
 mod newsletter;
 pub use newsletter::{Backfill, ChannelPostState, ChannelReactionCount, CountsSource};
 mod pins;
@@ -1406,6 +1409,13 @@ impl Archive {
             "INSERT OR IGNORE INTO local_chat_labels (chat, label) SELECT ?2, label FROM local_chat_labels WHERE chat = ?1",
             params![lid_chat, phone_chat],
         )?;
+        // The wire JID stays exactly as the phone named it, so a later
+        // removal still matches; only the chat used to show the label moves.
+        // The primary key is (label, jid), so this cannot collide.
+        transaction.execute(
+            "UPDATE wa_chat_labels SET chat = ?2 WHERE chat = ?1",
+            params![lid_chat, phone_chat],
+        )?;
         transaction.execute(
             "INSERT INTO drafts (chat, text, updated_at) SELECT ?2, text, updated_at FROM drafts WHERE chat = ?1
              ON CONFLICT(chat) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at
@@ -2408,6 +2418,9 @@ impl Archive {
     }
 
     /// Drops every chat-scoped row outside the `chats` table itself.
+    ///
+    /// The wire label id cursor lives in `meta`, not here: it is global, so
+    /// deleting a chat must not let a later label reuse an id.
     fn purge_chat_rows(&self, chat: &str) -> Result<()> {
         for table in [
             "messages",
@@ -2417,6 +2430,7 @@ impl Archive {
             "polls",
             "poll_history",
             "local_chat_labels",
+            "wa_chat_labels",
             "drafts",
             "ai_auto_reply",
             "stars",
@@ -3149,7 +3163,7 @@ impl Archive {
     pub fn clear(&self) -> Result<()> {
         let batch = Batch::begin(&self.connection)?;
         batch.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )?;
         batch.commit()
     }
