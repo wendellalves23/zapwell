@@ -9220,6 +9220,14 @@ impl App {
                 }
             }
             Action::Reply(id) => {
+                // A channel has no conversation to reply in.
+                if self
+                    .open_chat
+                    .as_deref()
+                    .is_some_and(crate::model::is_channel_id)
+                {
+                    return;
+                }
                 // Replying while editing starts a new message: the edited
                 // text must not go out as the reply.
                 if self.editing.take().is_some() {
@@ -9244,6 +9252,9 @@ impl App {
                 }
             }
             Action::ReplyPrivately { chat, message } => {
+                if crate::model::is_channel_id(&chat) {
+                    return;
+                }
                 if self.open_chat.as_deref() != Some(chat.as_str())
                     || self
                         .chat(&chat)
@@ -30773,6 +30784,17 @@ mod tests {
         assert!(app.unsent_voice.is_none());
         app.apply(Action::SendRecording, &ctx);
         assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_channel_never_starts_a_reply() {
+        let mut app = app();
+        let channel = "fixture@newsletter";
+        app.chats.push(Chat::new(channel.into(), "Channel".into()));
+        app.open_chat = Some(channel.into());
+        app.apply(Action::Reply("post".into()), &egui::Context::default());
+        assert!(app.reply_to.is_none(), "a channel has no reply");
+        assert!(!app.focus_composer);
     }
 
     #[test]

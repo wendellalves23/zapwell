@@ -14,8 +14,8 @@ use crate::app::{App, Conversation, JumpHighlight, KeyScroll, LinkPreviewState, 
 use crate::geo::Spot;
 use crate::markup;
 use crate::model::{
-    Action, Chat, ChatActivity, ChatId, Content, Delivery, Dialog, LinkPreview, Media, MediaState,
-    Message, PickerTab, Scroll,
+    Action, ChannelReactions, Chat, ChatActivity, ChatId, Content, Delivery, Dialog, LinkPreview,
+    Media, MediaState, Message, PickerTab, Scroll,
 };
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
@@ -5554,9 +5554,20 @@ fn reaction_affordance(
         .data_mut(|data| data.insert_temp(bubble.id.with("react-rect"), rect));
 
     // Acquire under the same layer as the bubble so the row strip keeps clicks.
-    let response = ui.interact(rect, bubble.id.with("react"), Sense::CLICK);
+    let blocked = reaction_unavailable(view)
+        .map(|reason| crate::i18n::gettext(view.locale, reason).into_owned());
+    let response = ui.interact(
+        rect,
+        bubble.id.with("react"),
+        if blocked.is_some() {
+            Sense::hover()
+        } else {
+            Sense::CLICK
+        },
+    );
     // Reply sits one step further out, where the chat accepts messages.
     let can_reply = view.chat.can_send()
+        && !view.chat.is_channel()
         && !matches!(
             message.content,
             Content::Revoked | Content::PhoneOnly { .. }
@@ -5612,18 +5623,23 @@ fn reaction_affordance(
             Icon::Smile,
             rect.shrink(5.0),
             15.0,
-            if response.hovered() {
+            if blocked.is_some() {
+                view.palette.dim
+            } else if response.hovered() {
                 view.palette.text
             } else {
                 view.palette.secondary
             },
         );
     }
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(crate::i18n::gettext(view.locale, "React"))
-        .clicked()
-    {
+    let response = if let Some(reason) = &blocked {
+        response.on_hover_text(reason)
+    } else {
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::i18n::gettext(view.locale, "React"))
+    };
+    if blocked.is_none() && response.clicked() {
         actions.push(open_reaction_picker_action(
             &view.chat.id,
             &message.id,
@@ -5788,7 +5804,7 @@ fn bubble(
                 to: message.id.clone(),
             });
         }
-        reply_on_double_click(&strip, message, actions);
+        reply_on_double_click(&strip, view, message, actions);
     }
     let mut response = None;
     ui.with_layout(
@@ -5876,7 +5892,7 @@ fn bubble(
                 Vec::new()
             };
             let mut below = Vec::new();
-            for member in members.iter().filter(|member| !member.reactions.is_empty()) {
+            for member in members.iter().filter(|member| has_reactions(member)) {
                 match tiles.iter().find(|(_, tile)| *tile == member.id) {
                     Some((tile, _)) => {
                         let mut on_tile = ui.new_child(
@@ -6224,8 +6240,14 @@ fn call_menu(
 }
 
 /// Starts a reply when the response was double-clicked, as the menu's "Reply".
-fn reply_on_double_click(response: &egui::Response, message: &Message, actions: &mut Vec<Action>) {
+fn reply_on_double_click(
+    response: &egui::Response,
+    view: &View<'_>,
+    message: &Message,
+    actions: &mut Vec<Action>,
+) {
     if response.double_clicked()
+        && !view.chat.is_channel()
         && !matches!(message.content, Content::Revoked | Content::Call { .. })
     {
         actions.push(Action::Reply(message.id.clone()));
@@ -6684,7 +6706,7 @@ fn bubble_frame(
     let reacting = view.reaction_menu && view.reaction == Some(message.id.as_str());
     // Inner widgets own their clicks, so this fires only on the bubble's padding
     // and footer. Double-click on the body keeps selecting the word.
-    reply_on_double_click(&bubble, message, actions);
+    reply_on_double_click(&bubble, view, message, actions);
 
     reaction_affordance(ui, view, message, &bubble, &tiles, actions);
     // Read right-click from input because inner widgets own their responses.
@@ -7797,8 +7819,132 @@ pub fn reactions_rect_id(chat: &str, message: &str) -> egui::Id {
     bubble_id(chat, message).with("reactions-rect")
 }
 
+/// A channel's aggregate reactions, when it has any to draw.
+fn channel_reactions_of(message: &Message) -> Option<&ChannelReactions> {
+    message
+        .channel_reactions
+        .as_ref()
+        .filter(|reactions| !reactions.counts.is_empty() || reactions.mine.is_some())
+}
+
+/// Whether a message draws a reaction chip at all.
+fn has_reactions(message: &Message) -> bool {
+    !message.reactions.is_empty() || channel_reactions_of(message).is_some()
+}
+
+/// A channel's reaction codes and counts, ranked as WhatsApp's totals rank
+/// them. Our own reaction is kept even before WhatsApp reports its count.
+fn channel_reaction_entries(reactions: &ChannelReactions) -> Vec<(&str, u64)> {
+    let mut entries: Vec<(&str, u64)> = reactions
+        .counts
+        .iter()
+        .map(|reaction| (reaction.code.as_str(), reaction.count))
+        .collect();
+    entries.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    if let Some(mine) = reactions.mine.as_deref()
+        && !entries.iter().any(|(code, _)| *code == mine)
+    {
+        entries.push((mine, 0));
+    }
+    entries
+}
+
+/// A channel post's reactions: aggregate counts only, never who reacted.
+fn channel_reactions(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    reactions: &ChannelReactions,
+) {
+    let palette = view.palette;
+    let entries = channel_reaction_entries(reactions);
+    let total: u64 = entries.iter().map(|(_, count)| *count).sum();
+    let label = format!(
+        "{} {}",
+        entries
+            .iter()
+            .take(3)
+            .map(|(code, _)| *code)
+            .collect::<Vec<_>>()
+            .join(" "),
+        total
+    );
+    let counted = entries
+        .iter()
+        .take(3)
+        .map(|(code, count)| format!("{code} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let total_label = crate::i18n::ngettext(
+        view.locale,
+        "{} reaction",
+        "{} reactions",
+        total.min(u64::from(u32::MAX)) as u32,
+    )
+    .replace("{}", &total.to_string());
+    let accessible = format!("{counted}, {total_label}");
+    let line = widgets::line(ui, &label, theme::regular(13.0), palette.text, 200.0, 1);
+    let (_, rect) = ui.allocate_space(line.size() + vec2(12.0, 6.0));
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(reactions_rect_id(&message.chat, &message.id), rect));
+    let response = ui.interact(
+        rect,
+        bubble_id(&message.chat, &message.id).with("reactions"),
+        Sense::click(),
+    );
+    if ui.is_rect_visible(rect) {
+        let mut shadow = palette.bubble_shadow();
+        shadow.color = shadow.color.gamma_multiply(0.6);
+        ui.painter()
+            .add(shadow.as_shape(rect, CornerRadius::from(rect.height() / 2.0)));
+        ui.painter()
+            .rect_filled(rect, rect.height() / 2.0, palette.overlay);
+        ui.painter().rect_stroke(
+            rect,
+            rect.height() / 2.0,
+            Stroke::new(
+                1.0,
+                if reactions.mine.is_some() {
+                    palette.accent
+                } else {
+                    palette.chat
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
+    }
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&accessible);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &accessible));
+    egui::Popup::menu(&response)
+        .id(bubble_id(&message.chat, &message.id).with("reaction-list"))
+        .width(280.0)
+        .frame(widgets::menu_frame(&palette))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    for (code, count) in &entries {
+                        theme::text(
+                            ui,
+                            format!("{code} {count}"),
+                            theme::regular(13.0),
+                            palette.text,
+                        );
+                    }
+                });
+        });
+}
+
 fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mut Vec<Action>) {
     let palette = view.palette;
+    if let Some(channel) = channel_reactions_of(message) {
+        channel_reactions(ui, view, message, channel);
+        return;
+    }
     let groups = reaction_groups(message);
     let mine = message.reactions.iter().any(|reaction| reaction.from_me);
     let label = format!(
@@ -7933,6 +8079,9 @@ const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "�
 
 /// Our existing reaction to a message.
 pub(crate) fn own_reaction(message: &Message) -> Option<&str> {
+    if let Some(channel) = &message.channel_reactions {
+        return channel.mine.as_deref();
+    }
     message
         .reactions
         .iter()
@@ -8077,6 +8226,20 @@ pub(crate) fn list_menu(
     context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
 
+/// Why a channel post cannot be reacted to here, if it cannot.
+fn reaction_unavailable(view: &View<'_>) -> Option<&'static str> {
+    if !view.chat.is_channel() {
+        return None;
+    }
+    if view.chat.left {
+        Some("You left this channel")
+    } else if !view.connected {
+        Some("Reconnect to react")
+    } else {
+        None
+    }
+}
+
 /// Quick reactions plus our current reaction when needed.
 fn quick_reactions<'a>(message: &'a Message, preferred: &'a [(String, u32)]) -> Vec<&'a str> {
     let mut list = Vec::new();
@@ -8210,6 +8373,8 @@ fn context_menu(
         return;
     }
     let mine = own_reaction(message);
+    let blocked = reaction_unavailable(view)
+        .map(|reason| crate::i18n::gettext(view.locale, reason).into_owned());
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), 34.0),
         Layout::left_to_right(Align::Center),
@@ -8218,11 +8383,26 @@ fn context_menu(
             for emoji in quick_reactions(message, view.reaction_emoji) {
                 let chosen = mine == Some(emoji);
                 let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                // Screen readers speak the emoji's name.
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), emoji)
-                });
+                let enabled = blocked.is_none() && ui.is_enabled();
+                let sense = if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), sense);
+                // Screen readers speak the emoji's name, and why it cannot be
+                // chosen when the channel is offline or left.
+                let label = blocked.as_ref().map_or_else(
+                    || emoji.to_owned(),
+                    |reason| {
+                        crate::a11y::fill(
+                            &crate::i18n::gettext(view.locale, "{option}, unavailable: {reason}"),
+                            &[("option", emoji), ("reason", reason)],
+                        )
+                    },
+                );
+                response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
                 theme::focus_outline(ui, response.id, rect, 17.0);
                 if chosen {
                     ui.painter()
@@ -8232,20 +8412,24 @@ fn context_menu(
                         16.0,
                         Stroke::new(1.5, palette.accent),
                     );
-                } else if response.hovered() {
+                } else if response.hovered() && enabled {
                     ui.painter()
                         .circle_filled(rect.center(), 17.0, palette.surface_hover);
                 }
                 line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let response = if chosen {
-                    response.on_hover_text(
-                        crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
-                    )
+                let response = if let Some(reason) = &blocked {
+                    response.on_hover_text(reason)
                 } else {
-                    response
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if chosen {
+                        response.on_hover_text(
+                            crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
+                        )
+                    } else {
+                        response
+                    }
                 };
-                if response.clicked() {
+                if enabled && response.clicked() {
                     // Selecting our current reaction removes it.
                     actions.push(Action::React {
                         chat: chat.clone(),
@@ -8255,15 +8439,30 @@ fn context_menu(
                     ui.close();
                 }
             }
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+            let enabled = blocked.is_none() && ui.is_enabled();
+            let sense = if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), sense);
             // The tooltip doubles as the screen reader's label.
             let more = crate::i18n::gettext(view.locale, "React with any emoji").into_owned();
+            let more_label = blocked.as_ref().map_or_else(
+                || more.clone(),
+                |reason| {
+                    crate::a11y::fill(
+                        &crate::i18n::gettext(view.locale, "{option}, unavailable: {reason}"),
+                        &[("option", &more), ("reason", reason)],
+                    )
+                },
+            );
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &more)
+                egui::WidgetInfo::labeled(egui::Role::Button, enabled, &more_label)
             });
             theme::focus_outline(ui, response.id, rect, 17.0);
             if ui.is_rect_visible(rect) {
-                let hovered = response.hovered();
+                let hovered = response.hovered() && enabled;
                 ui.painter().circle_filled(
                     rect.center(),
                     17.0,
@@ -8277,11 +8476,12 @@ fn context_menu(
                     .circle_stroke(rect.center(), 16.0, Stroke::new(1.0, palette.outline));
                 theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
             }
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(more)
-                .clicked()
-            {
+            let response = if let Some(reason) = &blocked {
+                response.on_hover_text(reason)
+            } else {
+                response.on_hover_cursor(egui::CursorIcon::PointingHand)
+            };
+            if enabled && response.on_hover_text(more).clicked() {
                 actions.push(Action::OpenReactionPicker {
                     chat: chat.clone(),
                     message: message.id.clone(),
@@ -8302,7 +8502,7 @@ fn context_menu(
         first.get_or_insert(response.id);
         response.clicked()
     };
-    if can_reply(&message.content)
+    if can_reply(chat, &message.content)
         && item(ui, Icon::Reply, &crate::i18n::gettext(view.locale, "Reply"))
     {
         if matches!(origin, MenuOrigin::List) {
@@ -8315,7 +8515,8 @@ fn context_menu(
     }
     // From the starred list the source chat is not on screen, and the
     // private reply starts from the group the reader is looking at.
-    if !matches!(origin, MenuOrigin::List)
+    if !view.chat.is_channel()
+        && !matches!(origin, MenuOrigin::List)
         && message.private_reply_recipient().is_some()
         && item(
             ui,
@@ -8797,9 +8998,11 @@ fn menu_first_item_id(chat: &str, message: &str) -> egui::Id {
 }
 
 /// Whether the message menu offers Reply. A call in the chat is a record,
-/// with its own menu and no replies.
-pub(crate) fn can_reply(content: &Content) -> bool {
-    !matches!(content, Content::Revoked | Content::Call { .. })
+/// with its own menu and no replies, and a channel only posts to its
+/// followers, so there is nothing here to reply to.
+pub(crate) fn can_reply(chat: &str, content: &Content) -> bool {
+    !crate::model::is_channel_id(chat)
+        && !matches!(content, Content::Revoked | Content::Call { .. })
 }
 
 /// The message menu's Forward: the forward dialog for this one message.
@@ -9536,6 +9739,7 @@ fn content(
                 view.connected,
                 view.poll_voting
                     .contains(&(message.chat.clone(), message.id.clone())),
+                view.chat.left,
                 actions,
             );
             None
@@ -10773,7 +10977,7 @@ fn rich_body(
         .interact_pointer_pos()
         .is_some_and(|pointer| !rect.contains(pointer));
     if padding {
-        reply_on_double_click(&response, message, actions);
+        reply_on_double_click(&response, view, message, actions);
         if response.clicked() && !response.double_clicked() {
             let modifiers = ui.input(|input| input.modifiers);
             if view.selecting {
@@ -14614,6 +14818,103 @@ END:VCARD"
     }
 
     #[test]
+    fn channel_reactions_show_counts_without_names() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::install(&ctx);
+        with_still_view(|view| {
+            let mut message = crate::archive::tests::message("1@newsletter", "m1", 0, false);
+            message.channel_reactions = Some(ChannelReactions {
+                counts: vec![
+                    crate::model::ChannelReactionCount {
+                        code: "👍".into(),
+                        count: 12,
+                    },
+                    crate::model::ChannelReactionCount {
+                        code: "❤️".into(),
+                        count: 3,
+                    },
+                    crate::model::ChannelReactionCount {
+                        code: "😂".into(),
+                        count: 2,
+                    },
+                    crate::model::ChannelReactionCount {
+                        code: "🙏".into(),
+                        count: 1,
+                    },
+                ],
+                mine: Some("❤️".into()),
+            });
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    reactions(ui, view, &message, &mut actions);
+                },
+            );
+            output.textures_delta.clear();
+            let labels = |output: &egui::FullOutput| {
+                output
+                    .platform_output
+                    .accesskit_update
+                    .as_ref()
+                    .map(|tree| {
+                        tree.nodes
+                            .iter()
+                            .filter_map(|(_, node)| {
+                                node.label().or_else(|| node.value()).map(str::to_owned)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            };
+            assert!(
+                labels(&output)
+                    .iter()
+                    .any(|label| { label == "👍 12, ❤️ 3, 😂 2, 18 reactions" }),
+                "{:?}",
+                labels(&output)
+            );
+            assert!(actions.is_empty(), "opening the chip does not react");
+            let popup = bubble_id("1@newsletter", "m1").with("reaction-list");
+            egui::Popup::open_id(&ctx, popup);
+            let mut settled = None;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(400.0, 300.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        reactions(ui, view, &message, &mut actions);
+                    },
+                );
+                output.textures_delta.clear();
+                if egui::Popup::is_id_open(&ctx, popup) {
+                    settled = Some(output);
+                }
+            }
+            let settled = settled.expect("reaction popup stays open");
+            let shown = labels(&settled);
+            for row in ["👍 12", "❤️ 3", "😂 2", "🙏 1"] {
+                assert!(shown.iter().any(|label| label == row), "{shown:?}");
+            }
+            assert!(
+                !shown
+                    .iter()
+                    .any(|label| label.contains("Ada") || label == "You"),
+                "a channel names nobody: {shown:?}"
+            );
+        });
+    }
+
+    #[test]
     fn the_footer_paints_a_star_mark_when_the_message_is_starred() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -15349,6 +15650,49 @@ mod reaction_tests {
         assert_eq!(
             own_reaction(&with_reactions(vec![reaction(false, "😂")])),
             None
+        );
+        let mut channel = with_reactions(Vec::new());
+        channel.channel_reactions = Some(ChannelReactions {
+            counts: vec![crate::model::ChannelReactionCount {
+                code: "👍".into(),
+                count: 4,
+            }],
+            mine: Some("❤️".into()),
+        });
+        assert_eq!(own_reaction(&channel), Some("❤️"));
+        channel.channel_reactions.as_mut().unwrap().mine = None;
+        assert_eq!(own_reaction(&channel), None);
+    }
+
+    #[test]
+    fn channel_message_menus_offer_no_reply_and_gate_reactions() {
+        let mut message = with_reactions(Vec::new());
+        message.chat = "1@newsletter".into();
+        let row = MenuRow {
+            message,
+            marks: Marks { starred: false },
+            pinned: false,
+        };
+        let labels = drawn_menu_labels(crate::i18n::Locale::English, &row);
+        assert!(
+            !labels.iter().any(|label| label == "Reply"),
+            "a channel post has no reply: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == "Reply privately"),
+            "a channel post has no private reply: {labels:?}"
+        );
+        for kept in ["Star", "Pin message", "Forward", "Select", "Delete for me"] {
+            assert!(
+                labels.iter().any(|label| label == kept),
+                "{kept} stays in a channel menu: {labels:?}"
+            );
+        }
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("unavailable: Reconnect to react")),
+            "a disconnected channel says why reacting is off: {labels:?}"
         );
     }
 

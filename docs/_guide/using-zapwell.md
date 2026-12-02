@@ -544,6 +544,18 @@ single choice. Click an answer to vote, and click it again to take the vote
 back. Creating polls in chats with disappearing messages is not supported
 yet.
 
+## Channels
+
+Channels stay read-only in ZapWell: you can read their posts, but posting,
+replying, and creating polls are not offered. You can react to a post and vote
+on its polls. WhatsApp counts reactions and votes and sends only the totals, so
+ZapWell shows counts without naming who reacted or voted. The card says when a
+poll is closed, when the channel was left, or when you need to reconnect
+before voting. A poll snapshot received through history sync may still show a
+vote control after it closed on WhatsApp, because the result marker arrives
+only with a live update. Your own reaction and vote appear as soon as
+WhatsApp accepts them.
+
 ## Voice messages
 
 Voice messages play in the chat with a seekable waveform; audio files show a

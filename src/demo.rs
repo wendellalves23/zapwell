@@ -2384,15 +2384,97 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "channel" => {
                 let id = "fixture@newsletter";
                 let mut chat = Chat::new(id.into(), "Demo announcements".into());
-                chat.last_activity = crate::util::now();
+                let now = crate::util::now();
+                chat.last_activity = now;
+                chat.read_only = true;
                 app.chats.insert(0, chat);
-                app.conversations.entry(id.into()).or_default().messages = vec![message(
+                let mut reacted = message(
                     id,
-                    "channel-fixture",
+                    "channel-reactions",
                     false,
-                    crate::util::now(),
-                    Content::text("A synthetic announcement from a read-only channel."),
-                )];
+                    now - 1_200,
+                    Content::text(
+                        "Aggregate reactions on a channel post, with the one this account chose.",
+                    ),
+                );
+                reacted.channel_reactions = Some(crate::model::ChannelReactions {
+                    counts: vec![
+                        crate::model::ChannelReactionCount {
+                            code: "👍".into(),
+                            count: 12,
+                        },
+                        crate::model::ChannelReactionCount {
+                            code: "❤️".into(),
+                            count: 3,
+                        },
+                        crate::model::ChannelReactionCount {
+                            code: "😂".into(),
+                            count: 2,
+                        },
+                        crate::model::ChannelReactionCount {
+                            code: "🙏".into(),
+                            count: 1,
+                        },
+                    ],
+                    mine: Some("❤️".into()),
+                });
+                let open_poll = message(
+                    id,
+                    "channel-poll",
+                    false,
+                    now - 600,
+                    Content::Poll {
+                        question: "Which release should ship next?".into(),
+                        options: vec![
+                            "Native calls".into(),
+                            "Faster history sync".into(),
+                            "More themes".into(),
+                        ],
+                        state: crate::model::PollState {
+                            selectable: 1,
+                            counts: vec![24, 11, 5],
+                            selected: vec![1],
+                            voters: 40,
+                            can_vote: true,
+                            history_complete: true,
+                            channel: true,
+                            ..Default::default()
+                        },
+                    },
+                );
+                let closed_poll = message(
+                    id,
+                    "channel-poll-closed",
+                    false,
+                    now - 60,
+                    Content::Poll {
+                        question: "Was the last meetup useful?".into(),
+                        options: vec!["Yes".into(), "No".into()],
+                        state: crate::model::PollState {
+                            selectable: 1,
+                            counts: vec![18, 2],
+                            selected: Vec::new(),
+                            voters: 20,
+                            can_vote: false,
+                            history_complete: true,
+                            channel: true,
+                            closed: true,
+                            ..Default::default()
+                        },
+                    },
+                );
+                app.conversations.entry(id.into()).or_default().messages = vec![
+                    message(
+                        id,
+                        "channel-fixture",
+                        false,
+                        now - 1_800,
+                        Content::text("A synthetic announcement from a read-only channel."),
+                    ),
+                    reacted,
+                    open_poll,
+                    closed_poll,
+                ];
                 app.open_chat = Some(id.into());
             }
             "meta-ai" => meta_ai_sample(app),
@@ -10504,6 +10586,8 @@ mod tests {
             ("chat", narrow),
             ("info", narrow),
             ("empty", narrow),
+            ("channel", wide),
+            ("channel", narrow),
             ("chat", egui::vec2(700.0, 600.0)),
             ("call-active", wide),
             ("call", wide),

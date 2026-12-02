@@ -551,7 +551,7 @@ fn message_keys(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> Vec
                 actions.push(Action::OpenMessageMenu(id.to_owned()));
             }
         } else if take_plain(input, Key::R) {
-            if view::can_reply(&message.content) {
+            if view::can_reply(chat, &message.content) {
                 actions.push(Action::Reply(id.to_owned()));
                 actions.push(Action::FocusComposer);
             }

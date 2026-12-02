@@ -185,6 +185,7 @@ pub fn ballot(
     width: f32,
     enabled: bool,
     pending: bool,
+    left: bool,
     actions: &mut Vec<Action>,
 ) {
     let Content::Poll {
@@ -223,6 +224,12 @@ pub fn ballot(
             ui.add_space(4.0);
             for (index, option) in options.iter().enumerate() {
                 let selected = state.selected.contains(&index);
+                let count = state.counts.get(index).copied().unwrap_or_default();
+                let accessible = if state.channel {
+                    format!("{option}, {}", vote_count(locale, count))
+                } else {
+                    option.clone()
+                };
                 let label = widgets::line(
                     ui,
                     option,
@@ -231,15 +238,15 @@ pub fn ballot(
                     (width - 58.0).max(50.0),
                     3,
                 );
+                let active = enabled && state.can_vote && !pending && !state.closed;
                 let (rect, response) = ui.allocate_exact_size(
                     vec2(width, label.size().y.max(18.0) + 34.0),
-                    if enabled && state.can_vote && !pending {
+                    if active {
                         Sense::click()
                     } else {
                         Sense::hover()
                     },
                 );
-                let active = enabled && state.can_vote && !pending;
                 if ui.is_rect_visible(rect) {
                     if active && response.hovered() {
                         ui.painter().rect_filled(rect, 5.0, palette.surface_hover);
@@ -262,7 +269,6 @@ pub fn ballot(
                         );
                     }
                     label.paint(ui, pos2(rect.left() + 25.0, rect.top() + 6.0), palette.text);
-                    let count = state.counts.get(index).copied().unwrap_or_default();
                     ui.painter().text(
                         pos2(rect.right() - 5.0, center.y),
                         egui::Align2::RIGHT_CENTER,
@@ -301,7 +307,7 @@ pub fn ballot(
                     )
                 });
                 response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::CheckBox, active, selected, option)
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, active, selected, &accessible)
                 });
                 if active
                     && response
@@ -316,7 +322,15 @@ pub fn ballot(
                     });
                 }
             }
-            let detail = if pending {
+            let detail = if state.channel {
+                if state.closed {
+                    crate::i18n::gettext(locale, "This poll is closed")
+                } else if pending {
+                    crate::i18n::gettext(locale, "Sending vote…")
+                } else {
+                    vote_count(locale, state.voters).into()
+                }
+            } else if pending {
                 crate::i18n::gettext(locale, "Sending vote…")
             } else if state.refresh_failed {
                 crate::i18n::gettext(
@@ -344,7 +358,31 @@ pub fn ballot(
             if ui.is_rect_visible(rect) {
                 line.paint(ui, rect.min, palette.dim);
             }
-            if !state.can_vote {
+            if state.channel {
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "Votes are counted by WhatsApp"),
+                    theme::regular(11.0),
+                    palette.dim,
+                );
+                if !state.closed {
+                    if left {
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(locale, "You left this channel"),
+                            theme::regular(11.0),
+                            palette.dim,
+                        );
+                    } else if !enabled || !state.can_vote {
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(locale, "Reconnect to vote"),
+                            theme::regular(11.0),
+                            palette.dim,
+                        );
+                    }
+                }
+            } else if !state.can_vote {
                 widgets::rich_text(
                     ui,
                     &crate::i18n::gettext(locale, "Voting key unavailable · use your phone"),
@@ -360,7 +398,8 @@ pub fn ballot(
                 );
             }
         });
-    if enabled
+    if !state.channel
+        && enabled
         && state.refresh_needed
         && !state.refreshing
         && ui.is_rect_visible(response.response.rect)
@@ -496,7 +535,28 @@ pub fn results(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
     };
     ui.add_space(12.0);
     widgets::rich_text(ui, question, theme::semibold(16.0), palette.text);
-    if !state.history_complete {
+    if state.channel {
+        theme::text(
+            ui,
+            vote_count(locale, state.voters),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        if state.closed {
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "This poll is closed"),
+                theme::regular(12.0),
+                palette.secondary,
+            );
+        }
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Votes are counted by WhatsApp"),
+            theme::regular(12.0),
+            palette.secondary,
+        );
+    } else if !state.history_complete {
         widgets::rich_text(
             ui,
             &crate::i18n::gettext(
@@ -546,41 +606,51 @@ pub fn results(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
                         heading.response.rect,
                     )
                 });
-                let voters: Vec<_> = state
-                    .votes
-                    .iter()
-                    .filter(|vote| vote.choices.contains(&index))
-                    .collect();
-                for voter in &voters {
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let picture = app.avatar(&voter.id);
-                        widgets::avatar(
-                            ui,
-                            &palette,
-                            &voter.name,
-                            &voter.id,
-                            34.0,
-                            picture.as_deref(),
-                        );
-                        ui.vertical(|ui| {
-                            widgets::rich_text(ui, &voter.name, theme::regular(14.0), palette.text);
-                            theme::text(
+                if !state.channel {
+                    let voters: Vec<_> = state
+                        .votes
+                        .iter()
+                        .filter(|vote| vote.choices.contains(&index))
+                        .collect();
+                    for voter in &voters {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let picture = app.avatar(&voter.id);
+                            widgets::avatar(
                                 ui,
-                                crate::util::moment_stamp(app.locale, voter.timestamp),
-                                theme::regular(12.0),
-                                palette.secondary,
+                                &palette,
+                                &voter.name,
+                                &voter.id,
+                                34.0,
+                                picture.as_deref(),
                             );
+                            ui.vertical(|ui| {
+                                widgets::rich_text(
+                                    ui,
+                                    &voter.name,
+                                    theme::regular(14.0),
+                                    palette.text,
+                                );
+                                theme::text(
+                                    ui,
+                                    crate::util::moment_stamp(app.locale, voter.timestamp),
+                                    theme::regular(12.0),
+                                    palette.secondary,
+                                );
+                            });
                         });
-                    });
-                }
-                if !state.hide_voter_names && voters.len() < count {
-                    theme::text(
-                        ui,
-                        crate::i18n::gettext(locale, "Participant details are not available yet"),
-                        theme::regular(12.0),
-                        palette.secondary,
-                    );
+                    }
+                    if !state.hide_voter_names && voters.len() < count {
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(
+                                locale,
+                                "Participant details are not available yet",
+                            ),
+                            theme::regular(12.0),
+                            palette.secondary,
+                        );
+                    }
                 }
             }
         });
@@ -590,6 +660,11 @@ pub fn results(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
             area.inner_rect,
         )
     });
+}
+
+fn vote_count(locale: crate::i18n::Locale, count: usize) -> String {
+    crate::i18n::ngettext(locale, "{} vote", "{} votes", count as u32)
+        .replace("{}", &count.to_string())
 }
 
 fn selection_after_click(state: &PollState, index: usize) -> Option<Vec<usize>> {
@@ -612,6 +687,214 @@ fn selection_after_click(state: &PollState, index: usize) -> Option<Vec<usize>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn channel_poll(state: PollState) -> Message {
+        let mut row = crate::archive::tests::message("1@newsletter", "poll", 100, false);
+        row.content = Content::Poll {
+            question: "Lunch?".into(),
+            options: vec!["Pizza".into(), "Pasta".into()],
+            state: PollState {
+                selectable: 1,
+                counts: vec![15, 3],
+                voters: 18,
+                can_vote: true,
+                history_complete: true,
+                channel: true,
+                ..state
+            },
+        };
+        row
+    }
+
+    fn run_ballot(row: &Message, enabled: bool, left: bool) -> (Vec<Action>, Vec<String>) {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(360.0, 500.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                ballot(
+                    ui,
+                    &Palette::dark(),
+                    crate::i18n::Locale::English,
+                    row,
+                    320.0,
+                    enabled,
+                    false,
+                    left,
+                    &mut actions,
+                )
+            },
+        );
+        output.textures_delta.clear();
+        let labels = output
+            .platform_output
+            .accesskit_update
+            .expect("accessibility tree")
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label().or_else(|| node.value()).map(str::to_owned))
+            .collect();
+        (actions, labels)
+    }
+
+    #[test]
+    fn channel_ballots_show_whatsapp_counts_without_history_controls() {
+        let row = channel_poll(PollState {
+            selected: vec![1],
+            ..Default::default()
+        });
+        let (actions, labels) = run_ballot(&row, true, false);
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, Action::RefreshPoll { .. })),
+            "a channel poll has no phone history to refresh"
+        );
+        assert!(
+            labels.iter().any(|label| label == "Pizza, 15 votes"),
+            "{labels:?}"
+        );
+        assert!(
+            labels.iter().any(|label| label == "Pasta, 3 votes"),
+            "{labels:?}"
+        );
+        assert!(labels.iter().any(|label| label == "18 votes"), "{labels:?}");
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "Votes are counted by WhatsApp"),
+            "{labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label.contains("Voting key")));
+        assert!(!labels.iter().any(|label| label.contains("voter")));
+    }
+
+    #[test]
+    fn channel_ballots_name_closed_offline_and_left_in_words() {
+        let closed = channel_poll(PollState {
+            closed: true,
+            can_vote: false,
+            ..Default::default()
+        });
+        let (_, labels) = run_ballot(&closed, true, false);
+        assert!(
+            labels.iter().any(|label| label == "This poll is closed"),
+            "{labels:?}"
+        );
+
+        let offline = channel_poll(PollState {
+            can_vote: false,
+            ..Default::default()
+        });
+        let (_, labels) = run_ballot(&offline, false, false);
+        assert!(
+            labels.iter().any(|label| label == "Reconnect to vote"),
+            "{labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label.contains("Voting key")));
+
+        let left = channel_poll(PollState {
+            can_vote: false,
+            ..Default::default()
+        });
+        let (_, labels) = run_ballot(&left, true, true);
+        assert!(
+            labels.iter().any(|label| label == "You left this channel"),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn channel_results_show_totals_without_voter_details() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let mut row = channel_poll(PollState {
+            selected: vec![1],
+            ..Default::default()
+        });
+        if let Content::Poll { state, .. } = &mut row.content {
+            state.votes.push(crate::model::PollVoter {
+                id: "15550002222@s.whatsapp.net".into(),
+                name: "Ada".into(),
+                from_me: false,
+                timestamp: 0,
+                choices: vec![0],
+            });
+        }
+        let chat = row.chat.clone();
+        let id = row.id.clone();
+        app.conversations.insert(
+            chat.clone(),
+            crate::app::Conversation {
+                messages: vec![row],
+                ..Default::default()
+            },
+        );
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 640.0),
+                )),
+                ..Default::default()
+            },
+            |ui| results(&mut app, ui, &chat, &id),
+        );
+        output.textures_delta.clear();
+        let labels: Vec<String> = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .map(|tree| {
+                tree.nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        node.label().or_else(|| node.value()).map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(labels.iter().any(|label| label == "18 votes"), "{labels:?}");
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "Votes are counted by WhatsApp"),
+            "{labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label == "Ada"), "{labels:?}");
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("Participant details")),
+            "{labels:?}"
+        );
+        let drawn: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        for text in ["Pizza", "Pasta", "15 votes", "3 votes"] {
+            assert!(drawn.iter().any(|line| line.contains(text)), "{drawn:?}");
+        }
+    }
+
     #[test]
     fn visible_polls_request_history_automatically_without_a_control() {
         let ctx = egui::Context::default();
@@ -637,6 +920,7 @@ mod tests {
                 320.0,
                 true,
                 false,
+                false,
                 &mut actions,
             )
         });
@@ -659,6 +943,7 @@ mod tests {
                 &row,
                 320.0,
                 true,
+                false,
                 false,
                 &mut actions,
             )
