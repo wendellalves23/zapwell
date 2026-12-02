@@ -24,6 +24,8 @@ mod favorites;
 pub use favorites::Favorite;
 mod labels;
 pub use labels::{DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT};
+mod newsletter;
+pub use newsletter::{Backfill, ChannelPostState, ChannelReactionCount, CountsSource};
 mod pins;
 pub use pins::{Pinned, Pinner};
 mod polls;
@@ -598,6 +600,7 @@ impl Archive {
         connection.execute_batch(favorites::SCHEMA)?;
         connection.execute_batch(stars::SCHEMA)?;
         connection.execute_batch(pins::SCHEMA)?;
+        connection.execute_batch(newsletter::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
             let exists = connection
                 .prepare(&format!("PRAGMA table_info({table})"))?
@@ -2413,6 +2416,8 @@ impl Archive {
             "drafts",
             "ai_auto_reply",
             "stars",
+            "newsletter_messages",
+            "newsletter_updates",
         ] {
             self.connection.execute(
                 &format!("DELETE FROM {table} WHERE chat = ?1"),
@@ -2421,6 +2426,7 @@ impl Archive {
         }
         self.connection
             .execute("DELETE FROM poll_votes WHERE chat = ?1", params![chat])?;
+        newsletter::forget_chat(&self.connection, chat)?;
         Ok(())
     }
 
@@ -3138,7 +3144,7 @@ impl Archive {
     pub fn clear(&self) -> Result<()> {
         let batch = Batch::begin(&self.connection)?;
         batch.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )?;
         batch.commit()
     }
@@ -5011,7 +5017,11 @@ pub(crate) mod tests {
                  INSERT INTO local_chat_labels (chat, label) VALUES ('{chat}', 'label-1');
                  INSERT INTO drafts (chat, text, updated_at) VALUES ('{chat}', 'unsent', 150);
                  INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
-                     VALUES ('{chat}', 'draft', 0, NULL, 150);"
+                     VALUES ('{chat}', 'draft', 0, NULL, 150);
+                 INSERT INTO newsletter_messages (chat, id, server_id)
+                     VALUES ('{chat}', 'm1', 7001);
+                 INSERT INTO newsletter_updates (chat, server_id, updated)
+                     VALUES ('{chat}', 7001, 150);"
             ))
             .expect("poll and receipt rows");
         for table in CHAT_TABLES {
@@ -5114,7 +5124,7 @@ pub(crate) mod tests {
     }
 
     /// Every table keyed by chat besides `chats` itself.
-    const CHAT_TABLES: [&str; 9] = [
+    const CHAT_TABLES: [&str; 11] = [
         "messages",
         "motion_clips",
         "group_receipts",
@@ -5124,6 +5134,8 @@ pub(crate) mod tests {
         "local_chat_labels",
         "drafts",
         "ai_auto_reply",
+        "newsletter_messages",
+        "newsletter_updates",
     ];
 
     fn rows(archive: &Archive, table: &str, chat: &str) -> i64 {
