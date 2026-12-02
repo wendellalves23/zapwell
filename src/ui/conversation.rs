@@ -2553,8 +2553,15 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         output.cursor_range = Some(after);
                                         egui::TextEdit::store_state(ui.ctx(), id, state);
                                         // The field below was laid out from
-                                        // the word as typed; draw the accent
-                                        // in the next frame.
+                                        // the word as typed, and its
+                                        // `WidgetInfo` and accessibility text
+                                        // runs were built before this edit, so
+                                        // both still describe the typed word.
+                                        // Refreshing them here would mean
+                                        // laying the corrected draft out again,
+                                        // and a screen reader would then read
+                                        // text this frame does not paint yet.
+                                        // Draw the accent in the next frame.
                                         ui.ctx().request_repaint();
                                     }
                                 }

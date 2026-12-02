@@ -19014,6 +19014,171 @@ mod tests {
         assert_eq!(app.composer, "nao ", "the space just typed comes back too");
     }
 
+    /// A composition owns the text until it commits, so a frame that carries
+    /// an IME event never rewrites the word under it, even when the same
+    /// frame also carries the separator a keyboard would type.
+    #[test]
+    fn autocorrect_does_not_rewrite_the_word_under_an_ime_composition() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("nao".into())]);
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.2,
+            vec![
+                egui::Event::Ime(egui::ImeEvent::Preedit {
+                    text: "x".into(),
+                    active_range_chars: None,
+                }),
+                egui::Event::Text(" ".into()),
+            ],
+        );
+        assert_eq!(app.composer, "nao ", "the composition owns the text");
+    }
+
+    /// Pasted text arrives whole, so it is never a keystroke that finished a
+    /// word, even when it ends with a separator.
+    #[test]
+    fn autocorrect_leaves_pasted_text_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Paste("nao ".into())]);
+        assert_eq!(app.composer, "nao ");
+    }
+
+    /// A separator replacing a selection corrects the word before it, leaves
+    /// the caret after the corrected word, and keeps both edits in the undo
+    /// history.
+    #[test]
+    fn autocorrect_keeps_the_caret_and_undo_when_a_separator_replaces_a_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("composer-text");
+        let caret = |ctx: &egui::Context| {
+            egui::TextEdit::load_state(ctx, id)
+                .and_then(|state| state.cursor.char_range())
+                .expect("the composer's caret")
+        };
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.1,
+            vec![egui::Event::Text("oi concerteza mundo".into())],
+        );
+        // egui's default stable_time gives the typed draft its own point.
+        composer_undo_boundary_frame(&mut app, &ctx, 1.2, vec![]);
+        // Select " mundo", the rest of the draft as a drag would, so the
+        // separator replaces it directly after "concerteza".
+        let mut state = egui::TextEdit::load_state(&ctx, id).expect("composer state");
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(13),
+                egui::text::CCursor::new(19),
+            )));
+        egui::TextEdit::store_state(&ctx, id, state);
+        composer_undo_boundary_frame(&mut app, &ctx, 1.3, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "oi com certeza ");
+        let range = caret(&ctx);
+        assert!(range.is_empty(), "typing collapses the selection");
+        assert_eq!(
+            range.primary.index.0, 15,
+            "the caret follows the longer corrected word"
+        );
+        // The first undo restores the separator that replaced the selection;
+        // the second brings back the selected word and its caret room.
+        composer_undo_boundary_frame(&mut app, &ctx, 1.4, vec![composer_undo_key()]);
+        assert_eq!(app.composer, "oi concerteza ");
+        assert_eq!(caret(&ctx).primary.index.0, 14);
+        composer_undo_boundary_frame(&mut app, &ctx, 1.5, vec![composer_undo_key()]);
+        assert_eq!(app.composer, "oi concerteza mundo");
+        assert_eq!(caret(&ctx).primary.index.0, 19);
+    }
+
+    /// With Enter sending off, plain Enter finishes the word and inserts a
+    /// newline like Shift+Enter does; it does not send the draft.
+    #[test]
+    fn autocorrect_plain_enter_inserts_a_newline_when_enter_sends_is_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        app.settings.enter_sends = false;
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("nao".into())]);
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![enter]);
+        assert_eq!(
+            app.composer, "não\n",
+            "plain Enter inserts the newline and finishes the word"
+        );
+        // A sent draft is cleared; Enter must leave it in the field.
+        composer_undo_boundary_frame(&mut app, &ctx, 0.3, vec![]);
+        assert_eq!(app.composer, "não\n");
+    }
+
+    /// The accesskit value the composer reports in one frame.
+    fn composer_accessibility_value(
+        app: &mut App,
+        ctx: &egui::Context,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Option<String> {
+        let id = egui::Id::unique("composer-text");
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        app.link = crate::backend::LinkStatus::Connected;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        output.textures_delta.clear();
+        output.platform_output.accesskit_update.and_then(|update| {
+            update
+                .nodes
+                .into_iter()
+                .find(|(node, _)| *node == id.accesskit_id())
+                .and_then(|(_, node)| node.value().map(str::to_owned))
+        })
+    }
+
+    /// The correction runs after the field was laid out, so the accessibility
+    /// tree still reads the typed word on that frame, as the painted text
+    /// does; the next frame, laid out from the corrected draft, reads the
+    /// accent.
+    #[test]
+    fn autocorrect_accessibility_reports_the_corrected_word_on_the_next_frame() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("nao".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "não ");
+        let corrected = composer_accessibility_value(&mut app, &ctx, 0.3, vec![]);
+        assert_eq!(corrected.as_deref(), Some("não "));
+    }
+
     /// Reusing exactly the same ids cannot revive history from a composer
     /// closed or unlinked between frames.
     #[test]
