@@ -128,6 +128,11 @@ const WORDS: &[(&str, &str)] = &[
     ("voces", "vocês"),
 ];
 
+/// Keys whose Title-case spelling is also a common given name or surname, so
+/// it is left as typed when capitalized: `Paes`, `Irma` and `Mao` are people,
+/// not words missing an accent.
+const TITLE_KEPT: &[&str] = &["irma", "mao", "paes"];
+
 /// A replacement in a draft, in character indices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Correction {
@@ -176,8 +181,10 @@ pub fn correction_after_typing(
     if chars[separator] != typed {
         return None;
     }
-    // A `/` command is a whole line, not a word to rewrite.
-    let line_start = chars[..caret]
+    // A `/` command is a whole line, not a word to rewrite. The line ends
+    // before the separator that was just typed, so a newline does not hide
+    // the command that finished the word.
+    let line_start = chars[..separator]
         .iter()
         .rposition(|c| *c == '\n')
         .map_or(0, |at| at + 1);
@@ -215,11 +222,12 @@ pub fn correction_after_typing(
     if token != word || token.chars().any(foreign) {
         return None;
     }
-    let written = lookup(&word.to_lowercase())?;
+    let typed = word.to_lowercase();
+    let written = lookup(&typed)?;
     Some(Correction {
         start,
         end: separator,
-        text: spelled(&word, written)?,
+        text: spelled(&word, written, &typed)?,
     })
 }
 
@@ -232,14 +240,18 @@ fn lookup(typed: &str) -> Option<&'static str> {
 }
 
 /// `written` in the case `word` was typed in. Mixed case is returned as
-/// `None`: it is more likely deliberate than a typo.
-fn spelled(word: &str, written: &str) -> Option<String> {
+/// `None`: it is more likely deliberate than a typo. `typed` is the word in
+/// lowercase, which names the table entry.
+fn spelled(word: &str, written: &str, typed: &str) -> Option<String> {
     if word.chars().all(char::is_uppercase) {
         return Some(written.to_uppercase());
     }
     let mut chars = word.chars();
     let first = chars.next()?;
     if first.is_uppercase() && chars.all(char::is_lowercase) {
+        if TITLE_KEPT.binary_search(&typed).is_ok() {
+            return None;
+        }
         let mut title = String::with_capacity(written.len());
         let mut written = written.chars();
         if let Some(first) = written.next() {
@@ -314,8 +326,15 @@ mod tests {
         }
         for (typed, written) in WORDS {
             assert_eq!(*typed, typed.to_lowercase(), "{typed} has uppercase");
+            assert_eq!(*written, written.to_lowercase(), "{written} has uppercase");
             assert_ne!(typed, written);
             assert!(lookup(typed).is_some(), "{typed} is not found");
+        }
+        for pair in TITLE_KEPT.windows(2) {
+            assert!(pair[0] < pair[1], "{:?} is out of order", pair[1]);
+        }
+        for key in TITLE_KEPT {
+            assert!(lookup(key).is_some(), "{key} is not in the table");
         }
     }
 
@@ -353,6 +372,13 @@ mod tests {
         // Mixed case is more likely deliberate than a typo.
         assert_eq!(corrected("NaO ", ' '), None);
         assert_eq!(corrected("nAo ", ' '), None);
+        // Title case that is also a name stays: Paes, Irma and Mao are
+        // people. The lowercase word and its all-caps form still correct.
+        assert_eq!(corrected("Paes ", ' '), None);
+        assert_eq!(corrected("Irma ", ' '), None);
+        assert_eq!(corrected("Mao ", ' '), None);
+        assert_eq!(corrected("paes ", ' ').as_deref(), Some("pães "));
+        assert_eq!(corrected("PAES ", ' ').as_deref(), Some("PÃES "));
     }
 
     /// A word inside a word, or a word no separator finished, is untouched.
@@ -379,6 +405,8 @@ mod tests {
             "#nao ",
             "/nao ",
             "/comando nao ",
+            "/comando nao\n",
+            "/gif nao\n",
             "  /nao ",
             "nao2 ",
             "2nao ",
