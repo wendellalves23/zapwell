@@ -60,8 +60,8 @@ release status stated. Reopen the issue if it persists after updating.
    dependency, send the fix upstream and ask the maintainer to carry it in a
    crmne fork until a release includes it. The maintainer has explicitly
    approved pinned commits from the official `github.com/oxidezap/whatsapp-rust`
-   repository once our carried fixes have merged upstream. CI fails on any
-   other source.
+   repository once our carried fixes have merged upstream. The local CI checks
+   fail on any other source.
 6. **Private data.** The archive is personal data. Never log message contents,
    phone numbers, keys, or QR payloads.
 
@@ -91,8 +91,8 @@ them with the `demo` feature (`cargo run --features demo -- --demo`, or
 `--demo-shot` for a headless capture) so they show only synthetic content, and
 include light and dark themes when colours or layout change. Do not commit
 screenshots, recordings, comparison pages, or other review media to the
-repository: CI fails on media under `docs/` that no page uses, and on images,
-videos or HTML pages named like review evidence.
+repository: the local CI checks fail on media under `docs/` that no page uses,
+and on images, videos or HTML pages named like review evidence.
 
 An interactive HTML comparison, with theme and size selectors and Before and
 After buttons or a slider, helps with larger changes. Attach it to the pull
@@ -103,16 +103,19 @@ description. A gist does not work: GitHub shows its HTML as source.
 
 ### Checks
 
-Run the same checks CI runs before submitting:
+The checks run locally with `scripts/ci.sh`; run the full set before
+submitting:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-targets
-cargo test --locked --all-targets --all-features
-RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --no-deps
+scripts/ci.sh
 ```
+
+The script runs formatting, clippy and tests with default and all features,
+rustdoc, the dependency audit when `cargo-audit` is installed (it warns and
+skips it otherwise), and the policy scripts, ending with `git diff --check`.
+`--quick` skips the all-features suite and the audit for iteration; the full
+run is required before submitting. It covers Linux; run the same script on
+macOS and Windows for those platforms.
 
 Leave the translation template and catalogs (`zapwell.pot` and the PO files)
 out of pull requests that add or change UI strings: the maintainer regenerates
@@ -126,9 +129,9 @@ the catalogs without gettext tools.
 Linux needs the development packages listed in
 [Getting started](https://zapwell.systo.com.br/getting-started/); `nix develop`
 provides the complete development environment. When changing `Cargo.lock` or
-`flake.nix`, also verify `nix build` on a Nix host or wait for the Nix CI job.
-Passing CI is required, but does not replace review for correctness, product
-fit, maintainability, or security.
+`flake.nix`, also run `nix build` on a Nix host. Passing the local checks is
+required, but does not replace review for correctness, product fit,
+maintainability, or security.
 
 `AGENTS.md` describes the architecture and conventions in more detail.
 

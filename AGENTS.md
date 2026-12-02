@@ -31,12 +31,13 @@ protocol. These notes are for coding agents and new contributors.
   until a release includes the fix. The maintainer has explicitly approved
   pinned commits from `github.com/oxidezap/whatsapp-rust` once our carried
   fixes have merged upstream. Never point a dependency at any other fork
-  or source: `.github/scripts/check-dependency-sources.py` fails CI on one.
+  or source: `.github/scripts/check-dependency-sources.py` fails the local CI
+  checks on one.
 - Screenshots, captures, comparison pages and recordings made for a review
   go in the pull request, never the repository:
-  `.github/scripts/check-review-evidence.py` fails CI on any file under
-  `docs/assets/`, or image or video elsewhere under `docs/`, that no page,
-  top-level file or packaging metadata uses.
+  `.github/scripts/check-review-evidence.py` fails the local CI checks on any
+  file under `docs/assets/`, or image or video elsewhere under `docs/`, that
+  no page, top-level file or packaging metadata uses.
 - The protocol comes from whatsapp-rust. Do not reimplement pieces of it
   here, and do not advertise a capability merely because a protobuf field
   for it exists.
@@ -758,6 +759,14 @@ branch is allowed only for an explicitly requested backport to an older
 supported line. Prefer fixing forward on `main`; do not create backport or
 release branches speculatively.
 
+## Local CI and CD
+
+The repository is private, and GitHub Actions is disabled in its settings so
+no billed hosted minutes are spent. Every check and every release build runs
+on the maintainer's machines. The workflow files stay in the tree as
+reference; they do not run. Do not re-enable one without the maintainer's
+explicit approval.
+
 ## Releasing
 
 Never use em dashes in user-facing writing, including release titles, release
@@ -786,36 +795,57 @@ A release is not finished when the tag is pushed. Do these in order:
 1. From a clean, up-to-date `main`, bump `version` in `Cargo.toml`, add the
    release to the `<releases>` list in the Flatpak metainfo, and update
    `Cargo.lock` with a build. Write the release notes, in the style above, to
-   `packaging/release-notes/vX.Y.Z.md`: the release workflow publishes that
-   file as the release description, and a stable tag without it fails. Link
+   `packaging/release-notes/vX.Y.Z.md`. That file is passed to
+   `gh release create` as the release description; no workflow reads it. Link
    screenshots at the release's asset URLs
    (`https://github.com/wendellalves23/zapwell/releases/download/vX.Y.Z/NAME.png`).
    In the same commit, set `zapwell_version` in `docs/_config.yml` and the
-   version menu in `docs/_data/versions.yml` to the new version. The site's
-   `/` is built from the newest release tag and published when the release
-   is, by which time its files exist, so the tag's docs must already name
-   it; a version set after tagging only reaches `/next/` until the release
-   after. The menu lists only the current version, which points to
+   version menu in `docs/_data/versions.yml` to the new version, so a docs
+   build from the tag already names it; a version set after tagging only
+   reaches `/next/`. The menu lists only the current version, which points to
    `/download/`, and the Changelog link; do not add older versions to it.
-   Run the full checks, commit, and push `main`. Before tagging, verify the
-   release commit is reachable from `origin/main` so the binaries report the
-   right version and the release contains the canonical history.
-2. Tag `vX.Y.Z` and push the tag. Wait for every platform build, artifact,
-   and `checksums.txt`.
-3. Upload the screenshots to the release as assets with the names the notes
+   Run `scripts/ci.sh`, commit, and push `main`. Before tagging, verify the
+   release commit is reachable from `origin/main` so the release contains the
+   canonical history.
+2. Build the Linux assets locally from a release binary built in Debian 12,
+   so glibc 2.36 is the floor, and the fetched speech model:
+
+   ```sh
+   BINARY=/path/to/debian-12/zapwell packaging/linux/build-release.sh
+   ```
+
+   It writes the portable tarball, DEB, RPM, AppImage, Flatpak bundle and
+   `checksums.txt` to `dist/`. Build the macOS and Windows assets on their
+   own machines with native-packages when the release includes them.
+3. Tag `vX.Y.Z` and push the tag.
+4. Publish the release by hand, passing the notes file and the Linux assets:
+
+   ```sh
+   gh release create vX.Y.Z --title "ZapWell X.Y.Z" \
+     --notes-file packaging/release-notes/vX.Y.Z.md \
+     dist/zapwell-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz \
+     dist/zapwell_X.Y.Z_amd64.deb dist/zapwell-X.Y.Z-1.x86_64.rpm \
+     dist/zapwell-X.Y.Z-x86_64.AppImage dist/zapwell-vX.Y.Z-x86_64.flatpak \
+     dist/checksums.txt
+   ```
+
+   Add the macOS and Windows assets built on their own machines to the same
+   command when the release includes them. These local releases carry no
+   GitHub artifact attestations, and no hosted runner builds, signs or
+   publishes anything; `checksums.txt` is the verification.
+5. Upload the screenshots to the release as assets with the names the notes
    link, then open the published release and check the text, every image,
    and every download link. Never leave generated placeholder notes.
-4. Once the release is published, open zapwell.systo.com.br and check that the
+6. Once the release is published, open zapwell.systo.com.br and check that the
    download page offers the new version and every download link loads. Set
    `release_asset_prefix` to `zapwell` and `release_app_name` to `ZapWell`
    only once those assets exist.
-5. Update the AUR packages from the templates in `packaging/arch/`. The shared
-   packaging workflow generates versions, hashes and `.SRCINFO` after the
-   release exists, and publishes when `PUBLISH_AUR` and the required secrets
-   are configured. Otherwise use `native-packages` to build, stage,
-   review and publish the generated recipes; see `PACKAGING.md`. Validate
-   native builds with `makepkg -f`. A recipe-only `zapwell-git` change does
-   not require an application release.
+7. Update the AUR packages from the templates in `packaging/arch/`, locally:
+   use `native-packages` to build, stage, review and publish the generated
+   recipes, or update the templates by hand. No hosted packaging workflow
+   generates or publishes them. See `PACKAGING.md`. Validate native builds
+   with `makepkg -f`. A recipe-only `zapwell-git` change does not require an
+   application release.
 
 ## Definition of done
 
@@ -825,16 +855,19 @@ A release is not finished when the tag is pushed. Do these in order:
   `--demo-shot` to look at the result.
 - Update the docs site (`docs/`) when user-visible behaviour, settings,
   files, or network access changes. The README stays a short pointer to it.
-- Run the full checks before finishing:
+- Run the full local CI before finishing:
 
   ```sh
-  cargo fmt --all --check
-  cargo clippy --locked --all-targets -- -D warnings
-  cargo clippy --locked --all-targets --all-features -- -D warnings
-  cargo test --locked --all-targets
-  cargo test --locked --all-targets --all-features
-  RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --no-deps
+  scripts/ci.sh
   ```
+
+  It covers formatting, clippy and tests with default and all features,
+  rustdoc, the dependency audit when `cargo-audit` is installed (it warns and
+  skips it otherwise), the policy scripts, and `git diff --check`.
+  `scripts/ci.sh --quick` skips the all-features suite and the audit for
+  iteration; the full run is required before finishing. The script covers
+  Linux; run the same script on macOS and Windows for the platforms a change
+  touches.
 
   Do not weaken a lint, delete a test, or add an `allow` merely to make
   them pass without explaining why the rule does not apply.

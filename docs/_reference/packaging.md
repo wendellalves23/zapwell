@@ -1,23 +1,32 @@
 ---
 title: Release packaging
-description: Shared packaging automation and application-specific release definitions.
+description: Local release packaging and application-specific release definitions.
 nav_order: 20
 ---
 
 ZapWell keeps release asset definitions, nFPM configuration and native AUR
-templates in `native-packages.yaml` and `packaging/`. Common automation comes from the pinned
-[native-packages](https://github.com/crmne/native-packages) gem, installed with `gem install native-packages --version 0.5.1`.
+templates in `native-packages.yaml` and `packaging/`. Common automation comes
+from the pinned [native-packages](https://github.com/crmne/native-packages)
+gem, installed with `gem install native-packages --version 0.11.0`.
 
-Stable releases build the existing Linux, macOS and Windows artifacts first.
-The shared packaging workflow then verifies published checksums and attaches
-Linux DEB/RPM packages and a recipe archive. Automatic AUR publication requires
-its configured repository variable and secrets. PRs only validate recipes.
+Releases are built and published by hand. GitHub Actions is disabled for this
+private repository, so no hosted runner builds, signs or publishes anything.
+Run `scripts/ci.sh` before tagging, and the same script on macOS and Windows
+when those assets are built. `packaging/linux/build-release.sh` builds the
+Linux assets from a release binary and the speech model: the portable
+tarball, DEB, RPM, AppImage, Flatpak bundle and `checksums.txt`. macOS and
+Windows packages are built on their own machines with native-packages. Publish
+the release assets with `gh release create`; no hosted process pushes packages,
+recipes or updates to a registry.
 
 Native bundle contents, signing and installer settings remain application-specific.
 See the repository's [maintainer packaging guide](https://github.com/wendellalves23/zapwell/blob/main/PACKAGING.md)
 for commands and the shared tool's [platform coverage](https://github.com/crmne/native-packages/blob/main/docs/platforms.md)
 for the boundaries.
 
-macOS release builds use `native-packages.macos.yaml`. Complete Apple CI secrets
-enable shared signing, notarization and ticket validation automatically before
-checksums are written. Earlier downloads retain their original signing status.
+macOS release builds use `native-packages.yaml` and
+`packaging/macos/dmg.rb`. On the Mac that builds the release, the Apple
+credentials described in `PACKAGING.md` enable Developer ID signing and
+notarization; native-packages validates the ticket before recording checksums,
+and `packaging/macos/verify.sh` checks the final DMG. Earlier downloads retain
+their original signing status.

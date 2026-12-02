@@ -1,15 +1,17 @@
 # Packaging
 
-ZapWell is a standalone, private project. Its releases publish build outputs as
-GitHub release assets, installed by hand; nothing in this repository pushes to
-AUR, Homebrew, winget or another public registry.
+ZapWell is a standalone, private project. Its releases are built on the
+maintainer's machines and published by hand as GitHub release assets, which
+users install by hand; nothing in this repository pushes to AUR, Homebrew,
+winget or another public registry.
 
 [`native-packages.yaml`](native-packages.yaml) remains the shared configuration
 for the Windows MSI and the macOS DMG, and the source of the AUR and Homebrew
-recipes; the winget manifests stay under `packaging/winget/`. Linux release packages are built by
-[`packaging/linux/build-packages.sh`](packaging/linux/build-packages.sh) from
-the portable tarball, without native-packages and without a published release
-to download from. Application assets and native recipes stay in `packaging/`.
+recipes; the winget manifests stay under `packaging/winget/`. Linux release
+assets are built by
+[`packaging/linux/build-release.sh`](packaging/linux/build-release.sh) from a
+release binary, without native-packages and without a published release to
+download from. Application assets and native recipes stay in `packaging/`.
 
 Version 0.13.0 introduces the ZapWell name and `zapwell` binary. Its AUR recipes
 provide and replace the corresponding FastsApp packages. The GitHub repository is
@@ -19,7 +21,7 @@ Existing release files keep their original names.
 
 The commands below rebuild packages with the shared CLI from a local checkout.
 They are useful for the Windows and macOS artifacts and for a future public
-release; the private release workflow does not call them for Linux packages.
+release; Linux release assets do not use them.
 
 ```sh
 gem install native-packages --version 0.11.0
@@ -28,22 +30,25 @@ native-packages doctor --target linux-amd64 --target linux-arm64
 ```
 
 Local use also requires nFPM 2.47.0, `bsdtar`, `readelf` and, for the AppImage,
-`mksquashfs` (squashfs-tools); AUR generation needs `makepkg` or Docker. CI
-installs its tooling. To package local release archives, put every configured
-input and recipe asset under `dist/`, then run
+`mksquashfs` (squashfs-tools); AUR generation needs `makepkg` or Docker.
+Install them on the machine that builds the packages. To package local release
+archives, put every configured input and recipe asset under `dist/`, then run
 `native-packages build --version 1.2.3 --target linux-amd64 --target linux-arm64`.
 Outputs go to `dist/packages/1.2.3`; use `--output` for a fresh destination when
-rebuilding. This is separate from the release workflow's Linux packages below.
+rebuilding. This is separate from the Linux release assets below, which
+`build-release.sh` builds without native-packages.
 
-Stable tags build the binaries, the Windows and macOS packages, the Flatpak
-bundle and the Linux DEB, RPM and AppImage packages, then publish all of them
-with one `checksums.txt`. The release workflow does not call
-`.github/workflows/packaging.yml`, so it does not publish packages, recipes or
-updates to any registry. The reusable workflow stays in the repository for
-public projects.
+Releases are built and published by hand, not by a workflow. For Linux, build
+the binary in Debian 12 so glibc 2.36 is the floor, then run
+`packaging/linux/build-release.sh`; it writes the portable tarball, DEB, RPM,
+AppImage and Flatpak bundle, and `checksums.txt`. Build the Windows and macOS
+packages on their own machines with native-packages. Publish the result with
+`gh release create`. No hosted process publishes packages, recipes or updates
+to a registry. The workflow files stay in the repository as reference; this
+private repository has GitHub Actions disabled, so none of them runs.
 
 Review or publish an existing native-packages build with the same installed CLI
-when a public release needs it:
+when a future public release needs it:
 
 ```sh
 native-packages publish --from dist/packages/1.2.3 --to github
@@ -54,11 +59,11 @@ native-packages status --offline
 For applications with configured AUR or Homebrew destinations, stage the
 recipes with `native-packages stage TARGET dist/packages/1.2.3/recipes`,
 inspect `native-packages diff TARGET`, run native package validation, and
-publish with `native-packages publish TARGET`. These destinations use ignored
-managed Git clones, recorded in this application's YAML configuration.
-AUR automation needs `PUBLISH_AUR=true`, `AUR_SSH_KEY` and `AUR_KNOWN_HOSTS`;
-Homebrew automation needs `PUBLISH_HOMEBREW=true` and
-`HOMEBREW_TAP_GITHUB_TOKEN`. This private repository enables none of them.
+publish with `native-packages publish TARGET`, from the maintainer's machine,
+or update the recipes from the templates in `packaging/arch/` by hand. These
+destinations use ignored managed Git clones, recorded in this application's
+YAML configuration. The `PUBLISH_AUR` and `PUBLISH_HOMEBREW` variables and
+their tokens are for hosted automation; they are not used here.
 
 The native macOS configuration, Windows and Flatpak build steps remain responsible
 for their native artifacts. Additional nFPM formats require suitable platform
@@ -66,8 +71,9 @@ inputs and dependencies; adding a format does not port the application.
 See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.11.0)
 for commands and supported formats.
 
-To upgrade the tool, change `tool.version` in `native-packages.yaml`, the matching immutable workflow reference, and any release-job gem installation
-pin together. Applications need no packaging Gemfile, lockfile or Ruby wrapper.
+To upgrade the tool, change `tool.version` in `native-packages.yaml` and the
+`gem install` version in this guide together. Applications need no packaging
+Gemfile, lockfile or Ruby wrapper.
 
 ## Automatic macOS notarization
 
@@ -77,11 +83,11 @@ entitlement in its initial signature so native-packages preserves it when signin
 with Developer ID. After notarization, `verify.sh` mounts the final DMG and checks
 its ticket, Gatekeeper acceptance, both architectures, and microphone metadata.
 
-The macOS release job builds the app first, then uses
+On the Mac that builds the release, build the app first, then use
 `native-packages.yaml` and `packaging/macos/dmg.rb` to package it.
 The shared gem signs its owned input copy, notarizes the DMG, staples and validates
-Apple's ticket, and only then records final checksums. Configure these repository
-secrets, which the job exposes as environment variables:
+Apple's ticket, and only then records final checksums. Set these environment
+variables on that machine:
 
 - `APPLE_CERTIFICATE_P12`: base64 PKCS#12 Developer ID Application certificate and private key.
 - `APPLE_CERTIFICATE_PASSWORD`: the export password.
@@ -100,37 +106,56 @@ native-packages build \
   --version 1.2.3 --target macos-universal --defer-recipes --output dist/macos-packages-test
 ```
 
-Secret configuration applies to future builds. Existing published DMGs retain
+Credential changes apply to future builds. Existing published DMGs retain
 their original signatures; this setup does not replace release assets.
 
 ## Linux release packages
 
-The release workflow builds the Linux packages in Debian 12 with
-`packaging/linux/build-packages.sh` from the same portable tarball the release
-publishes. The binary needs glibc 2.36 or newer, so the packages install on
-Debian 12, Ubuntu 22.10, Fedora 37 and newer. Ubuntu 22.04 is not supported:
-its libpipewire is older than the 0.3.53 fastframe-audio's PipeWire output
-builds against. DEB and RPM declare runtime-loaded Wayland, X11 and EGL
-libraries as well as ALSA (`libasound2t64 | libasound2`, the package's name
-before and after the 64-bit time transition) and libpipewire
-(`libpipewire-0.3-0t64 | libpipewire-0.3-0`). Sound goes to PipeWire or
-PulseAudio directly, so ALSA's PulseAudio plugin is not needed.
+`packaging/linux/build-release.sh` builds the Linux release assets on the
+maintainer's machine from a release binary and the speech model. It writes the
+portable tarball, calls `packaging/linux/build-packages.sh` for the DEB, RPM
+and AppImage from that tarball, and builds the Flatpak bundle. Build the binary
+in Debian 12 so glibc 2.36 is the floor, and fetch the model with
+`packaging/fetch-whisper-model.sh --dest model`; the script checks the model's
+size and SHA-256. Set `BINARY` when the binary is not
+`target/release/zapwell`.
 
-For each architecture the script writes:
+The binary needs glibc 2.36 or newer, so the packages install on Debian 12,
+Ubuntu 22.10, Fedora 37 and newer. Ubuntu 22.04 is not supported: its
+libpipewire is older than the 0.3.53 fastframe-audio's PipeWire output builds
+against. DEB and RPM declare runtime-loaded Wayland, X11 and EGL libraries as
+well as ALSA (`libasound2t64 | libasound2`, the package's name before and after
+the 64-bit time transition) and libpipewire (`libpipewire-0.3-0t64 |
+libpipewire-0.3-0`). Sound goes to PipeWire or PulseAudio directly, so ALSA's
+PulseAudio plugin is not needed.
 
-- `zapwell_X.Y.Z_amd64.deb` and `zapwell_X.Y.Z_arm64.deb`;
-- `zapwell-X.Y.Z-1.x86_64.rpm` and `zapwell-X.Y.Z-1.aarch64.rpm`;
-- `zapwell-X.Y.Z-x86_64.AppImage` and `zapwell-X.Y.Z-aarch64.AppImage`.
+On the architecture it runs on, the script writes that architecture's names
+and `checksums.txt`:
+
+- `zapwell-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` or
+  `zapwell-vX.Y.Z-aarch64-unknown-linux-gnu.tar.gz`;
+- `zapwell_X.Y.Z_amd64.deb` or `zapwell_X.Y.Z_arm64.deb`;
+- `zapwell-X.Y.Z-1.x86_64.rpm` or `zapwell-X.Y.Z-1.aarch64.rpm`;
+- `zapwell-X.Y.Z-x86_64.AppImage` or `zapwell-X.Y.Z-aarch64.AppImage`;
+- `zapwell-vX.Y.Z-x86_64.flatpak` or `zapwell-vX.Y.Z-aarch64.flatpak`.
 
 Each package installs the binary, desktop entry, icon, Omarchy theme helper and
 the bundled speech model. They deliberately omit `zapwell-portable.txt`, so the
-app treats them as package-managed copies. The script uses `dpkg-deb` and
-`rpmbuild`, downloads appimagetool 1.9.1 and the type-2 runtime at pinned
+app treats them as package-managed copies. `build-packages.sh` uses `dpkg-deb`
+and `rpmbuild`, downloads appimagetool 1.9.1 and the type-2 runtime at pinned
 versions, checks their SHA-256 values, and extracts the static tool, so the
 build needs neither FUSE nor squashfs-tools. It writes no AppImage update
 information.
 
-Build locally in Debian 12, or on a system with `dpkg-deb`, `rpmbuild`, `curl`
+From the checkout, with the binary and model in place, build every asset:
+
+```sh
+packaging/linux/build-release.sh
+```
+
+It needs `dpkg-deb`, `rpmbuild`, `curl`, `flatpak` and `flatpak-builder`;
+`--no-flatpak` builds only the tarball, DEB, RPM and AppImage. The lower-level
+package step needs Debian 12, or a system with `dpkg-deb`, `rpmbuild`, `curl`
 and coreutils:
 
 ```sh
@@ -142,13 +167,13 @@ The tarball name supplies the version and architecture. Prerelease hyphens
 become tildes in DEB and RPM versions, so `v1.2.3-rc.1` sorts before `v1.2.3`.
 `packaging/linux/test-packages.sh` builds a synthetic tarball and checks all
 three formats without compiling. `packaging/verify-release-assets.sh` checks the
-expected asset names and writes `checksums.txt` before the GitHub release is
+expected asset names and writes `checksums.txt` before the release is
 published.
 
 `packaging/test-install.sh` installs and removes the packages in clean Ubuntu,
-Debian, Fedora and openSUSE containers. It accepts native-packages output or
-the release workflow's flat package directory; the `linux-install` job runs it
-against each release before publishing.
+Debian, Fedora and openSUSE containers. It accepts native-packages output or a
+flat directory of release packages; run it against the packages before
+publishing.
 
 ## Windows installer
 
@@ -170,32 +195,40 @@ Inno install for the package to take over.
 
 ## Windows signing
 
-Tag releases sign `zapwell.exe` and the MSI with Azure Artifact Signing, as
+Release builds sign `zapwell.exe` and the MSI with Azure Artifact Signing, as
 **PlentyLabs UG (haftungsbeschränkt) & Co. KG**, through native-packages:
 `windows.signing` in `native-packages.yaml` turns it on,
 `native-packages sign-windows` signs `zapwell.exe` before the zip and the MSI
 pack it, and `native-packages build` signs the MSI before recording its
-checksum. Each
-signature is SHA-256 Authenticode with Microsoft's RFC 3161 timestamp, checked
-to be `Valid` and PlentyLabs' before anything is attested or uploaded (see
-native-packages'
+checksum. Each signature is SHA-256 Authenticode with Microsoft's RFC 3161
+timestamp, checked to be `Valid` and PlentyLabs' before the release is
+published (see native-packages'
 [Windows code signing](https://github.com/crmne/native-packages/blob/v0.11.0/docs/_guides/windows-signing.md)).
-The account, `plentylabs` in West Europe,
-is shared by Carmine's Windows apps and managed in `crmne/terraform`
-(`azure/signing.tf`, its README's "Code signing").
+The account, `plentylabs` in West Europe, is shared by Carmine's Windows apps
+and managed in `crmne/terraform` (`azure/signing.tf`, its README's "Code
+signing").
 
-No secret is involved. The Windows build jobs run in this repository's
-`windows-signing` environment, which deploys only from `v*` tags, and sign in
-through GitHub's OIDC token as the Entra app `GitHub zapwell Windows signing`.
-That app trusts only `repo:wendellalves23@72266731/zapwell@1477324834:environment:windows-signing` (GitHub's immutable subject, with the owner's and repository's ids) and holds
-the "Artifact Signing Certificate Profile Signer" role on the account. The
-environment's variables, none of them secret, are `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
-`AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
+No client secret or certificate file is involved. Sign on an x64 Windows
+machine with the Azure CLI and the .NET 8 or newer runtime: run `az login` as
+an account with the "Artifact Signing Certificate Profile Signer" role on the
+account, then set the variables, none of them secret:
+
+```powershell
+$env:AZURE_SIGNING_ENDPOINT = "https://weu.codesigning.azure.net/"
+$env:AZURE_SIGNING_ACCOUNT = "plentylabs"
+$env:AZURE_SIGNING_PROFILE = "plentylabs"
+native-packages doctor --target windows-amd64
+native-packages sign-windows target\x86_64-pc-windows-msvc\release\zapwell.exe
+native-packages build --version X.Y.Z --target windows-amd64 --defer-recipes --output dist\windows-packages
+```
+
+Use `windows-arm64` for the arm64 MSI. `native-packages build` signs the MSI
+after the input's executables and libraries; `sign-windows` signs the portable
+zip's `zapwell.exe`, which the package does not build.
 
 `AZURE_SIGNING_PROFILE` names the Public Trust certificate profile
 `plentylabs`, created once PlentyLabs' identity validation completed
-(2026-10-26), so every tag release signs. Without the environment's signing
+(2026-10-26), so every release built with it signs. Without the signing
 variables releases build unsigned; with only some of them, the Windows build
 fails rather than ship unsigned.
 
@@ -224,9 +257,10 @@ not make ZapWell available in Flathub. A maintainer must submit it manually:
 [Flathub's requirements](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy)
 prohibit AI agents from submitting or writing submission interactions and require
 disclosure of generated material. Review the manifests and these changes before
-submitting. The manifests use the current Freedesktop 26.08 runtime; the CI builder
-container is 25.08 and installs the runtime and SDK named by the manifest. The GitHub release job includes the bundle
-in `checksums.txt`. No existing release files are replaced by this change.
+submitting. The manifests use the current Freedesktop 26.08 runtime;
+`build-release.sh` builds the bundle with flatpak-builder, which installs the
+runtime and SDK named by the manifest. The bundle is included in
+`checksums.txt`. No existing release files are replaced by this change.
 
 ## Fedora COPR and openSUSE OBS
 
@@ -266,8 +300,9 @@ program is ZapWell. v0.19.0 and earlier ship no MSI, so the first winget
 version is the first release that does.
 
 Submission is a manual step for the maintainer, after the release's assets and
-`checksums.txt` exist. Nothing in CI submits it. Write the manifests from the
-published release, then validate and submit them from a fork of winget-pkgs:
+`checksums.txt` exist. Nothing submits it automatically. Write the manifests
+from the published release, then validate and submit them from a fork of
+winget-pkgs:
 
 ```sh
 python3 packaging/winget/manifests.py vX.Y.Z /path/to/winget-pkgs

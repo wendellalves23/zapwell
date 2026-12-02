@@ -21,9 +21,9 @@ Every release publishes these assets:
 - the macOS universal DMG;
 - `checksums.txt`, a plain SHA-256 list of every asset.
 
-There is no `checksums.txt.sig` and no updater manifest. The release workflow
-does not sign update metadata, does not read `ZAPWELL_UPDATE_SIGNING_KEY`, and
-does not claim that an automatic update is available. Download the assets,
+There is no `checksums.txt.sig` and no updater manifest. Nothing in this
+private setup signs update metadata or reads `ZAPWELL_UPDATE_SIGNING_KEY`, and
+there is no claim that an automatic update is available. Download the assets,
 then check them from the directory that holds them:
 
 ```sh
@@ -64,24 +64,24 @@ private.
 Only enable signing after the repository is public, or after moving publication
 to a public repository, and after the app has been rebuilt with a public key
 this project generated and controls. Generate a new key; do not import the
-ZapFast key. The release workflow does not call the signing action today.
+ZapFast key. The local release process does not sign update metadata today.
 
 A future public release can use the `release-signing` environment with
 `ZAPWELL_UPDATE_SIGNING_KEY` (an Ed25519 PKCS#8 PEM private key). Restrict the
 environment to `v*` tags and require maintainer approval. Only the final
-signing and publishing job may use it, never pull request builds or compilation.
-Approve the candidate's exact commit and build results before allowing that job
-to run. Do not bypass the approval gate.
+signing and publishing step may use it, never pull request builds or
+compilation. Approve the candidate's exact commit and build results before
+allowing that step to run. Do not bypass the approval gate.
 
 GitHub does not enforce environment secrets and protection rules for private
 repositories on the Free plan. A repository secret is not an acceptable
 substitute for an offline key while the repository stays private.
 
-The pinned `native-packages` `sign-release` action can generate the manifest,
-check that the secret matches the embedded public key, check the artifact
-hashes, sign the checksums, and verify its output. The key is read in-process;
-no temporary private-key file is created. Never enable shell tracing in that
-step or print the signing secret. See the
+In that future public setup, the pinned `native-packages` `sign-release` action
+can generate the manifest, check that the secret matches the embedded public
+key, check the artifact hashes, sign the checksums, and verify its output. The
+key is read in-process; no temporary private-key file is created. Never enable
+shell tracing in that step or print the signing secret. See the
 [shared signing guide](https://github.com/crmne/native-packages/blob/dc0cb1586894ca0239c53fd02d4da8064712671c/docs/_guides/release-signing.md).
 
 ## Key custody and rotation
@@ -107,19 +107,12 @@ safely discover a replacement trust root from unsigned release metadata.
 The initial signature-enforcing version must itself be obtained through a
 trusted installation. Older clients that only checked hashes do not gain
 signature protection until upgraded. This is separate from Apple notarization
-and Windows Authenticode. CI-held signing also remains dependent on GitHub and
-the protected workflow, unlike a genuinely offline signing authority.
+and Windows Authenticode. A hosted signing setup would also remain dependent on
+GitHub and its access controls, unlike a genuinely offline signing authority.
 
 ## Artifact attestations
 
-Build jobs publish GitHub artifact attestations for the release assets. These
-identify the repository, workflow and commit that built each file; they do not
-replace a publisher signature or prove the source is safe. With access to the
-private repository, verify one with:
-
-```sh
-gh attestation verify FILE -R wendellalves23/zapwell
-```
-
-See
-[GitHub's attestation documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+This private setup publishes no GitHub artifact attestations: no hosted build
+attests the repository, pipeline and commit behind each file. `checksums.txt`
+is the verification. An attestation would not replace a publisher signature or
+prove the source is safe.

@@ -3,7 +3,7 @@
 #
 # Usage: packaging/linux/build-packages.sh TARBALL OUTPUT_DIR
 #
-# TARBALL is zapwell-vX.Y.Z-<target>.tar.gz, as the release workflow creates it.
+# TARBALL is zapwell-vX.Y.Z-<target>.tar.gz, as build-release.sh creates it.
 # OUTPUT_DIR receives zapwell_X.Y.Z_<deb-arch>.deb,
 # zapwell-X.Y.Z-1.<rpm-arch>.rpm and zapwell-X.Y.Z-<appimage-arch>.AppImage.
 #
