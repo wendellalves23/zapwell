@@ -37,6 +37,20 @@ Linux applications.
 Use Ctrl+Shift+V (Option+Shift+Command+V on macOS) to paste only text, even when
 the clipboard also offers a picture or copied files. If there is no text,
 this shortcut inserts nothing.
+With **Autocorrect Portuguese** on in **Settings > Chats**, the message field
+fixes a Portuguese word as you finish it with a space, a punctuation mark, or
+a new line. It adds missing accents (`nao` to `não`, `voce` to `você`) and
+fixes a few common misspellings from a small built-in table (`concerteza` to
+`com certeza`, `excessao` to `exceção`). Case follows what you typed: `Nao`
+becomes `Não`, `NAO` becomes `NÃO`, and mixed case is left alone. Words that
+are valid or ambiguous without context stay as typed, including `esta`, `e`,
+`seria`, `pais`, and informal spellings such as `vc` and `tbm`. Links, email
+addresses, mentions, hashtags, slash commands, paths, and tokens with digits
+are left alone too. Ctrl+Z (Command+Z on macOS) restores only the corrected
+word, leaving the rest of the draft as it was. Pasted text and text still
+being composed with an input method are not corrected. The table is local:
+it is not a dictionary, it uses no AI, network, or telemetry, and nothing you
+write leaves the app. It is Portuguese (pt-BR) only and off by default.
 Mentions in a group are written with `@`. Suggestions ignore accents and
 case, so `@jose` offers José. Choose **all** to mention
 everyone when the group's member list is available: the message shows `@all`,

@@ -181,6 +181,19 @@ name or description, in the interface language or in English.
 
 - **Enter sends**: when off, Enter adds a line and `Ctrl+Enter` (Command+Enter
   on macOS) sends.
+- **Autocorrect Portuguese**: off by default, and applies to every number. As
+  you finish a Portuguese word with a space, punctuation, or a new line, it
+  adds missing accents (`nao` to `não`) and fixes a few common misspellings
+  from a small built-in table (`concerteza` to `com certeza`). It leaves alone
+  words that are already valid or ambiguous without context (`esta`, `e`,
+  `seria`, `pais`), informal spellings such as `vc` and `tbm`, mixed case,
+  links, email addresses, mentions, hashtags, slash commands, paths, and
+  tokens with digits. Case follows the typed word: `Nao` becomes `Não` and
+  `NAO` becomes `NÃO`. Ctrl+Z (Command+Z on macOS) restores only the corrected
+  word. Pasted text and text still being composed with an input method are not
+  corrected. The table is local: it uses no AI, network, or telemetry, and
+  nothing you write leaves the app. It is Portuguese (pt-BR) only. The choice
+  is saved as `autocorrect` in `settings.json`.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.
