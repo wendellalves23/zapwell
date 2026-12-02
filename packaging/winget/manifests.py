@@ -5,7 +5,7 @@
 
 Fills the templates beside this script with the version, the release date and
 the MSI hashes from the release's checksums.txt, and writes them to
-OUTPUT_DIR/manifests/c/crmne/ZapWell/1.2.3, the layout of microsoft/winget-pkgs.
+OUTPUT_DIR/manifests/w/wendellalves23/ZapWell/1.2.3, the layout of microsoft/winget-pkgs.
 Nothing is submitted: see PACKAGING.md. --checksums and --release-date use local
 values instead of asking GitHub, for a release that is not published yet.
 """
@@ -83,7 +83,7 @@ def main():
         sys.exit(f"invalid release date: {date}")
     values["RELEASE_DATE"] = date
 
-    destination = args.output / "manifests/c/crmne/ZapWell" / version
+    destination = args.output / "manifests/w/wendellalves23/ZapWell" / version
     destination.mkdir(parents=True, exist_ok=True)
     for template in TEMPLATES:
         path = destination / template.name.removesuffix(".in")

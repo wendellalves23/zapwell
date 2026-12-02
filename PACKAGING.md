@@ -306,8 +306,8 @@ winget-pkgs:
 
 ```sh
 python3 packaging/winget/manifests.py vX.Y.Z /path/to/winget-pkgs
-winget validate --manifest /path/to/winget-pkgs/manifests/c/crmne/ZapWell/X.Y.Z
-winget install --manifest /path/to/winget-pkgs/manifests/c/crmne/ZapWell/X.Y.Z
+winget validate --manifest /path/to/winget-pkgs/manifests/w/wendellalves23/ZapWell/X.Y.Z
+winget install --manifest /path/to/winget-pkgs/manifests/w/wendellalves23/ZapWell/X.Y.Z
 ```
 
 Commit only that version's directory and open a pull request to
