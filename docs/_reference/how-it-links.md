@@ -39,7 +39,14 @@ changes take precedence, including removing a star or pin.
 ## What stays local
 
 The message archive, media, and session keys stay on your computer.
-[Settings & Files](/settings-and-files/) lists their paths. ZapWell connects
+[Settings & Files](/settings-and-files/) lists their paths. Labels made on
+this computer are part of the local archive and never leave it. WhatsApp labels
+are different: ZapWell mirrors the labels your phone already has, and creating
+one here, renaming it, recolouring it, deleting it, or changing its chats sends
+those changes through WhatsApp app state to your phone and other linked
+devices. Imported WhatsApp labels remain a mirror of the phone. ZapWell does
+not sync message labels, and a WhatsApp label muted on the phone does not
+change ZapWell's notifications. ZapWell connects
 to WhatsApp's servers, GIPHY for the GIF picker and search, and Signal's sticker
 CDN when you import a Signal sticker pack. While you write a link in a new text
 message, it also contacts that link's site, and whichever site the page names

@@ -367,11 +367,22 @@ zoom. On Wayland the compositor controls placement, so ZapWell keeps the size
 without choosing the position. These window changes and **Keep chats
 archived** are not yet included in 0.19.0.
 
-Labels always get a chip each, in a row under the filter chips, once a label
-exists. They are kept in the message archive, next to your chats, and never
-leave this computer. Sender pictures appear in groups only, and names from your
-address book come before public profile names. Hiding the chat list (`Ctrl+B`)
-collapses it to a column of avatars with unread badges.
+Labels always get a chip each, in a row under the filter chips. WhatsApp labels
+come first in the phone's order, then a divider, then local labels in creation
+order. Local labels and their chat assignments are kept in the message
+archive's `local_labels` and `local_chat_labels` tables and never leave this
+computer. WhatsApp labels are mirrored from the phone's app state in the
+`wa_labels` and `wa_chat_labels` tables. Creating a WhatsApp label, renaming
+one, recolouring one, deleting one, or changing its chats sends those changes,
+including the chat's WhatsApp id, through WhatsApp app state to the phone and
+other linked devices. Imported WhatsApp labels stay a mirror of the phone.
+ZapWell keeps up to twenty local and twenty WhatsApp labels, separately. A
+WhatsApp label is editable here only once its mirror is synced and only when
+WhatsApp does not manage it; local labels are always editable. It does not sync
+message labels, and a WhatsApp label muted on the phone does not change
+ZapWell's notifications. Sender pictures appear in groups only, and
+names from your address book come before public profile names. Hiding the chat
+list (`Ctrl+B`) collapses it to a column of avatars with unread badges.
 
 Settings from earlier versions that no longer exist are ignored and dropped
 the next time settings are saved. The two earlier media pause switches become

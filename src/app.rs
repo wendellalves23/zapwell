@@ -10535,13 +10535,18 @@ impl App {
                     .filter(|label| label.is_whatsapp() == sync)
                     .count();
                 if used >= limit {
-                    self.toast_error(
+                    let message = if sync {
                         crate::i18n::gettext(
                             self.locale,
-                            "You have {limit} labels, the most ZapWell keeps.",
+                            "You have {limit} WhatsApp labels, the most WhatsApp keeps.",
                         )
-                        .replace("{limit}", &limit.to_string()),
-                    );
+                    } else {
+                        crate::i18n::gettext(
+                            self.locale,
+                            "You have {limit} labels on this computer, the most ZapWell keeps.",
+                        )
+                    };
+                    self.toast_error(message.replace("{limit}", &limit.to_string()));
                     return;
                 }
                 if sync && self.label_sync != LabelSyncState::Synced {
@@ -10567,7 +10572,11 @@ impl App {
                 self.label_color = crate::archive::DEFAULT_COLOR.to_owned();
             }
             Action::RefreshLabels => {
-                self.backend.send(Command::RefreshLabels);
+                // A check needs a live client; without one the mirror stays
+                // as it is until the next connection.
+                if self.is_connected() {
+                    self.backend.send(Command::RefreshLabels);
+                }
             }
             Action::UpdateLabel {
                 id,
@@ -26005,6 +26014,79 @@ mod tests {
         app.apply_backend_event(Event::LabelSync(LabelSyncState::Partial), true);
         assert_eq!(app.label_sync, LabelSyncState::Partial);
         assert_eq!(app.account().label_sync, LabelSyncState::Partial);
+    }
+
+    #[test]
+    fn refreshing_labels_needs_a_connection() {
+        let mut app = app();
+        let (backend, mut commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        app.link = LinkStatus::Starting;
+        app.apply(Action::RefreshLabels, &egui::Context::default());
+        assert!(
+            commands.try_recv().is_err(),
+            "nothing is asked of a phone that is not connected"
+        );
+        app.link = LinkStatus::Connected;
+        app.apply(Action::RefreshLabels, &egui::Context::default());
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::RefreshLabels)),
+            "a connected phone is asked again"
+        );
+    }
+
+    #[test]
+    fn a_full_label_source_is_named_in_its_refusal() {
+        let mut app = app();
+        app.labels = (0..crate::archive::LABEL_LIMIT)
+            .map(|index| label(&format!("label-{index}"), &format!("Local {index}")))
+            .collect();
+        app.apply(
+            Action::CreateLabel {
+                name: "One more".into(),
+                color_hex: "#3b82f6".into(),
+                sync: false,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("labels on this computer")),
+            "{:?}",
+            app.toasts
+        );
+        app.labels = (0..crate::archive::WIRE_LABEL_LIMIT)
+            .map(|index| {
+                let wire_id = index.to_string();
+                Label {
+                    id: format!("{}{wire_id}", crate::model::WIRE_LABEL_PREFIX),
+                    name: format!("Wire {index}"),
+                    color_hex: "#3b82f6".into(),
+                    created_at: 1,
+                    wire: Some(crate::model::WireLabel {
+                        wire_id,
+                        ..Default::default()
+                    }),
+                }
+            })
+            .collect();
+        app.label_sync = LabelSyncState::Synced;
+        app.apply(
+            Action::CreateLabel {
+                name: "One more".into(),
+                color_hex: "#3b82f6".into(),
+                sync: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.toasts.iter().any(|toast| toast
+                .message
+                .contains("WhatsApp labels, the most WhatsApp keeps")),
+            "{:?}",
+            app.toasts
+        );
     }
 
     #[test]

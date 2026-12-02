@@ -1929,7 +1929,8 @@ fn info_sample(app: &mut App, chat: &str, view: InfoView) {
     ));
 }
 
-/// Three local labels worn by some of the sample chats.
+/// One WhatsApp label mirrored from the phone and three local labels worn by
+/// some of the sample chats.
 fn labels_sample(app: &mut App) {
     let label = |id: &str, name: &str, color_hex: &str, created_at| crate::model::Label {
         id: id.to_owned(),
@@ -1938,17 +1939,32 @@ fn labels_sample(app: &mut App) {
         created_at,
         wire: None,
     };
+    app.label_sync = crate::model::LabelSyncState::Synced;
     app.labels = vec![
+        crate::model::Label {
+            id: "wa:1".into(),
+            name: "Clients".into(),
+            color_hex: crate::archive::WIRE_LABEL_COLORS[1].into(),
+            created_at: 1,
+            wire: Some(crate::model::WireLabel {
+                wire_id: "1".into(),
+                color_index: Some(1),
+                order_index: Some(0),
+                active: true,
+                immutable: false,
+                muted_until_ms: None,
+            }),
+        },
         label("label-work", "Work", "#3b82f6", 1),
         label("label-family", "Family", "#22c55e", 2),
         label("label-follow-up", "Follow up", "#f97316", 3),
     ];
     let worn: [(usize, &[&str]); 5] = [
-        (0, &["label-work", "label-follow-up"]),
-        (1, &["label-work"]),
+        (0, &["wa:1", "label-work", "label-follow-up"]),
+        (1, &["wa:1", "label-work"]),
         (2, &["label-follow-up"]),
         (4, &["label-family"]),
-        (6, &["label-work"]),
+        (6, &["wa:1", "label-work"]),
     ];
     for (index, labels) in worn {
         if let Some(chat) = app
@@ -24994,6 +25010,75 @@ mod tests {
             "the list stopped at {} with the pointer at {end}: {edges:?}",
             chat_list_right(&ctx)
         );
+    }
+
+    /// The labels manager keeps both source choices, both sections, and a
+    /// WhatsApp row on screen in a wide and in a narrow window.
+    #[test]
+    fn the_labels_dialog_fits_wide_and_narrow_windows() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        for width in [1180.0, 560.0] {
+            let mut app = app();
+            apply_flags(&mut app, Some("labels-dialog"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let mut painted = Vec::new();
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 780.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+                painted.clear();
+                for clipped in output.shapes {
+                    texts(&clipped.shape, &mut painted);
+                }
+            }
+            for expected in [
+                "WhatsApp",
+                "On this computer",
+                "Sync now",
+                "Clients",
+                "Work",
+            ] {
+                assert!(
+                    painted.iter().any(|text| text == expected),
+                    "{width}: expected {expected:?} in {painted:?}"
+                );
+            }
+            for id in [
+                crate::ui::labels::source_button_id(false),
+                crate::ui::labels::source_button_id(true),
+                crate::ui::labels::label_row_id("wa:1"),
+            ] {
+                let rect = ctx
+                    .data(|data| data.get_temp::<egui::Rect>(id))
+                    .unwrap_or_else(|| panic!("{width}: the labels dialog is drawn"));
+                assert!(
+                    rect.left() >= 0.0
+                        && rect.right() <= width
+                        && rect.top() >= 0.0
+                        && rect.bottom() <= 780.0,
+                    "{width}: {rect:?} leaves the window"
+                );
+            }
+        }
     }
 
     /// #239: a drag to the left, taken on the conversation's side of the

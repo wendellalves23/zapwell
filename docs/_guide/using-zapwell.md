@@ -1079,24 +1079,44 @@ Leaving the tab, changing the code, or closing the window hides them again.
 
 ## Labels
 
-Labels are yours alone. They stay on this computer, they never reach your phone,
-and nobody else sees them. They are not WhatsApp Business labels, and ZapWell
-does not read or change those. Open **Labels** in any chat's right-click menu
-and choose **Manage labels…** to make one, with a name and one of the offered
-colours. ZapWell keeps up to twenty.
+ZapWell has two kinds of chat labels. **On this computer** labels are yours
+alone: their names, colours, and chats stay in the local archive, they never
+reach your phone or WhatsApp, and nobody else sees them. **WhatsApp** labels
+are part of your WhatsApp account. ZapWell mirrors the labels your phone
+already has, so they appear here with the chats assigned to them.
+
+Open **Labels** in any chat's right-click menu and choose **Manage labels…**.
+Pick **On this computer** or **WhatsApp** above the name field, then type a
+name and choose a colour. The WhatsApp choice shows a note before you create:
+the label and its chat assignments will appear on your phone and the other
+linked devices, because ZapWell sends them through WhatsApp app state. A local
+label is never uploaded.
+
+The manager shows how far the WhatsApp mirror has been checked and offers
+**Sync now** while connected. A WhatsApp label can be renamed, recoloured, or
+deleted only once the mirror is up to date, and never when WhatsApp says it is
+managed there. Rows also say when a label is turned off on the phone, muted
+there, or managed by WhatsApp. A label muted on the phone does not change
+ZapWell's notifications. ZapWell keeps up to twenty local labels and twenty
+WhatsApp labels, as separate limits, and a name cannot be used by both kinds.
+Message labels are not synced.
 
 A chat can wear several labels at once. The **Labels** submenu of a chat's
-right-click menu lists them, with a checkmark beside the ones the chat wears;
-click one to add or remove it. Deleting a label takes it off every chat and
-nothing else; the chats keep their messages.
+right-click menu lists the WhatsApp labels first, then a separator, then the
+local ones, with a checkmark beside the ones the chat wears. Click one to add
+or remove it. Adding a chat to a WhatsApp label sends that assignment to your
+phone and other linked devices; adding it to a local label stays here.
+Deleting a label takes it off every chat and nothing else; the chats keep their
+messages.
 
-Once a label exists, a row of label chips appears under the other chips, one
-per label, with its colour and the number of unread chats wearing it, followed
-by a **+** that opens the label manager. Pick a label to list only the chats
-wearing it, channels included. A label is one more chip: picking it lets go of
-**Unread** or **Groups**, and picking one of those lets go of the label. Like
-the other chips, it does not narrow search or the archive. Click the active
-label chip again, or **All**, to see every chat.
+Once a label exists, a row of label chips appears under the other chips, with
+the WhatsApp labels in the phone's order first, a divider, the local labels in
+creation order, and a **+** that opens the label manager. Each chip shows its
+colour and the number of unread chats wearing it. Pick a label to list only the
+chats wearing it, channels included. A label is one more chip: picking it lets
+go of **Unread** or **Groups**, and picking one of those lets go of the label.
+Like the other chips, it does not narrow search or the archive. Click the
+active label chip again, or **All**, to see every chat.
 
 A thin rail runs down the left of the chat list: **Chats** and **Calls**
 (`Ctrl+Shift+1` and `Ctrl+Shift+2`, Command on macOS) at the top;
