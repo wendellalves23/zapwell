@@ -20,7 +20,8 @@ use std::time::Duration;
 
 use tokio::net::TcpStream;
 use whatsapp_rust::transport::{
-    Connector, Transport, TransportEvent, TransportFactory, default_tls_connector, from_websocket,
+    Connector, Transport, TransportError, TransportEvent, TransportFactory, default_tls_connector,
+    from_websocket,
 };
 use whatsapp_rust::wacore::net::{WHATSAPP_WEB_ORIGIN, WHATSAPP_WEB_WS_URL};
 
@@ -210,7 +211,7 @@ impl Default for HappyEyeballsTransportFactory {
 
 #[whatsapp_rust::async_trait]
 impl TransportFactory for HappyEyeballsTransportFactory {
-    async fn create_transport(&self) -> Result<Link, anyhow::Error> {
+    async fn create_transport(&self) -> Result<Link, TransportError> {
         let uri: http::Uri = self.url.parse()?;
         let host = uri.host().unwrap_or("web.whatsapp.com").to_owned();
         let port = uri.port_u16().unwrap_or(443);
@@ -219,15 +220,17 @@ impl TransportFactory for HappyEyeballsTransportFactory {
         let addrs = interleave(
             tokio::net::lookup_host((host.as_str(), port))
                 .await
-                .map_err(|error| anyhow::anyhow!("Could not resolve {host}: {error}"))?
+                .map_err(|error| {
+                    TransportError::from(format!("Could not resolve {host}: {error}"))
+                })?
                 .collect(),
         );
         if addrs.is_empty() {
-            anyhow::bail!("{host} resolved to no address");
+            return Err(format!("{host} resolved to no address").into());
         }
         let (stream, addr) = dial(addrs)
             .await
-            .map_err(|error| anyhow::anyhow!("Could not reach {host}: {error}"))?;
+            .map_err(|error| TransportError::from(format!("Could not reach {host}: {error}")))?;
         websocket(&self.connector, uri, &host, stream, &format!("to {addr}")).await
     }
 }
@@ -250,7 +253,7 @@ pub async fn websocket(
     host: &str,
     stream: TcpStream,
     via: &str,
-) -> Result<Link, anyhow::Error> {
+) -> Result<Link, TransportError> {
     let stream = connector
         .get_or_init(default_tls_connector)
         .wrap(host, stream)
@@ -259,7 +262,7 @@ pub async fn websocket(
             // The library's own line about this is reduced to a category, so
             // the TLS error itself is kept here, under our own target.
             log::warn!("TLS {via} failed: {error}");
-            anyhow::anyhow!("TLS {via} failed: {error}")
+            TransportError::from(format!("TLS {via} failed: {error}"))
         })?;
     let (ws, _) = tokio_websockets::ClientBuilder::from_uri(uri)
         .add_header(
@@ -270,7 +273,7 @@ pub async fn websocket(
         .await
         .map_err(|error| {
             log::warn!("WebSocket connect {via} failed: {error}");
-            anyhow::anyhow!("WebSocket connect {via} failed: {error}")
+            TransportError::from(format!("WebSocket connect {via} failed: {error}"))
         })?;
     Ok(from_websocket(ws))
 }

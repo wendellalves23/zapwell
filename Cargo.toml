@@ -56,38 +56,21 @@ egui_extras = { version = "0.37.0", features = ["file", "image", "svg", "webp", 
 skrifa = "0.44"
 # Decodes JPEG, PNG, WebP, and GIF images.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
-# WhatsApp Web protocol: pairing, encryption, history sync, and media. Version
-# 0.7.0 on crates.io enables `simd`, which needs nightly Rust. This commit builds
-# on stable and includes snapshot recovery and no-progress conflict handling
-# (upstream #1365, #1374 and #1375). Selected features provide Tokio transport,
-# ureq media downloads, and the SQLite device store. The window handles shutdown
-# instead of `signal`. Includes upstream Business pairing (#1440), LockChatUpdate
-# and snapshot replay (#1507), the viewer's channel mute state (#1537), favorite
-# and recent sticker sync events (#1538), boolean AB props (#1539), favorite
-# chats sync (#1544), media re-upload that works and expired downloads that no
-# longer force a media_conn refresh each (#1648, #1653, #1659; the 429s of
-# ZapWell #405), and the typed send, edit, picture and poll APIs (#1614, #1626,
-# #1630, #1640). Protobuf structs are non-exhaustive since #1676, so they are
-# built from `Default` and assigned field by field. Device-store
-# compatibility retains the legacy created_at column. All carried fixes have
-# merged upstream, including video pacing, retransmission and loss recovery
-# (#1726, #1727, #1728), the 1:1 report extension's bytes and rate received
-# (#1761), without which an iPhone peer lowered its video to 600 kbit/s
-# mid-call, and counters of why the peer's video packets never became pictures
-# (#1763), which the call log prints. The sqlite-wasm-rs 0.6 edge that clashed
-# with rusqlite 0.40 (#1764) is behind a `js` feature since #1765. This is
-# upstream main with XOR FEC for 1:1 video, which an iPhone relies on since it
-# never NACKs (#1783), dropping video queued before the relay allocates
-# (#1782), interleaved video FEC against burst loss (#1789), video timed from
-# capture so a peer can lip-sync it (#1790), and the native relay RTC stack on
-# 0.21.1 (#1847). It also carries the recovery for companion identity checks
-# that #1836 made fail closed: a stale stored primary identity is recovered
-# (#1864, #1866, #1868), kept across PN/LID migration (#1869), and an
-# unverifiable companion message asks for a retry instead of being dropped
-# (#1870, #1880, #1883); ZapWell #1052. Back to crates.io once released. `voip` is the call stack:
-# signaling, the sans-IO media engine with MLOW and libopus codecs, and the
-# native UDP relay transport.
-whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "719f29498124acaede51c555c8f1c7a1c423fb3d", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip"] }
+# WhatsApp Web protocol: pairing, encryption, history sync, and media, pinned
+# to the v0.8.0 release commit (upstream f326af66). The release replaces
+# the bundled protobuf runtime with the SDK's own (`whatsapp_rust::protobuf`,
+# #2121, #2122), which no longer keeps unknown fields across a decode and
+# re-encode; drops chrono for `Timestamp` (#1926), whose seconds or
+# milliseconds are read explicitly; and gives every host adapter a typed error
+# (`TransportError`, `StoreError`, `HttpError`, #2119). Media reupload exposes
+# the notification's `message_secret` and downloads reuploads without the
+# encrypted file hash (#2135). `sqlite-storage` without
+# `sqlite-storage-bundled` asks for system SQLite 3.54 or newer; rusqlite's
+# bundled SQLCipher 3.54.1 already links that version here, so the feature is
+# left off. All fixes carried before this pin have merged upstream. `voip` is
+# the call stack: signaling, the sans-IO media engine with MLOW and libopus
+# codecs, and the native UDP relay transport.
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f326af669b36263a23ecbf682ab64580098b1faa", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "net", "io-util"] }
 # Queue between the call's audio streams and the engine.
 async-channel = "2.5"

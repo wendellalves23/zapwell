@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use whatsapp_rust::transport::{Connector, TransportFactory};
+use whatsapp_rust::transport::{Connector, TransportError, TransportFactory};
 use whatsapp_rust::wacore::net::WHATSAPP_WEB_WS_URL;
 
 /// Time allowed to reach the proxy and open the tunnel.
@@ -438,14 +438,21 @@ impl ProxyTransportFactory {
 
 #[whatsapp_rust::async_trait]
 impl TransportFactory for ProxyTransportFactory {
-    async fn create_transport(&self) -> Result<crate::transport::Link, anyhow::Error> {
+    async fn create_transport(&self) -> Result<crate::transport::Link, TransportError> {
         let uri: http::Uri = WHATSAPP_WEB_WS_URL.parse()?;
         let host = uri.host().unwrap_or("web.whatsapp.com").to_owned();
         let port = uri.port_u16().unwrap_or(443);
         let stream = tokio::time::timeout(CONNECT_TIMEOUT, self.proxy.connect(&host, port))
             .await
-            .map_err(|_| anyhow::anyhow!("The proxy {} did not answer", self.proxy.redacted()))?
-            .map_err(|error| anyhow::anyhow!("Proxy {}: {error}", self.proxy.redacted()))?;
+            .map_err(|_| {
+                TransportError::from(format!(
+                    "The proxy {} did not answer",
+                    self.proxy.redacted()
+                ))
+            })?
+            .map_err(|error| {
+                TransportError::from(format!("Proxy {}: {error}", self.proxy.redacted()))
+            })?;
         crate::transport::websocket(&self.connector, uri, &host, stream, "through the proxy").await
     }
 }
