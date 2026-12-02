@@ -2,6 +2,54 @@
 
 use std::borrow::Cow;
 
+use whatsapp_rust::StatsSnapshot;
+
+/// A fixed-line summary of the SDK's own session counters.
+///
+/// Every value is a count or an elapsed interval; the summary carries no ids,
+/// names, addresses or payload bytes, so it can ship in a bug report's log.
+pub fn stats_summary(stats: &StatsSnapshot) -> String {
+    let now_ms = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(0);
+    stats_summary_at(stats, now_ms)
+}
+
+/// [`stats_summary`] against a caller-supplied clock, so a test can state the
+/// age it expects.
+fn stats_summary_at(stats: &StatsSnapshot, now_ms: u64) -> String {
+    let age = if stats.last_data_received_ms == 0 {
+        // Zero means before the first receive, and the SDK also zeroes it when
+        // a connection ends, so the snapshot cannot say which.
+        "unknown on this connection".to_owned()
+    } else {
+        let seconds = now_ms.saturating_sub(stats.last_data_received_ms) / 1_000;
+        format!("{seconds} s ago")
+    };
+    format!(
+        "SDK stats: frames {} sent / {} received, bytes {} sent / {} received, \
+         messages {} sent / {} received, events dropped {}, unkeyed {} total \
+         (no bundle {}, session setup {}, rejected {}, fetch failed {}, encrypt {}), \
+         reconnects {}, reconnect errors {}, resends throttled {}, \
+         duplicates suppressed {}, last data received {age}",
+        stats.frames_sent,
+        stats.frames_received,
+        stats.bytes_sent,
+        stats.bytes_received,
+        stats.messages_sent,
+        stats.messages_received,
+        stats.events_dropped,
+        stats.devices_unkeyed_total(),
+        stats.devices_unkeyed_no_bundle,
+        stats.devices_unkeyed_session_setup,
+        stats.devices_unkeyed_rejected,
+        stats.devices_unkeyed_fetch_failed,
+        stats.devices_unkeyed_encrypt,
+        stats.reconnects,
+        stats.reconnect_errors,
+        stats.resends_throttled,
+        stats.messages_suppressed_duplicate,
+    )
+}
+
 /// Protocol errors can embed JIDs, nodes, credentials and message contents.
 /// Record only recognized failure categories, including in verbose logs.
 ///
@@ -653,5 +701,45 @@ mod tests {
                 "protocol diagnostic (private details omitted)"
             );
         }
+    }
+
+    #[test]
+    fn sdk_stats_are_counts_only_and_state_the_age_of_the_last_data() {
+        let mut stats = StatsSnapshot::default();
+        stats.frames_sent = 120;
+        stats.frames_received = 340;
+        stats.bytes_sent = 4_096;
+        stats.bytes_received = 8_192;
+        stats.messages_sent = 7;
+        stats.messages_received = 11;
+        stats.events_dropped = 2;
+        stats.devices_unkeyed_no_bundle = 1;
+        stats.devices_unkeyed_session_setup = 2;
+        stats.devices_unkeyed_rejected = 3;
+        stats.devices_unkeyed_fetch_failed = 4;
+        stats.devices_unkeyed_encrypt = 5;
+        stats.reconnects = 6;
+        stats.reconnect_errors = 1;
+        stats.resends_throttled = 8;
+        stats.messages_suppressed_duplicate = 9;
+        stats.last_data_received_ms = 1_700_000_000_000;
+        assert_eq!(
+            stats_summary_at(&stats, 1_700_000_007_000),
+            "SDK stats: frames 120 sent / 340 received, bytes 4096 sent / 8192 received, \
+             messages 7 sent / 11 received, events dropped 2, unkeyed 15 total \
+             (no bundle 1, session setup 2, rejected 3, fetch failed 4, encrypt 5), \
+             reconnects 6, reconnect errors 1, resends throttled 8, \
+             duplicates suppressed 9, last data received 7 s ago"
+        );
+        // A clock that went backwards reports no age rather than a huge one.
+        assert!(stats_summary_at(&stats, 0).ends_with("last data received 0 s ago"));
+    }
+
+    #[test]
+    fn sdk_stats_say_when_no_data_has_arrived_yet() {
+        let stats = StatsSnapshot::default();
+        let summary = stats_summary_at(&stats, 1_700_000_000_000);
+        assert!(summary.ends_with("last data received unknown on this connection"));
+        assert!(!summary.contains("123"), "{summary}");
     }
 }

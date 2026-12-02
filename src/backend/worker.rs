@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot};
-use whatsapp_rust::download::MediaType;
+use whatsapp_rust::download::{DownloadLimits, MediaType};
 use whatsapp_rust::features::PresencePolicy;
 use whatsapp_rust::features::message_edit::{
     SecretEncKind, decrypt_secret_encrypted_with_fallback, extract_envelope,
@@ -301,6 +301,22 @@ fn attachment_is_too_large(size: Option<u64>) -> bool {
     size.is_some_and(|size| size > ATTACHMENT_DOWNLOAD_LIMIT)
 }
 
+/// The media layer's own budget for one download: the plaintext limit the
+/// reader asked for, with room for the encryption padding and MAC on the wire.
+fn download_limits(limit: u64) -> DownloadLimits {
+    DownloadLimits::new(limit.saturating_add(64), limit)
+}
+
+/// The error a failed download reports. The SDK's budget and our own writer
+/// refuse the same limit, so both read as the reader's message.
+fn download_error(error: String) -> String {
+    if error.contains(ATTACHMENT_LIMIT_ERROR) || error.contains("byte budget exceeded") {
+        ATTACHMENT_LIMIT_ERROR.to_owned()
+    } else {
+        error
+    }
+}
+
 /// Streams a verified attachment to disk without accepting more than `limit`
 /// bytes: 64 MiB for automatic downloads, unlimited for one the reader asked
 /// for.
@@ -339,7 +355,7 @@ async fn fetch_attachment(
         .download_to_writer(
             downloadable,
             LimitedWriter::new(file, limit, progress.zip(downloadable.file_length())),
-            Default::default(),
+            download_limits(limit),
         )
         .await;
     match result {
@@ -350,14 +366,7 @@ async fn fetch_attachment(
             // published.
             publish_download(&temporary, &target, keep_others && target == path, cache).await
         }
-        Err(error) => {
-            let error = error.to_string();
-            if error.contains(ATTACHMENT_LIMIT_ERROR) {
-                Err(ATTACHMENT_LIMIT_ERROR.to_owned())
-            } else {
-                Err(error)
-            }
-        }
+        Err(error) => Err(download_error(error.to_string())),
     }
 }
 
@@ -1043,6 +1052,9 @@ pub async fn run(
         archive,
         client: None,
         handle: None,
+        decrypted_payload_lease: None,
+        decrypted_payloads: DecryptedPayloads::default(),
+        pending_push_name: None,
         call: None,
         phone_only_calls: Vec::new(),
         call_devices: crate::calls::DeviceList::default(),
@@ -1336,6 +1348,8 @@ impl Worker {
                 online,
                 succeeded,
             } => self.presence_sent(generation, online, succeeded),
+            RuntimeEvent::PushNameSyncPending { name } => self.push_name_sync_pending(name),
+            RuntimeEvent::PushNameSynced { name } => self.push_name_synced_from_sync(&name),
         }
     }
 }
@@ -1380,6 +1394,10 @@ enum RuntimeEvent {
     FavoriteChatsRead { generation: u64, complete: bool },
     /// The one-time read of the phone's link preview setting finished.
     LinkPreviewsRead { generation: u64, complete: bool },
+    /// A display name was changed here, but its app-state sync is still owed.
+    PushNameSyncPending { name: String },
+    /// The owed app-state sync of a display name completed.
+    PushNameSynced { name: String },
 }
 
 /// Renames an archive whose key is gone, with its SQLite side files, and
@@ -1634,6 +1652,73 @@ enum AwaitingAck {
     Timer(disappearing::TimerAck),
 }
 
+/// How many decrypted payloads the buffer holds at most.
+const DECRYPTED_PAYLOAD_ENTRIES: usize = 64;
+/// How many decrypted payload bytes the buffer holds at most.
+const DECRYPTED_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
+
+/// The plaintext of live messages exactly as the library decrypted it, held
+/// until the message decoder classifies the same id.
+///
+/// The archive keeps a message's raw protobuf because attachment keys live in
+/// it. Re-encoding the decoded message loses every field this build's
+/// protobuf does not know, so the exact payload is the only faithful copy.
+/// Bounded by count and bytes; the oldest entry goes first, and a payload
+/// larger than the whole budget is not kept at all.
+#[derive(Default)]
+struct DecryptedPayloads {
+    entries: VecDeque<(String, Vec<u8>)>,
+    bytes: usize,
+}
+
+impl DecryptedPayloads {
+    /// Keeps `payload` for `id`, dropping the oldest entries that no longer fit.
+    fn push(&mut self, id: &str, payload: Vec<u8>) {
+        // A repeated delivery replaces the older copy instead of holding two.
+        if let Some(index) = self.entries.iter().position(|(key, _)| key == id)
+            && let Some((_, old)) = self.entries.remove(index)
+        {
+            self.bytes -= old.len();
+        }
+        if payload.len() > DECRYPTED_PAYLOAD_BYTES {
+            return;
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= DECRYPTED_PAYLOAD_ENTRIES
+                || self.bytes + payload.len() > DECRYPTED_PAYLOAD_BYTES)
+        {
+            if let Some((_, old)) = self.entries.pop_front() {
+                self.bytes -= old.len();
+            }
+        }
+        self.bytes += payload.len();
+        self.entries.push_back((id.to_owned(), payload));
+    }
+
+    /// Takes the payload for `id`; a payload is handed to one message only.
+    fn take(&mut self, id: &str) -> Option<Vec<u8>> {
+        let index = self.entries.iter().position(|(key, _)| key == id)?;
+        let (_, payload) = self.entries.remove(index)?;
+        self.bytes -= payload.len();
+        Some(payload)
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
 struct Worker {
     /// Cached files whose removal waits for the open archive batch to
     /// commit: should it roll back, their messages still point at them.
@@ -1714,6 +1799,12 @@ struct Worker {
     archive: Archive,
     client: Option<Arc<Client>>,
     handle: Option<BotHandle>,
+    /// Keeps `Event::DecryptedPayload` flowing while this worker is linked.
+    decrypted_payload_lease: Option<whatsapp_rust::DecryptedPayloadLease>,
+    /// Live plaintext awaiting the message that decodes from it.
+    decrypted_payloads: DecryptedPayloads,
+    /// A display name whose app-state sync is still owed.
+    pending_push_name: Option<String>,
     wa_sender: mpsc::UnboundedSender<RuntimeEvent>,
     me_pn: Option<String>,
     me_lid: Option<String>,
@@ -2769,6 +2860,93 @@ async fn auto_reply_draft(
             draft.audio_summary = summary;
             Ok(draft)
         }
+    }
+}
+
+/// A shutdown report reduced to fixed labels and counts.
+///
+/// The report carries a `StoreError` and the run's terminal details, which can
+/// name files or quote the server. Only these facts reach the log.
+#[derive(Debug, PartialEq, Eq)]
+struct ShutdownFacts {
+    clean: bool,
+    run: &'static str,
+    timed_out: Vec<&'static str>,
+    device_error: bool,
+    failed_secret_batches: u64,
+}
+
+impl ShutdownFacts {
+    fn of(report: &whatsapp_rust::BotShutdownReport) -> Self {
+        let mut timed_out = Vec::new();
+        for (name, outcome) in [
+            ("inbound", report.shutdown.inbound),
+            ("outbound", report.shutdown.outbound),
+            ("signal settle", report.shutdown.signal_settle),
+        ] {
+            if outcome == whatsapp_rust::DrainOutcome::TimedOut {
+                timed_out.push(name);
+            }
+        }
+        Self {
+            clean: report.is_clean(),
+            run: run_outcome_label(&report.run),
+            timed_out,
+            device_error: report.shutdown.device.is_err(),
+            failed_secret_batches: report.shutdown.message_secrets.failed_batches,
+        }
+    }
+
+    fn summary(&self) -> String {
+        let timed_out = if self.timed_out.is_empty() {
+            "none".to_owned()
+        } else {
+            self.timed_out.join(", ")
+        };
+        format!(
+            "WhatsApp shutdown {}: run {}, drains timed out: {timed_out}, \
+             device flush failed: {}, failed secret batches: {}",
+            if self.clean { "clean" } else { "incomplete" },
+            self.run,
+            self.device_error,
+            self.failed_secret_batches,
+        )
+    }
+}
+
+/// What the supervisor observed when the run ended, in fixed words.
+fn run_outcome_label(outcome: &whatsapp_rust::BotRunOutcome) -> &'static str {
+    use whatsapp_rust::{BotRunOutcome, RunCompletionReason};
+    match outcome {
+        BotRunOutcome::Completed(reason) => match reason {
+            RunCompletionReason::ShutdownRequested => "completed: shutdown requested",
+            RunCompletionReason::AutoReconnectDisabled { .. } => {
+                "completed: auto reconnect disabled"
+            }
+            RunCompletionReason::Stopped => "completed: stopped",
+            RunCompletionReason::AlreadyRunning => "completed: already running",
+            _ => "completed: other reason",
+        },
+        BotRunOutcome::AbortRequested => "abort requested",
+        BotRunOutcome::Unobserved => "unobserved",
+        _ => "other outcome",
+    }
+}
+
+/// The deregistration outcome in fixed words; the error inside `Failed` and
+/// the cause inside `MissingIdentity` stay out of the log.
+fn deregistration_label(outcome: &whatsapp_rust::DeregistrationOutcome) -> &'static str {
+    use whatsapp_rust::{DeregistrationOutcome, DeregistrationSkipReason};
+    match outcome {
+        DeregistrationOutcome::Confirmed => "confirmed",
+        DeregistrationOutcome::Failed { .. } => "failed",
+        DeregistrationOutcome::NotAttempted(reason) => match reason {
+            DeregistrationSkipReason::MobilePrimary => "not attempted (primary account)",
+            DeregistrationSkipReason::Offline => "not attempted (offline)",
+            DeregistrationSkipReason::MissingIdentity { .. } => "not attempted (no identity)",
+            _ => "not attempted (other)",
+        },
+        _ => "unreported",
     }
 }
 
@@ -4654,6 +4832,10 @@ impl Worker {
             .await;
         match bot {
             Ok(bot) => {
+                // Taken before the run loop starts, so the first decrypted
+                // payload is already forwarded to this worker.
+                let client = bot.client();
+                self.decrypted_payload_lease = Some(client.acquire_decrypted_payload_forwarding());
                 let handle = bot.spawn();
                 self.client = Some(handle.client());
                 self.handle = Some(handle);
@@ -4772,6 +4954,76 @@ impl Worker {
         } else {
             self.announce_presence(self.online_wanted);
         }
+    }
+
+    /// Keeps a name whose app-state sync is still owed, so the next connection
+    /// can finish it. The name is only kept while the client still carries it:
+    /// a newer name set here while this answer was in flight supersedes it.
+    fn push_name_sync_pending(&mut self, name: String) {
+        if let Some(client) = &self.client
+            && client.push_name() != name
+        {
+            log::debug!("a push-name sync answer was superseded");
+            return;
+        }
+        log::debug!("the push-name sync is owed to the next connection");
+        self.pending_push_name = Some(name);
+    }
+
+    /// The owed app-state sync completed, so the next connection has nothing
+    /// left to retry.
+    fn push_name_synced_from_sync(&mut self, name: &str) {
+        if self.pending_push_name.as_deref() == Some(name) {
+            log::debug!("the owed push-name sync completed");
+            self.pending_push_name = None;
+        }
+    }
+
+    /// The server confirmed a display name. One that differs from the owed
+    /// name came from another device and supersedes it.
+    fn self_push_name_changed(&mut self, name: &str) {
+        if self
+            .pending_push_name
+            .as_deref()
+            .is_some_and(|owed| owed != name)
+        {
+            log::debug!("the owed push-name sync was superseded elsewhere");
+            self.pending_push_name = None;
+        }
+    }
+
+    /// Takes the owed name for a retry on this connection, when the client
+    /// still carries it. A name that changed in the meantime is dropped.
+    fn take_push_name_to_sync(&mut self) -> Option<(Arc<Client>, String)> {
+        let name = self.pending_push_name.clone()?;
+        let client = self.client.clone()?;
+        if client.push_name() != name {
+            log::debug!("the owed push-name sync was superseded");
+            self.pending_push_name = None;
+            return None;
+        }
+        Some((client, name))
+    }
+
+    /// Finishes a display-name sync left owed by an earlier connection. A
+    /// failure keeps the name for the next connection.
+    fn retry_pending_push_name(&mut self) {
+        let Some((client, name)) = self.take_push_name_to_sync() else {
+            return;
+        };
+        let sender = self.wa_sender.clone();
+        tokio::spawn(async move {
+            match client.profile().sync_push_name(&name).await {
+                Ok(()) => {
+                    let _ = sender.send(RuntimeEvent::PushNameSynced { name });
+                }
+                Err(_) => {
+                    log::debug!(
+                        "the owed push-name sync did not complete; retrying on the next connection"
+                    );
+                }
+            }
+        });
     }
 
     fn refresh_legacy_preferences(&mut self) {
@@ -4930,6 +5182,9 @@ impl Worker {
     async fn stop_bot(&mut self) {
         self.blocklist.invalidate();
         self.client = None;
+        // The plaintext window ends with the connection that was filling it.
+        self.decrypted_payload_lease = None;
+        self.decrypted_payloads.clear();
         // A batch still going belongs to the session that was sending it, and
         // every send is its own task: one can report its tick after this
         // returns, up to the shutdown timeout. With the queue dropped the ack
@@ -4941,12 +5196,20 @@ impl Worker {
         self.clear_timer_saving();
         self.awaiting_ack.clear();
         self.early_acks.clear();
-        if let Some(handle) = self.handle.take()
-            && tokio::time::timeout(Duration::from_secs(5), handle.shutdown())
-                .await
-                .is_err()
-        {
-            log::warn!("the WhatsApp connection did not stop in time");
+        if let Some(handle) = self.handle.take() {
+            match tokio::time::timeout(Duration::from_secs(5), handle.shutdown()).await {
+                Ok(report) => {
+                    let facts = ShutdownFacts::of(&report);
+                    // `into_result` owns the report's error; the log gets only
+                    // the fixed summary built from it.
+                    if report.into_result().is_ok() {
+                        log::info!(target: "zapwell::diagnostics", "{}", facts.summary());
+                    } else {
+                        log::warn!(target: "zapwell::diagnostics", "{}", facts.summary());
+                    }
+                }
+                Err(_) => log::warn!("the WhatsApp connection did not stop in time"),
+            }
         }
     }
 
@@ -5621,12 +5884,20 @@ impl Worker {
                 self.set_status(LinkStatus::Connecting);
             }
             E::Connected(_) => {
+                if let Some(client) = &self.client {
+                    log::info!(
+                        target: "zapwell::diagnostics",
+                        "{}",
+                        crate::diagnostics::stats_summary(&client.stats())
+                    );
+                }
                 let (pn, lid, name) = match &self.client {
                     Some(client) => (client.pn(), client.lid(), Some(client.push_name())),
                     None => (None, None, None),
                 };
                 self.remember_identity(pn, lid, name);
                 self.set_status(LinkStatus::Connected);
+                self.retry_pending_push_name();
                 self.fetch_blocklist();
                 self.retry_message_removals();
                 // A new connection may reach a phone that was away before.
@@ -5718,6 +5989,13 @@ impl Worker {
                 }
             }
             E::Disconnected(disconnected) => {
+                if let Some(client) = &self.client {
+                    log::info!(
+                        target: "zapwell::diagnostics",
+                        "{}",
+                        crate::diagnostics::stats_summary(&client.stats())
+                    );
+                }
                 if matches!(self.status, LinkStatus::Connected | LinkStatus::Connecting) {
                     self.set_status(LinkStatus::Disconnected {
                         reason: disconnected.reason.to_string(),
@@ -5753,6 +6031,12 @@ impl Worker {
                 self.set_status(LinkStatus::Failed(
                     "WhatsApp rejected this version of ZapWell. Update the app".to_owned(),
                 ));
+            }
+            E::DecryptedPayload(payload) => {
+                // The exact plaintext, kept for the message that decodes from
+                // it. Nothing about it is logged.
+                self.decrypted_payloads
+                    .push(payload.info.id.as_str(), payload.payload.to_vec());
             }
             E::Messages(batch) => {
                 for inbound in batch.messages.iter() {
@@ -6093,6 +6377,7 @@ impl Worker {
             E::SelfPushNameUpdated(update) => {
                 self.me_name = Some(update.new_name.clone());
                 let _ = self.archive.set_meta("me_name", &update.new_name);
+                self.self_push_name_changed(&update.new_name);
                 self.emit(self.me_event());
                 self.push_name_synced();
             }
@@ -6110,17 +6395,24 @@ impl Worker {
             ));
             return;
         };
+        // A name set now supersedes one whose sync was still owed.
+        if name.is_some() {
+            self.pending_push_name = None;
+        }
         let commands = self.commands.clone();
         let events = self.events.clone();
         let waker = self.waker.clone();
+        let wa_sender = self.wa_sender.clone();
         tokio::spawn(async move {
             let profile = client.profile();
             let mut saved_name = None;
             if let Some(name) = name {
                 match profile.set_push_name(&name).await {
                     Ok(outcome) => {
-                        if let whatsapp_rust::PushNameOutcome::SyncPending { source } = outcome {
-                            log::warn!("name changed, but not yet synced to the phone: {source}");
+                        if let whatsapp_rust::PushNameOutcome::SyncPending { .. } = outcome {
+                            log::debug!("the name changed, but its app-state sync is owed");
+                            let _ = wa_sender
+                                .send(RuntimeEvent::PushNameSyncPending { name: name.clone() });
                         }
                         saved_name = Some(name);
                     }
@@ -6185,6 +6477,16 @@ impl Worker {
         if let Some(client) = self.client.clone() {
             match tokio::time::timeout(Duration::from_secs(15), client.logout()).await {
                 Ok(report) => {
+                    log::info!(
+                        target: "zapwell::diagnostics",
+                        "account removal: local shutdown {}, deregistration {}",
+                        if report.shutdown.is_clean() {
+                            "clean"
+                        } else {
+                            "incomplete"
+                        },
+                        deregistration_label(&report.deregistration),
+                    );
                     if !matches!(
                         report.deregistration,
                         whatsapp_rust::DeregistrationOutcome::Confirmed
@@ -6775,6 +7077,11 @@ impl Worker {
     }
 
     fn ingest(&mut self, message: &Arc<wa::Message>, info: &MessageInfo) {
+        // The library hands over the plaintext of this same id before it
+        // decodes it. Taken at the top so a message filed through another
+        // branch above (an edit, a reaction, a protocol update) does not keep
+        // its bytes in the buffer.
+        let exact = self.decrypted_payloads.take(info.id.as_str());
         self.learn_source(&info.source);
         if info.source.chat.is_status_broadcast() {
             return;
@@ -7025,13 +7332,11 @@ impl Worker {
                 Err(_) => false,
             };
         let id = row.id.clone();
-        self.archive_list_message(
-            list,
-            row,
-            Some(message.encode_to_vec()),
-            push_name.as_deref(),
-            poll_baseline,
-        );
+        // The exact plaintext when the library forwarded it, and the
+        // re-encoded message otherwise (a message composed here, or one whose
+        // payload the buffer already let go).
+        let raw = exact.unwrap_or_else(|| message.encode_to_vec());
+        self.archive_list_message(list, row, Some(raw), push_name.as_deref(), poll_baseline);
         if sent_elsewhere {
             self.settle_early_receipts(&chat, &id);
         }
@@ -18160,6 +18465,172 @@ mod tests {
     }
 
     #[test]
+    fn the_media_layer_budget_leaves_room_for_encryption() {
+        assert_eq!(download_limits(1024), DownloadLimits::new(1088, 1024));
+        assert_eq!(
+            download_limits(ATTACHMENT_DOWNLOAD_LIMIT),
+            DownloadLimits::new(ATTACHMENT_DOWNLOAD_LIMIT + 64, ATTACHMENT_DOWNLOAD_LIMIT)
+        );
+        // A manual download has no limit left to add to.
+        assert_eq!(
+            download_limits(u64::MAX),
+            DownloadLimits::new(u64::MAX, u64::MAX)
+        );
+    }
+
+    #[test]
+    fn a_media_budget_refusal_reads_as_the_reader_limit() {
+        assert_eq!(
+            download_error("media Wire byte budget exceeded (67108864 bytes)".to_owned()),
+            ATTACHMENT_LIMIT_ERROR
+        );
+        assert_eq!(
+            download_error(ATTACHMENT_LIMIT_ERROR.to_owned()),
+            ATTACHMENT_LIMIT_ERROR
+        );
+        let other = "connection reset by peer".to_owned();
+        assert_eq!(download_error(other.clone()), other);
+    }
+
+    #[test]
+    fn shutdown_facts_name_only_fixed_observations() {
+        let incomplete = ShutdownFacts {
+            clean: false,
+            run: "abort requested",
+            timed_out: vec!["outbound", "signal settle"],
+            device_error: true,
+            failed_secret_batches: 2,
+        };
+        assert_eq!(
+            incomplete.summary(),
+            "WhatsApp shutdown incomplete: run abort requested, drains timed out: \
+             outbound, signal settle, device flush failed: true, failed secret batches: 2"
+        );
+        let clean = ShutdownFacts {
+            clean: true,
+            run: run_outcome_label(&whatsapp_rust::BotRunOutcome::Completed(
+                whatsapp_rust::RunCompletionReason::ShutdownRequested,
+            )),
+            timed_out: Vec::new(),
+            device_error: false,
+            failed_secret_batches: 0,
+        };
+        assert_eq!(
+            clean.summary(),
+            "WhatsApp shutdown clean: run completed: shutdown requested, drains timed out: \
+             none, device flush failed: false, failed secret batches: 0"
+        );
+        assert_eq!(
+            deregistration_label(&whatsapp_rust::DeregistrationOutcome::Confirmed),
+            "confirmed"
+        );
+        assert_eq!(
+            deregistration_label(&whatsapp_rust::DeregistrationOutcome::NotAttempted(
+                whatsapp_rust::DeregistrationSkipReason::Offline
+            )),
+            "not attempted (offline)"
+        );
+    }
+
+    #[test]
+    fn the_decrypted_payload_buffer_evicts_by_count_and_takes_each_payload_once() {
+        let mut buffer = DecryptedPayloads::default();
+        for n in 0..DECRYPTED_PAYLOAD_ENTRIES {
+            buffer.push(&format!("{n}"), vec![n as u8]);
+        }
+        assert_eq!(buffer.len(), DECRYPTED_PAYLOAD_ENTRIES);
+        assert_eq!(buffer.bytes(), DECRYPTED_PAYLOAD_ENTRIES);
+        buffer.push("newest", vec![0xff]);
+        assert_eq!(buffer.len(), DECRYPTED_PAYLOAD_ENTRIES);
+        assert_eq!(buffer.take("0"), None, "the oldest goes first");
+        assert_eq!(buffer.take("newest"), Some(vec![0xff]));
+        assert_eq!(buffer.take("newest"), None, "a payload is taken once");
+        assert_eq!(
+            buffer.take(&format!("{}", DECRYPTED_PAYLOAD_ENTRIES - 1)),
+            Some(vec![(DECRYPTED_PAYLOAD_ENTRIES - 1) as u8])
+        );
+    }
+
+    #[test]
+    fn the_decrypted_payload_buffer_evicts_by_bytes_and_refuses_a_whole_budget() {
+        let mut buffer = DecryptedPayloads::default();
+        let half = DECRYPTED_PAYLOAD_BYTES / 2;
+        buffer.push("a", vec![1; half]);
+        buffer.push("b", vec![2; half]);
+        assert_eq!(buffer.bytes(), DECRYPTED_PAYLOAD_BYTES);
+        buffer.push("c", vec![3]);
+        assert_eq!(buffer.take("a"), None, "the oldest bytes go first");
+        assert_eq!(buffer.bytes(), half + 1);
+        buffer.push("huge", vec![4; DECRYPTED_PAYLOAD_BYTES + 1]);
+        assert_eq!(
+            buffer.take("huge"),
+            None,
+            "a payload over the whole budget is not kept"
+        );
+        assert_eq!(buffer.take("b"), Some(vec![2; half]));
+        assert_eq!(buffer.take("c"), Some(vec![3]));
+        assert_eq!(buffer.bytes(), 0);
+        // A repeated id replaces its older copy instead of holding two.
+        buffer.push("repeat", vec![5]);
+        buffer.push("repeat", vec![6]);
+        assert_eq!(buffer.len(), 1);
+        assert_eq!(buffer.take("repeat"), Some(vec![6]));
+        buffer.clear();
+        assert_eq!(buffer.len(), 0);
+        assert_eq!(buffer.bytes(), 0);
+    }
+
+    #[test]
+    fn a_live_message_stores_the_exact_decrypted_payload() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (mut worker, _events, _inbox, _wa) = super::receipt_tests::worker();
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("exact payload".into());
+        let message = Arc::new(proto);
+        let info = MessageInfo {
+            id: "exact-raw".into(),
+            source: MessageSource {
+                chat: PEER.parse().unwrap(),
+                sender: PEER.parse().unwrap(),
+                ..Default::default()
+            },
+            timestamp: whatsapp_rust::wacore::time::from_secs(crate::util::now()).unwrap(),
+            ..Default::default()
+        };
+        // Bytes this build's decoder would never produce, standing in for a
+        // field it does not know.
+        let exact = vec![0x0a, 0x03, b'h', b'i', b'!', 0xf8, 0x06, 0x01];
+        worker.decrypted_payloads.push("exact-raw", exact.clone());
+        worker.ingest(&message, &info);
+        assert_eq!(worker.archive.raw(PEER, "exact-raw").unwrap(), Some(exact));
+        assert_eq!(worker.decrypted_payloads.len(), 0);
+    }
+
+    #[test]
+    fn a_live_message_without_a_forwarded_payload_is_re_encoded() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (mut worker, _events, _inbox, _wa) = super::receipt_tests::worker();
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("fallback".into());
+        let message = Arc::new(proto);
+        let info = MessageInfo {
+            id: "reencoded".into(),
+            source: MessageSource {
+                chat: PEER.parse().unwrap(),
+                sender: PEER.parse().unwrap(),
+                ..Default::default()
+            },
+            timestamp: whatsapp_rust::wacore::time::from_secs(crate::util::now()).unwrap(),
+            ..Default::default()
+        };
+        worker.ingest(&message, &info);
+        assert_eq!(
+            worker.archive.raw(PEER, "reencoded").unwrap(),
+            Some(message.encode_to_vec())
+        );
+    }
+
+    #[test]
     fn attachment_staging_files_are_hidden_and_exclusive() {
         let directory = std::env::temp_dir().join(format!(
             "zapwell-attachment-staging-{}",
@@ -19937,6 +20408,68 @@ mod tests {
             "push-name sync reannounces after an overlapping presence request"
         );
         assert!(!worker.presence_refresh_pending);
+    }
+
+    #[test]
+    fn a_pending_push_name_survives_until_it_is_synced_or_superseded() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        // No connection: the answer is kept for the next one.
+        worker.push_name_sync_pending("First".to_owned());
+        assert_eq!(worker.pending_push_name.as_deref(), Some("First"));
+        // The server echoing the same name keeps the owed sync.
+        worker.self_push_name_changed("First");
+        assert_eq!(worker.pending_push_name.as_deref(), Some("First"));
+        // Finishing the sync clears the retry.
+        worker.push_name_synced_from_sync("First");
+        assert_eq!(worker.pending_push_name, None);
+        // A different name from elsewhere supersedes the owed one.
+        worker.push_name_sync_pending("Second".to_owned());
+        worker.self_push_name_changed("Third");
+        assert_eq!(worker.pending_push_name, None);
+        // A sync that names something else leaves the current retry alone.
+        worker.push_name_sync_pending("Fourth".to_owned());
+        worker.push_name_synced_from_sync("Fifth");
+        assert_eq!(worker.pending_push_name.as_deref(), Some("Fourth"));
+    }
+
+    #[tokio::test]
+    async fn a_push_name_answer_is_ignored_after_a_newer_name_is_set() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let directory = tempfile::tempdir().unwrap();
+        let store = whatsapp_rust::store::SqliteStore::open(
+            directory.path().join("session.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let bot = Bot::builder().with_backend(store).build().await.unwrap();
+        let client = bot.client();
+        client
+            .persistence_manager()
+            .process_command(whatsapp_rust::store::commands::DeviceCommand::SetPushName(
+                "Newer".to_owned(),
+            ))
+            .await;
+        worker.client = Some(client);
+        // The answer for an older name arrives after the newer one was set.
+        worker.push_name_sync_pending("Older".to_owned());
+        assert_eq!(worker.pending_push_name, None);
+        // The answer for the name the client carries is kept.
+        worker.push_name_sync_pending("Newer".to_owned());
+        assert_eq!(worker.pending_push_name.as_deref(), Some("Newer"));
+        // The connection retry takes the name only while the client carries it.
+        let (_, name) = worker.take_push_name_to_sync().expect("an owed sync");
+        assert_eq!(name, "Newer");
+        assert_eq!(
+            worker.pending_push_name.as_deref(),
+            Some("Newer"),
+            "the name stays owed until the sync reports success"
+        );
+        worker.pending_push_name = Some("Older".to_owned());
+        assert!(worker.take_push_name_to_sync().is_none());
+        assert_eq!(
+            worker.pending_push_name, None,
+            "a superseded name is dropped"
+        );
     }
 
     #[test]
@@ -22851,6 +23384,9 @@ mod receipt_tests {
             archive: Archive::in_memory().expect("archive"),
             client: None,
             handle: None,
+            decrypted_payload_lease: None,
+            decrypted_payloads: DecryptedPayloads::default(),
+            pending_push_name: None,
             call: None,
             phone_only_calls: Vec::new(),
             call_devices: crate::calls::DeviceList::default(),
