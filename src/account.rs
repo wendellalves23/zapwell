@@ -14,8 +14,8 @@ use crate::ai::auto_reply::AutoReplyGuard;
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
 use crate::model::{
-    AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, Message, PollDraft,
-    StickerPack,
+    AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, LabelSyncState, Message,
+    PollDraft, StickerPack,
 };
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::{AccountSettings, ChatAutoReplyRule};
@@ -136,6 +136,9 @@ pub struct Account {
     /// The chip the Calls page's history shows.
     pub call_filter: crate::model::CallFilter,
     pub labels: Vec<Label>,
+    /// How far this account's mirror of the phone's WhatsApp labels has been
+    /// verified.
+    pub label_sync: LabelSyncState,
     /// Starred messages, newest star first, and whether the left panel lists
     /// them instead of the chats.
     pub starred: Vec<crate::archive::Starred>,
@@ -271,6 +274,7 @@ impl Account {
             chat_filter,
             call_filter,
             labels: Vec::new(),
+            label_sync: LabelSyncState::Unknown,
             starred: Vec::new(),
             show_starred: false,
             stars: HashMap::new(),
@@ -422,5 +426,24 @@ fn resolve_wallpaper_path(dirs: &AccountDirs, settings: &mut AccountSettings) {
         .is_some_and(|path| !path.exists())
     {
         settings.wallpaper_image = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_account_starts_with_an_unknown_label_sync() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let dirs = crate::paths::AppDirs::under(directory.path()).as_account();
+        let (backend, _events) = Backend::detached();
+        let account = Account::new(
+            AccountId("1".to_owned()),
+            dirs,
+            AccountSettings::default(),
+            backend,
+        );
+        assert_eq!(account.label_sync, LabelSyncState::Unknown);
     }
 }

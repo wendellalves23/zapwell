@@ -667,11 +667,15 @@ pub enum Command {
     SetMuted(ChatId, Option<i64>),
     /// Locks or unlocks a chat (the locked folder).
     SetLocked(ChatId, bool),
-    /// Creates a label; the worker owns the clock for its id.
+    /// Creates a label; the worker owns the clock for its id. `sync` creates
+    /// it as a WhatsApp label, which leaves this computer.
     CreateLabel {
         name: String,
         color_hex: String,
+        sync: bool,
     },
+    /// Checks the phone's WhatsApp labels again.
+    RefreshLabels,
     /// Renames and recolours a label.
     UpdateLabel {
         id: String,
@@ -1567,8 +1571,12 @@ pub enum Event {
     },
     /// Full chat list, newest first.
     Chats(Vec<Chat>),
-    /// Every label in creation order. Chats carry the labels they wear.
+    /// Every label, the phone's WhatsApp labels first in its order and then
+    /// the local ones in creation order. Chats carry the labels they wear.
     Labels(Vec<crate::model::Label>),
+    /// How far this account's mirror of the phone's WhatsApp labels has been
+    /// verified.
+    LabelSync(crate::model::LabelSyncState),
     /// Unsent text stored for each chat, sent once at startup.
     Drafts(Vec<(ChatId, String)>),
     /// Every stored per-chat auto-reply rule, sent with the drafts so the

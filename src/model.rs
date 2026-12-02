@@ -115,8 +115,31 @@ impl ChatKind {
     }
 }
 
-/// A local chat label: a name, a colour, and nothing that leaves this computer.
-/// Not a WhatsApp Business label; ZapWell neither reads nor syncs those.
+/// The id prefix of a label that belongs to the phone's WhatsApp labels.
+/// The prefix is the mapping: no table joins a wire label to its local id.
+pub const WIRE_LABEL_PREFIX: &str = "wa:";
+
+/// What the phone says about one of its WhatsApp labels.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireLabel {
+    /// The id exactly as WhatsApp names it, without [`Label::id`]'s prefix.
+    pub wire_id: String,
+    /// WhatsApp's palette index, when the phone sent one.
+    pub color_index: Option<i32>,
+    /// The phone's position for this label.
+    pub order_index: Option<i32>,
+    pub active: bool,
+    pub immutable: bool,
+    /// When a muted label's mute ends, in Unix milliseconds.
+    pub muted_until_ms: Option<i64>,
+}
+
+/// A chat label: a local one that never leaves this computer, or a mirror of
+/// one of the phone's WhatsApp labels. Local labels stay in the archive's
+/// local tables; a WhatsApp label carries [`Label::wire`] and is only ever
+/// uploaded when the reader explicitly asks for it.
+///
+/// Not a WhatsApp Business label: ZapWell syncs the phone's chat labels.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {
     pub id: String,
@@ -124,6 +147,43 @@ pub struct Label {
     /// `#rrggbb`, lower case.
     pub color_hex: String,
     pub created_at: i64,
+    /// The phone's definition, when this label is one of its WhatsApp labels.
+    /// Local labels serialize exactly as before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire: Option<WireLabel>,
+}
+
+impl Label {
+    /// Whether this label belongs to the phone's WhatsApp labels.
+    pub fn is_whatsapp(&self) -> bool {
+        self.wire.is_some()
+    }
+
+    /// The phone's id, without [`WIRE_LABEL_PREFIX`], when this is a
+    /// WhatsApp label.
+    pub fn wire_id(&self) -> Option<&str> {
+        self.wire.as_ref().map(|wire| wire.wire_id.as_str())
+    }
+}
+
+/// How far this account's mirror of the phone's WhatsApp labels has been
+/// verified. Kept per account; the archive only remembers whether a view was
+/// ever applied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LabelSyncState {
+    /// No check has run yet.
+    #[default]
+    Unknown,
+    /// A view or rebuild is running.
+    Checking,
+    /// A snapshot landed but its terminal page has not committed; what is
+    /// mirrored is merged into, never deleted by, later partial views.
+    Partial,
+    /// The mirror matches a complete, verified collection.
+    Synced,
+    /// No verified baseline exists, or the last check failed. The mirror is
+    /// kept and a rebuild is retried while connected.
+    Unavailable,
 }
 
 /// Chat-list filter chosen from the chips under the search field.
@@ -3293,10 +3353,14 @@ pub enum Action {
         labels: Vec<String>,
     },
     /// Creates a label from the name and colour in the manager dialog.
+    /// `sync` creates it as a WhatsApp label instead of a local one.
     CreateLabel {
         name: String,
         color_hex: String,
+        sync: bool,
     },
+    /// Asks the worker to check the phone's WhatsApp labels again.
+    RefreshLabels,
     /// Renames and recolours a label.
     UpdateLabel {
         id: String,
@@ -3622,6 +3686,29 @@ mod storage_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A local label keeps the exact JSON shape it had before WhatsApp labels
+    /// existed; a wire label round-trips its phone fields.
+    #[test]
+    fn local_labels_serialize_without_a_wire_field() {
+        let local = super::Label {
+            id: "label-1".into(),
+            name: "Local".into(),
+            color_hex: "#112233".into(),
+            created_at: 4,
+            wire: None,
+        };
+        let json = serde_json::to_value(&local).expect("serialize");
+        assert!(json.get("wire").is_none());
+        assert_eq!(
+            serde_json::from_value::<super::Label>(json).expect("deserialize"),
+            local
+        );
+        assert_eq!(
+            super::LabelSyncState::default(),
+            super::LabelSyncState::Unknown
+        );
+    }
+
     /// Checks compatibility with older archived quotes that omitted a source chat.
     #[test]
     fn archived_quotes_without_a_source_chat_remain_readable() {

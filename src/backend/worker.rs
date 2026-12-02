@@ -56,6 +56,7 @@ mod group_admin;
 pub use group_history::HistoryRecovery;
 mod group_history;
 mod interactive;
+mod labels;
 mod link_preview;
 mod link_preview_setting;
 mod link_watch;
@@ -1136,6 +1137,7 @@ pub async fn run(
         stars_recovered,
         stars_recovering: false,
         downloads: HashSet::new(),
+        label_sync: labels::State::default(),
         read_sync: ReadSync::default(),
         favorite_chats: Default::default(),
         poll_decrypting: 0,
@@ -1275,6 +1277,7 @@ pub async fn run(
                 worker.pump_poll_votes();
                 worker.pump_poll_history();
                 worker.pump_channels();
+                worker.pump_labels();
                 worker.pump_prefetch();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
@@ -1360,6 +1363,21 @@ impl Worker {
             } => self.presence_sent(generation, online, succeeded),
             RuntimeEvent::PushNameSyncPending { name } => self.push_name_sync_pending(name),
             RuntimeEvent::PushNameSynced { name } => self.push_name_synced_from_sync(&name),
+            RuntimeEvent::LabelView {
+                session,
+                generation,
+                result,
+            } => self.labels_view_done(session, generation, result),
+            RuntimeEvent::LabelRebuilt {
+                session,
+                generation,
+                result,
+            } => self.labels_rebuild_done(session, generation, result),
+            RuntimeEvent::LabelWriteDone {
+                session,
+                id,
+                result,
+            } => self.labels_write_done(session, id, result),
         }
     }
 }
@@ -1408,6 +1426,24 @@ enum RuntimeEvent {
     PushNameSyncPending { name: String },
     /// The owed app-state sync of a display name completed.
     PushNameSynced { name: String },
+    /// A read of the phone's WhatsApp label view finished.
+    LabelView {
+        session: u64,
+        generation: u64,
+        result: Result<whatsapp_rust::ChatLabelsView, whatsapp_rust::AppStateError>,
+    },
+    /// A snapshot rebuild of the phone's WhatsApp labels finished.
+    LabelRebuilt {
+        session: u64,
+        generation: u64,
+        result: Result<whatsapp_rust::ChatLabelsRebuild, whatsapp_rust::AppStateError>,
+    },
+    /// One write to the phone's labels finished.
+    LabelWriteDone {
+        session: u64,
+        id: u64,
+        result: Result<(), whatsapp_rust::AppStateError>,
+    },
 }
 
 /// Renames an archive whose key is gone, with its SQLite side files, and
@@ -2000,6 +2036,8 @@ struct Worker {
     stars_recovering: bool,
     /// Active attachment downloads by chat, message id, and carousel card.
     downloads: HashSet<(ChatId, String, Option<usize>)>,
+    /// The phone's WhatsApp labels and the writes on their way to it.
+    label_sync: labels::State,
     /// Serial forward in flight. The next send waits for the running one.
     forward_queue: Option<ForwardQueue<ForwardJob>>,
     call: Option<calls::CallRuntime>,
@@ -3366,16 +3404,15 @@ impl Worker {
         }
     }
 
-    /// Every label in creation order, so the UI can draw tabs and menus.
+    /// Every label, the phone's WhatsApp labels first in its order and then
+    /// the local ones in creation order.
     fn emit_labels(&self) {
-        match self.archive.labels() {
-            Ok(labels) => self.emit(Event::Labels(labels)),
-            Err(error) => log::warn!("could not list labels: {error}"),
-        }
+        self.emit(Event::Labels(labels::all(&self.archive)));
     }
 
-    /// Creates a label. The app refuses a full set or a taken name first,
-    /// in the user's language; the archive checks again and says nothing.
+    /// Creates a local label. The app refuses a full set or a taken name
+    /// first, in the user's language; the archive checks again and says
+    /// nothing.
     fn create_label(&mut self, name: String, color_hex: String) {
         match self
             .archive
@@ -3436,7 +3473,7 @@ impl Worker {
             last.summary = self.pn_tokens(&last.summary);
             last.full = self.pn_tokens(&last.full);
         }
-        chat.labels = self.archive.chat_labels(&chat.id).unwrap_or_default();
+        chat.labels = self.archive.chat_label_ids(&chat.id).unwrap_or_default();
         if chat.is_group() && chat.unread > 0 {
             let ours: Vec<&str> = [self.me_pn.as_deref(), self.me_lid.as_deref()]
                 .into_iter()
@@ -3519,6 +3556,7 @@ impl Worker {
             if !status.is_connected() {
                 blocks_changed = self.blocklist.loading || self.blocklist.pending;
                 self.blocklist.invalidate();
+                self.labels_disconnected();
                 if matches!(status, LinkStatus::LoggedOut) {
                     blocks_changed |= self.blocklist.ids.take().is_some();
                 }
@@ -5934,6 +5972,7 @@ impl Worker {
                 };
                 self.remember_identity(pn, lid, name);
                 self.set_status(LinkStatus::Connected);
+                self.labels_connected();
                 self.retry_pending_push_name();
                 self.fetch_blocklist();
                 self.retry_message_removals();
@@ -6420,7 +6459,17 @@ impl Worker {
                 self.emit(self.me_event());
                 self.push_name_synced();
             }
-            E::OfflineSyncCompleted(_) => self.emit_chats(),
+            E::OfflineSyncCompleted(_) => {
+                self.emit_chats();
+                self.labels_offline_sync_completed();
+            }
+            E::AppStateSyncFailed(failed) => self.labels_app_state_sync_failed(failed),
+            E::LabelEditUpdate(update) => self.labels_edit_update(update),
+            E::LabelAssociationUpdate(update) => self.labels_association_update(update),
+            E::MessageLabelAssociationUpdate(update) => {
+                self.labels_ignore_message_association(update)
+            }
+            E::LabelSublistUpdate(update) => self.labels_ignore_sublist(update),
             E::ServerAck(ack) => self.server_ack(ack),
             _ => {}
         }
@@ -6554,6 +6603,7 @@ impl Worker {
                     self.reset_channel_state();
                     self.account_session = self.account_session.wrapping_add(1);
                     self.privacy_generation = self.privacy_generation.wrapping_add(1);
+                    self.labels_reset();
                     self.start_bot().await;
                     return;
                 }
@@ -6588,6 +6638,7 @@ impl Worker {
         // is being removed.
         self.account_session = self.account_session.wrapping_add(1);
         self.privacy_generation = self.privacy_generation.wrapping_add(1);
+        self.labels_reset();
         let dirs = self.dirs.clone();
         let empty = Archive::in_memory()
             .map_err(|error| format!("the archive could not be released: {error}"))?;
@@ -6620,6 +6671,7 @@ impl Worker {
             self.reset_channel_state();
             self.account_session = self.account_session.wrapping_add(1);
             self.privacy_generation = self.privacy_generation.wrapping_add(1);
+            self.labels_reset();
             self.start_bot().await;
             return;
         }
@@ -6687,6 +6739,7 @@ impl Worker {
         self.awaiting_ack.clear();
         self.early_acks.clear();
         self.account_session = self.account_session.wrapping_add(1);
+        self.labels_reset();
         self.group_pictures_sent.clear();
         self.me_pn = None;
         self.me_lid = None;
@@ -11492,7 +11545,17 @@ impl Worker {
                     .map_err(|error| error.to_string())
                 });
             }
-            Command::CreateLabel { name, color_hex } => self.create_label(name, color_hex),
+            Command::CreateLabel {
+                name,
+                color_hex,
+                sync,
+            } => self.create_label_sync(name, color_hex, sync),
+            Command::RefreshLabels => self.refresh_labels(),
+            Command::UpdateLabel {
+                id,
+                name,
+                color_hex,
+            } if Self::is_wire_label_id(&id) => self.update_wire_label(&id, &name, &color_hex),
             Command::UpdateLabel {
                 id,
                 name,
@@ -11502,17 +11565,13 @@ impl Worker {
                 Ok(false) => log::info!("label not updated: gone, empty, or taken"),
                 Err(error) => log::warn!("could not update label: {error}"),
             },
+            Command::DeleteLabel(id) if Self::is_wire_label_id(&id) => self.delete_wire_label(&id),
             Command::DeleteLabel(id) => match self.archive.delete_label(&id) {
                 Ok(true) => self.emit_labels(),
                 Ok(false) => {}
                 Err(error) => log::warn!("could not delete label: {error}"),
             },
-            Command::SetChatLabels { chat, labels } => {
-                if let Err(error) = self.archive.set_chat_labels(&chat, &labels) {
-                    log::warn!("could not assign labels: {error}");
-                }
-                self.emit_chat(&chat);
-            }
+            Command::SetChatLabels { chat, labels } => self.set_chat_labels(chat, labels),
             Command::SetLocked(chat, locked) => {
                 let _ = self.archive.set_locked(&chat, locked);
                 self.emit_chat(&chat);
@@ -11590,6 +11649,8 @@ impl Worker {
             Command::Relink => {
                 self.stop_bot().await;
                 self.reset_channel_state();
+                self.labels_reset();
+                self.account_session = self.account_session.wrapping_add(1);
                 self.start_bot().await;
             }
             Command::Shutdown => {}
@@ -17627,6 +17688,8 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    pub(crate) use receipt_tests::worker;
+
     #[test]
     fn only_chat_history_chunks_say_history_is_loading() {
         // INITIAL_BOOTSTRAP, FULL and RECENT are the history a new link waits for.
@@ -23529,7 +23592,7 @@ mod receipt_tests {
         assert!(worker.forward_queue.is_none());
     }
 
-    pub(super) fn worker() -> (
+    pub(crate) fn worker() -> (
         Worker,
         std::sync::mpsc::Receiver<Event>,
         mpsc::UnboundedReceiver<Command>,
@@ -23656,6 +23719,7 @@ mod receipt_tests {
             stars_recovered: true,
             stars_recovering: false,
             downloads: HashSet::new(),
+            label_sync: labels::State::default(),
             read_sync: ReadSync::default(),
             favorite_chats: Default::default(),
             poll_decrypting: 0,

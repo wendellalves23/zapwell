@@ -474,7 +474,11 @@ fn create(app: &mut App) {
         return;
     }
     let color_hex = app.label_color.clone();
-    app.actions.push(Action::CreateLabel { name, color_hex });
+    app.actions.push(Action::CreateLabel {
+        name,
+        color_hex,
+        sync: false,
+    });
 }
 
 /// The next preset colour after this one, so a click always changes something.
@@ -537,6 +541,7 @@ mod tests {
             name: name.to_owned(),
             color_hex: "#22c55e".to_owned(),
             created_at: 1,
+            wire: None,
         }
     }
 

@@ -25,7 +25,7 @@ pub use favorites::Favorite;
 mod labels;
 pub use labels::{
     DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT, WIRE_LABEL_COLORS, WIRE_LABEL_LIMIT, WaLabelChange,
-    WaLabelRow, WaLabelState, WaMembershipRow, wire_label_color,
+    WaLabelRow, WaMembershipRow, wire_label_color,
 };
 mod newsletter;
 pub use newsletter::{Backfill, ChannelPostState, ChannelReactionCount, CountsSource};

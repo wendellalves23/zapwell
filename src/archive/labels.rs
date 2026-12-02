@@ -86,7 +86,7 @@ pub fn wire_label_color(index: Option<i32>) -> &'static str {
 }
 
 /// One WhatsApp label as the phone defines it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WaLabelRow {
     pub wire_id: String,
     pub name: String,
@@ -126,7 +126,7 @@ impl Default for WaLabelRow {
 
 /// One chat's place on a WhatsApp label. `chat` is canonical for display;
 /// `jid` is exactly what the wire named, for a later removal.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct WaMembershipRow {
     pub label: String,
     pub chat: String,
@@ -134,18 +134,41 @@ pub struct WaMembershipRow {
     pub action_timestamp_ms: Option<i64>,
 }
 
-/// What the archive remembers about the last WhatsApp label import.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WaLabelState {
-    /// Whether a label view has ever been applied to this archive.
-    pub imported: bool,
-    /// When the newest import attempt started, in Unix milliseconds.
-    pub last_attempt_ms: Option<i64>,
+/// A label row's name and wire id are user data: keep them out of Debug.
+impl std::fmt::Debug for WaLabelRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WaLabelRow")
+            .field("wire_id", &"<redacted>")
+            .field("name", &"<redacted>")
+            .field("color_index", &self.color_index)
+            .field("color", &self.color)
+            .field("order_index", &self.order_index)
+            .field("active", &self.active)
+            .field("immutable", &self.immutable)
+            .field("predefined_id", &self.predefined_id)
+            .field("list_type", &self.list_type)
+            .field("mute_end_time_ms", &self.mute_end_time_ms)
+            .field("action_timestamp_ms", &self.action_timestamp_ms)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+/// A membership names a label and a chat JID: keep both out of Debug.
+impl std::fmt::Debug for WaMembershipRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WaMembershipRow")
+            .field("label", &"<redacted>")
+            .field("chat", &"<redacted>")
+            .field("jid", &"<redacted>")
+            .field("action_timestamp_ms", &self.action_timestamp_ms)
+            .finish()
+    }
 }
 
 /// One change to the WhatsApp label mirror, in the order the worker applies
 /// it. It mirrors the library's label mutations, with canonical chats.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum WaLabelChange {
     /// A label definition was created, edited, or imported.
     Upsert(WaLabelRow),
@@ -157,8 +180,18 @@ pub enum WaLabelChange {
     Remove(WaMembershipRow),
 }
 
-const WA_LABELS_IMPORTED: &str = "wa_labels_imported";
-const WA_LABELS_LAST_ATTEMPT: &str = "wa_labels_last_attempt";
+/// Names, wire ids, and JIDs stay out of Debug through the rows' own impls.
+impl std::fmt::Debug for WaLabelChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Upsert(row) => f.debug_tuple("Upsert").field(row).finish(),
+            Self::Delete { .. } => f.debug_struct("Delete").finish(),
+            Self::Add(row) => f.debug_tuple("Add").field(row).finish(),
+            Self::Remove(row) => f.debug_tuple("Remove").field(row).finish(),
+        }
+    }
+}
+
 const WA_LABELS_LAST_ID: &str = "wa_labels_last_id";
 
 const WA_LABEL_COLUMNS: &str = "wire_id, name, color_index, color, order_index, active, immutable,
@@ -185,6 +218,7 @@ impl Archive {
                 name: row.get(1)?,
                 color_hex: row.get(2)?,
                 created_at: row.get(3)?,
+                wire: None,
             })
         })?;
         rows.collect()
@@ -218,6 +252,7 @@ impl Archive {
             name,
             color_hex: clean_color(color_hex),
             created_at,
+            wire: None,
         };
         self.connection.execute(
             "INSERT INTO local_labels (id, name, color, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -349,6 +384,24 @@ impl Archive {
             .filter(|label| assigned.contains(&label.wire_id))
             .map(|label| label.wire_id)
             .collect())
+    }
+
+    /// Every stored membership, in label and JID order. The whole mirror can
+    /// be compared with one read instead of one query per chat.
+    pub fn wire_memberships(&self) -> Result<Vec<WaMembershipRow>> {
+        let mut statement = self.connection.prepare(
+            "SELECT label, chat, jid, action_timestamp_ms FROM wa_chat_labels
+             ORDER BY label, jid",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(WaMembershipRow {
+                label: row.get(0)?,
+                chat: row.get(1)?,
+                jid: row.get(2)?,
+                action_timestamp_ms: row.get(3)?,
+            })
+        })?;
+        rows.collect()
     }
 
     /// Every stored membership of a chat, including several JIDs for one
@@ -489,34 +542,6 @@ impl Archive {
                     membership.action_timestamp_ms,
                 ],
             )?;
-        }
-        transaction.commit()
-    }
-
-    /// Whether a label view has ever landed here, and when the last attempt
-    /// began. The runtime states (checking, partial, unavailable) live in the
-    /// worker; this is only what must survive a restart.
-    pub fn wa_label_state(&self) -> Result<WaLabelState> {
-        Ok(WaLabelState {
-            imported: self.meta(WA_LABELS_IMPORTED)?.as_deref() == Some("1"),
-            last_attempt_ms: self
-                .meta(WA_LABELS_LAST_ATTEMPT)?
-                .and_then(|value| value.parse().ok()),
-        })
-    }
-
-    /// Records the import state in one batch.
-    pub fn set_wa_label_state(&self, state: &WaLabelState) -> Result<()> {
-        let transaction = super::Batch::begin(&self.connection)?;
-        self.set_meta(WA_LABELS_IMPORTED, if state.imported { "1" } else { "0" })?;
-        match state.last_attempt_ms {
-            Some(at) => self.set_meta(WA_LABELS_LAST_ATTEMPT, &at.to_string())?,
-            None => {
-                self.connection.execute(
-                    "DELETE FROM meta WHERE key = ?1",
-                    params![WA_LABELS_LAST_ATTEMPT],
-                )?;
-            }
         }
         transaction.commit()
     }
@@ -887,10 +912,6 @@ mod tests {
             )
             .expect("tables");
         assert_eq!(tables, 2, "the wire tables were added");
-        assert_eq!(
-            archive.wa_label_state().expect("state"),
-            WaLabelState::default()
-        );
     }
 
     #[test]
@@ -1131,12 +1152,6 @@ mod tests {
         archive
             .set_wa_membership("1", second, second, true, Some(2))
             .expect("second");
-        archive
-            .set_wa_label_state(&WaLabelState {
-                imported: true,
-                last_attempt_ms: Some(3),
-            })
-            .expect("state");
         archive.next_wire_label_id(10).expect("cursor");
 
         archive.clear_chat(first).expect("clear chat");
@@ -1155,38 +1170,6 @@ mod tests {
         archive.clear().expect("clear archive");
         assert!(archive.wire_labels().expect("labels").is_empty());
         assert!(archive.wire_chat_labels(first).expect("wire").is_empty());
-        assert_eq!(
-            archive.wa_label_state().expect("state"),
-            WaLabelState::default()
-        );
-    }
-
-    #[test]
-    fn the_wire_import_state_round_trips() {
-        let archive = archive();
-        assert_eq!(
-            archive.wa_label_state().expect("state"),
-            WaLabelState::default()
-        );
-        let state = WaLabelState {
-            imported: true,
-            last_attempt_ms: Some(1_700_000_000_000),
-        };
-        archive.set_wa_label_state(&state).expect("state");
-        assert_eq!(archive.wa_label_state().expect("state"), state);
-        archive
-            .set_wa_label_state(&WaLabelState {
-                imported: true,
-                last_attempt_ms: None,
-            })
-            .expect("state");
-        assert_eq!(
-            archive.wa_label_state().expect("state"),
-            WaLabelState {
-                imported: true,
-                last_attempt_ms: None
-            }
-        );
     }
 
     #[test]
@@ -1238,6 +1221,45 @@ mod tests {
             archive.wire_label_count().expect("count"),
             WIRE_LABEL_LIMIT + 1
         );
+    }
+
+    #[test]
+    fn the_wire_mirror_can_be_read_whole_for_diffing() {
+        let archive = archive();
+        archive
+            .set_wa_membership("1", "1@s.whatsapp.net", "999@lid", true, Some(4))
+            .expect("first");
+        archive
+            .set_wa_membership("2", "2@s.whatsapp.net", "2@s.whatsapp.net", true, Some(5))
+            .expect("second");
+        let rows = archive.wire_memberships().expect("memberships");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].label, "1");
+        assert_eq!(rows[0].jid, "999@lid");
+        assert_eq!(rows[1].label, "2");
+    }
+
+    #[test]
+    fn label_rows_keep_names_and_jids_out_of_debug() {
+        let label = WaLabelRow {
+            wire_id: "42".into(),
+            name: "Secret".into(),
+            ..WaLabelRow::default()
+        };
+        let printed = format!("{label:?}");
+        assert!(!printed.contains("42"));
+        assert!(!printed.contains("Secret"));
+
+        let membership = WaMembershipRow {
+            label: "42".into(),
+            chat: "1@s.whatsapp.net".into(),
+            jid: "999@lid".into(),
+            action_timestamp_ms: None,
+        };
+        let printed = format!("{membership:?}");
+        assert!(!printed.contains("42"));
+        assert!(!printed.contains("1@s.whatsapp.net"));
+        assert!(!printed.contains("999@lid"));
     }
 
     #[test]

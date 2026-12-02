@@ -14,8 +14,8 @@ use crate::i18n::Locale;
 use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
-    Gif, GifError, InfoPanel, InfoView, Label, Media, MediaState, Message, Page, PickerTab, Scroll,
-    SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
+    Gif, GifError, InfoPanel, InfoView, Label, LabelSyncState, Media, MediaState, Message, Page,
+    PickerTab, Scroll, SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
 use crate::paths::AppDirs;
@@ -1024,6 +1024,8 @@ pub struct App {
     pub label_name: String,
     /// Colour the manager will use for the next label.
     pub label_color: String,
+    /// Whether the manager's next label is created as a WhatsApp label.
+    pub label_create_sync: bool,
     /// Label being renamed, with the name being typed.
     pub label_editing: Option<(String, String)>,
     /// Label the chat list shows; `None` shows every chat.
@@ -2195,6 +2197,7 @@ impl App {
             open_list_menu: None,
             label_name: String::new(),
             label_color: crate::archive::DEFAULT_COLOR.to_owned(),
+            label_create_sync: false,
             label_editing: None,
             label_filter: None,
             unread_kept: HashSet::new(),
@@ -4787,6 +4790,7 @@ impl App {
                 self.labels = labels;
                 self.prune_labels();
             }
+            Event::LabelSync(state) => self.account_mut().label_sync = state,
             Event::Drafts(drafts) => {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
@@ -5975,6 +5979,17 @@ impl App {
                         "Only admins can change disappearing messages.",
                     )
                     .into_owned(),
+                    "WhatsApp labels are not ready yet. Try again once they finish syncing." => {
+                        crate::i18n::gettext(
+                            self.locale,
+                            "WhatsApp labels are not ready yet. Try again once they finish syncing.",
+                        )
+                        .into_owned()
+                    }
+                    "Could not change a WhatsApp label." => {
+                        crate::i18n::gettext(self.locale, "Could not change a WhatsApp label.")
+                            .into_owned()
+                    }
                     _ => crate::blocking::localize_error(self.locale, message),
                 };
                 self.toast_error(shown);
@@ -6167,6 +6182,8 @@ impl App {
                 self.conversations.clear();
                 self.contacts.clear();
                 self.avatars.clear();
+                self.labels.clear();
+                self.label_sync = LabelSyncState::Unknown;
                 self.starred.clear();
                 self.show_starred = false;
                 self.stars.clear();
@@ -10498,18 +10515,42 @@ impl App {
             Action::SetChatLabels { chat, labels } => {
                 self.backend.send(Command::SetChatLabels { chat, labels });
             }
-            Action::CreateLabel { name, color_hex } => {
+            Action::CreateLabel {
+                name,
+                color_hex,
+                sync,
+            } => {
                 let name = name.trim().to_owned();
                 if name.is_empty() {
                     return;
                 }
-                if self.labels.len() >= crate::archive::LABEL_LIMIT {
+                let limit = if sync {
+                    crate::archive::WIRE_LABEL_LIMIT
+                } else {
+                    crate::archive::LABEL_LIMIT
+                };
+                let used = self
+                    .labels
+                    .iter()
+                    .filter(|label| label.is_whatsapp() == sync)
+                    .count();
+                if used >= limit {
                     self.toast_error(
                         crate::i18n::gettext(
                             self.locale,
                             "You have {limit} labels, the most ZapWell keeps.",
                         )
-                        .replace("{limit}", &crate::archive::LABEL_LIMIT.to_string()),
+                        .replace("{limit}", &limit.to_string()),
+                    );
+                    return;
+                }
+                if sync && self.label_sync != LabelSyncState::Synced {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "WhatsApp labels are not ready yet. Try again once they finish syncing.",
+                        )
+                        .into_owned(),
                     );
                     return;
                 }
@@ -10517,9 +10558,16 @@ impl App {
                     self.toast_error(refusal);
                     return;
                 }
-                self.backend.send(Command::CreateLabel { name, color_hex });
+                self.backend.send(Command::CreateLabel {
+                    name,
+                    color_hex,
+                    sync,
+                });
                 self.label_name.clear();
                 self.label_color = crate::archive::DEFAULT_COLOR.to_owned();
+            }
+            Action::RefreshLabels => {
+                self.backend.send(Command::RefreshLabels);
             }
             Action::UpdateLabel {
                 id,
@@ -10530,7 +10578,33 @@ impl App {
                 if name.is_empty() {
                     return;
                 }
-                if let Some(refusal) = self.label_name_refusal(&name, Some(&id)) {
+                let wire = id.starts_with(crate::model::WIRE_LABEL_PREFIX);
+                let current = self.labels.iter().find(|label| label.id == id);
+                if wire && self.label_sync != LabelSyncState::Synced {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "WhatsApp labels are not ready yet. Try again once they finish syncing.",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
+                if wire
+                    && current.is_some_and(|label| label.wire.as_ref().is_some_and(|w| w.immutable))
+                {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "This WhatsApp label cannot be changed here.",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
+                let keeps_name =
+                    current.is_some_and(|label| label.name.to_lowercase() == name.to_lowercase());
+                if !keeps_name && let Some(refusal) = self.label_name_refusal(&name, Some(&id)) {
                     self.toast_error(refusal);
                     return;
                 }
@@ -10541,6 +10615,33 @@ impl App {
                 });
             }
             Action::DeleteLabel(id) => {
+                if id.starts_with(crate::model::WIRE_LABEL_PREFIX) {
+                    if self.label_sync != LabelSyncState::Synced {
+                        self.toast_error(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "WhatsApp labels are not ready yet. Try again once they finish syncing.",
+                            )
+                            .into_owned(),
+                        );
+                        return;
+                    }
+                    if self
+                        .labels
+                        .iter()
+                        .find(|label| label.id == id)
+                        .is_some_and(|label| label.wire.as_ref().is_some_and(|wire| wire.immutable))
+                    {
+                        self.toast_error(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "This WhatsApp label cannot be changed here.",
+                            )
+                            .into_owned(),
+                        );
+                        return;
+                    }
+                }
                 self.backend.send(Command::DeleteLabel(id));
                 self.label_editing = None;
             }
@@ -25777,6 +25878,7 @@ mod tests {
             name: name.to_owned(),
             color_hex: "#3b82f6".to_owned(),
             created_at: 1,
+            wire: None,
         }
     }
 
@@ -25885,6 +25987,7 @@ mod tests {
             Action::CreateLabel {
                 name: " work ".into(),
                 color_hex: "#3b82f6".into(),
+                sync: false,
             },
             &ctx,
         );
@@ -25894,6 +25997,24 @@ mod tests {
                 .iter()
                 .any(|toast| toast.kind == ToastKind::Error)
         );
+    }
+
+    #[test]
+    fn a_label_sync_state_belongs_to_its_account() {
+        let mut app = app();
+        app.apply_backend_event(Event::LabelSync(LabelSyncState::Partial), true);
+        assert_eq!(app.label_sync, LabelSyncState::Partial);
+        assert_eq!(app.account().label_sync, LabelSyncState::Partial);
+    }
+
+    #[test]
+    fn logout_forgets_the_account_label_state() {
+        let mut app = app();
+        app.labels = vec![label("label-1", "Work")];
+        app.label_sync = LabelSyncState::Synced;
+        app.apply_backend_event(Event::Link(LinkStatus::LoggedOut), true);
+        assert_eq!(app.label_sync, LabelSyncState::Unknown);
+        assert!(app.labels.is_empty());
     }
 
     #[test]
