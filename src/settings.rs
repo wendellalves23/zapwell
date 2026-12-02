@@ -895,6 +895,10 @@ pub struct Settings {
     /// Whether Enter sends. Off, Enter adds a line and Ctrl+Enter (Cmd+Enter
     /// on macOS) sends.
     pub enter_sends: bool,
+    /// Correct common Portuguese typos and missing accents when a word is
+    /// finished. Local and table-based; off by default because it changes
+    /// what the reader typed and only speaks Portuguese.
+    pub autocorrect: bool,
     /// Send read receipts, subject to the account privacy setting.
     pub send_read_receipts: bool,
     /// Send typing state while composing.
@@ -1018,6 +1022,7 @@ impl Default for Settings {
             search_pane_width: 380.0,
             info_pane_width: 380.0,
             enter_sends: true,
+            autocorrect: false,
             send_read_receipts: true,
             send_typing: true,
             auto_download: true,
@@ -1500,6 +1505,19 @@ mod tests {
         assert_eq!(chosen.font, FontChoice::Inter);
         let saved = serde_json::to_value(&chosen).unwrap();
         assert_eq!(saved["font"], "inter");
+    }
+
+    /// Autocorrect is opt-in, so an older file keeps it off, and the choice
+    /// keeps a stable JSON key.
+    #[test]
+    fn autocorrect_is_off_by_default_and_keeps_its_key() {
+        assert!(!Settings::default().autocorrect);
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!older.autocorrect);
+        let chosen: Settings = serde_json::from_str(r#"{"autocorrect":true}"#).unwrap();
+        assert!(chosen.autocorrect);
+        let saved = serde_json::to_value(&chosen).unwrap();
+        assert_eq!(saved["autocorrect"], true);
     }
 
     /// The Messages theme is saved by name, and palettes cached before

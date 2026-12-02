@@ -2434,6 +2434,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 let selection_before = egui::TextEdit::load_state(ui.ctx(), id)
                                     .and_then(|state| state.cursor.char_range())
                                     .filter(|range| !range.is_empty());
+                                // The shortcut that inserts a newline rather
+                                // than sending, as the field below is told.
+                                let newline_key = if enter_sends {
+                                    KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)
+                                } else {
+                                    KeyboardShortcut::new(Modifiers::NONE, Key::Enter)
+                                };
                                 let mut output = egui::TextEdit::multiline(&mut app.composer)
                                     .id(id)
                                     .frame(Frame::NONE)
@@ -2458,11 +2465,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     } else {
                                         Align::LEFT
                                     }, egui::Align::TOP]))
-                                    .return_key(if enter_sends {
-                                        Some(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                                    } else {
-                                        Some(KeyboardShortcut::new(Modifiers::NONE, Key::Enter))
-                                    })
+                                    .return_key(Some(newline_key))
                                     .layouter(&mut layouter)
                                     .show(ui);
                                 // egui moves the caret on any pointer press, including a
@@ -2476,6 +2479,84 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     output.state.cursor.set_char_range(Some(range));
                                     output.cursor_range = Some(range);
                                     egui::TextEdit::store_state(ui.ctx(), id, output.state.clone());
+                                }
+                                // A Portuguese word the reader just finished
+                                // is corrected in place. The typed word is
+                                // kept as the previous undo point first, so
+                                // Ctrl+Z brings back only that word rather
+                                // than the whole draft. Nothing here leaves
+                                // the process: the table is local.
+                                if app.settings.autocorrect && output.response.changed() {
+                                    let typed = ui.input(|input| {
+                                        // A composition owns the text until it
+                                        // commits; never edit under it.
+                                        if input
+                                            .events
+                                            .iter()
+                                            .any(|event| matches!(event, egui::Event::Ime(_)))
+                                        {
+                                            return None;
+                                        }
+                                        input
+                                            .events
+                                            .iter()
+                                            .rev()
+                                            .find_map(|event| match event {
+                                                egui::Event::Text(text)
+                                                    if text.chars().count() == 1 =>
+                                                {
+                                                    text.chars().next()
+                                                }
+                                                _ => None,
+                                            })
+                                            .or_else(|| {
+                                                input
+                                                    .events
+                                                    .iter()
+                                                    .any(|event| matches!(
+                                                        event,
+                                                        egui::Event::Key { key, pressed: true, modifiers, .. }
+                                                            if *key == newline_key.logical_key
+                                                                && modifiers.matches_logically(newline_key.modifiers)
+                                                    ))
+                                                    .then_some('\n')
+                                            })
+                                    });
+                                    if let Some(range) = output
+                                        .cursor_range
+                                        .as_ref()
+                                        .filter(|range| range.is_empty())
+                                        && let Some(correction) =
+                                            crate::autocorrect::correction_after_typing(
+                                                &app.composer,
+                                                range.primary.index.0,
+                                                typed,
+                                            )
+                                    {
+                                        let before = (*range, app.composer.clone());
+                                        let mut state = output.state.clone();
+                                        let mut undo = state.undoer();
+                                        undo.add_undo(&before);
+                                        let delta = correction.apply(&mut app.composer);
+                                        let caret = (range.primary.index.0 as isize + delta)
+                                            .max(0) as usize;
+                                        let after = egui::text::CCursorRange::one(
+                                            egui::text::CCursor::new(caret),
+                                        );
+                                        // The corrected text is itself a
+                                        // point, so undoing later typing
+                                        // stops on it before the typed word.
+                                        undo.add_undo(&(after, app.composer.clone()));
+                                        state.set_undoer(undo);
+                                        state.cursor.set_char_range(Some(after));
+                                        output.state.cursor.set_char_range(Some(after));
+                                        output.cursor_range = Some(after);
+                                        egui::TextEdit::store_state(ui.ctx(), id, state);
+                                        // The field below was laid out from
+                                        // the word as typed; draw the accent
+                                        // in the next frame.
+                                        ui.ctx().request_repaint();
+                                    }
                                 }
                                 for (start, length, cluster) in &clusters {
                                     let Some(bounds) = crate::bidi::char_bounds(

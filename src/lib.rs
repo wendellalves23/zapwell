@@ -11,6 +11,7 @@ pub mod app_lock;
 pub mod appearance;
 pub mod archive;
 pub mod audio;
+pub mod autocorrect;
 pub mod autostart;
 pub mod backdrop;
 pub mod backend;

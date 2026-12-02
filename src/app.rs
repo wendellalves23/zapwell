@@ -18838,6 +18838,182 @@ mod tests {
         assert_eq!(app.composer, "alpha beta");
     }
 
+    fn autocorrect_app(path: &std::path::Path) -> App {
+        let (mut app, _) = App::headless(
+            AppDirs::under(path),
+            Settings {
+                autocorrect: true,
+                ..Settings::default()
+            },
+        );
+        app.chats
+            .push(Chat::new("source@s.whatsapp.net".into(), "Source".into()));
+        app.open_chat("source@s.whatsapp.net".into());
+        app
+    }
+
+    /// A finished word is corrected as it is typed, and Ctrl+Z restores the
+    /// word the reader typed, leaving the rest of the draft alone.
+    #[test]
+    fn autocorrect_finishes_a_word_and_undo_brings_back_only_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.1,
+            vec![egui::Event::Text("oi nao".into())],
+        );
+        assert_eq!(app.composer, "oi nao", "a word still being typed waits");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "oi não ");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.3, vec![composer_undo_key()]);
+        assert_eq!(
+            app.composer, "oi nao ",
+            "undo restores the typed word, not the draft"
+        );
+        let mut redo = composer_undo_key();
+        if let egui::Event::Key { modifiers, .. } = &mut redo {
+            modifiers.shift = true;
+        }
+        composer_undo_boundary_frame(&mut app, &ctx, 0.4, vec![redo]);
+        assert_eq!(app.composer, "oi não ");
+    }
+
+    /// The table only runs when the reader turns it on in Settings.
+    #[test]
+    fn autocorrect_waits_for_its_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let ctx = egui::Context::default();
+        app.chats
+            .push(Chat::new("source@s.whatsapp.net".into(), "Source".into()));
+        app.open_chat("source@s.whatsapp.net".into());
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("nao".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "nao ", "the default leaves the draft alone");
+    }
+
+    /// Case follows the draft, and links, mentions, tags and numbers are
+    /// left exactly as typed.
+    #[test]
+    fn autocorrect_keeps_case_and_skips_addresses_and_digits() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        let type_text = |app: &mut App, ctx: &egui::Context, time: f64, text: &str| {
+            composer_undo_boundary_frame(app, ctx, time, vec![egui::Event::Text(text.into())]);
+        };
+        type_text(&mut app, &ctx, 0.1, "Nao");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "Não ");
+        type_text(&mut app, &ctx, 0.3, "NAO");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.4, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "Não NÃO ");
+        for (time, text) in [
+            (0.5, "https://example.com/nao"),
+            (0.7, "@nao"),
+            (0.9, "#nao"),
+            (1.1, "nao2"),
+            (1.3, "vc"),
+        ] {
+            type_text(&mut app, &ctx, time, text);
+            composer_undo_boundary_frame(
+                &mut app,
+                &ctx,
+                time + 0.1,
+                vec![egui::Event::Text(" ".into())],
+            );
+        }
+        assert_eq!(
+            app.composer,
+            "Não NÃO https://example.com/nao @nao #nao nao2 vc "
+        );
+        type_text(&mut app, &ctx, 1.5, "nao");
+        composer_undo_boundary_frame(&mut app, &ctx, 1.6, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(
+            app.composer,
+            "Não NÃO https://example.com/nao @nao #nao nao2 vc não "
+        );
+        // Punctuation finishes a word as a space does.
+        type_text(&mut app, &ctx, 1.7, "tambem");
+        composer_undo_boundary_frame(&mut app, &ctx, 1.8, vec![egui::Event::Text(".".into())]);
+        assert_eq!(
+            app.composer,
+            "Não NÃO https://example.com/nao @nao #nao nao2 vc não também."
+        );
+    }
+
+    /// The shortcut that inserts a newline finishes a word too.
+    #[test]
+    fn autocorrect_finishes_a_word_followed_by_a_newline() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("nao".into())]);
+        let newline = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![newline]);
+        assert_eq!(app.composer, "não\n");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.3, vec![composer_undo_key()]);
+        assert_eq!(app.composer, "nao\n");
+    }
+
+    /// A typo that grows leaves the caret after the corrected word, and its
+    /// undo point restores the exact word that was typed.
+    #[test]
+    fn autocorrect_moves_the_caret_past_a_longer_word() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.1,
+            vec![egui::Event::Text("concerteza".into())],
+        );
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "com certeza ");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.3, vec![egui::Event::Text("x".into())]);
+        assert_eq!(app.composer, "com certeza x", "typing continues at the end");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.4, vec![composer_undo_key()]);
+        assert_eq!(
+            app.composer, "com certeza ",
+            "the first undo takes back `x`"
+        );
+        composer_undo_boundary_frame(&mut app, &ctx, 0.5, vec![composer_undo_key()]);
+        assert_eq!(app.composer, "concerteza ", "then the typed word returns");
+    }
+
+    /// The word before the space is already an undo point of its own after a
+    /// pause; the correction still keeps the space in front of what Ctrl+Z
+    /// brings back.
+    #[test]
+    fn autocorrect_undo_keeps_the_separator_typed_after_a_pause() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("nao".into())]);
+        // egui's default stable_time gives the typed word its own point.
+        composer_undo_boundary_frame(&mut app, &ctx, 1.2, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 1.3, vec![egui::Event::Text(" ".into())]);
+        assert_eq!(app.composer, "não ");
+        composer_undo_boundary_frame(&mut app, &ctx, 1.4, vec![composer_undo_key()]);
+        assert_eq!(app.composer, "nao ", "the space just typed comes back too");
+    }
+
     /// Reusing exactly the same ids cannot revive history from a composer
     /// closed or unlinked between frames.
     #[test]

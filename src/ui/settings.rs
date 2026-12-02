@@ -524,6 +524,14 @@ fn sections(app: &App) -> Vec<Section> {
         keyed(translated(locale, "When off, Ctrl+Enter sends.")),
         |settings| &mut settings.enter_sends,
     );
+    chats.toggle(
+        translated(locale, "Autocorrect Portuguese"),
+        translated(
+            locale,
+            "Fixes missing accents and a few common typos when you finish a word. Everything stays on this computer.",
+        ),
+        |settings| &mut settings.autocorrect,
+    );
     chats.account_toggle(
         translated(locale, "Download files automatically"),
         translated(
