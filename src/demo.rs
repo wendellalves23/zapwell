@@ -7039,8 +7039,7 @@ mod tests {
             .into_iter()
             .map(|(text, _, _)| text)
             .find(|text| {
-                text.contains("Listened, agreed on all three points.")
-                    && text.contains(", replying to ")
+                text.contains("Listened, agreed on all three points.") && text.contains(&german)
             })
             .expect("the reply's label");
         assert!(label.contains(&format!(": {german}")), "{label}");

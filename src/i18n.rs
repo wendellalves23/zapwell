@@ -785,8 +785,9 @@ mod tests {
 
     #[test]
     fn turkish_contexts_stay_separate_from_plain_lookups() {
-        assert_eq!(gettext(Locale::Turkish, "About"), "Hakkımda");
+        assert_eq!(gettext(Locale::Turkish, "About"), "Hakkında");
         assert_eq!(pgettext(Locale::Turkish, "privacy", "About"), "Hakkımda");
+        assert_eq!(pgettext(Locale::Turkish, "profile", "About"), "Hakkımda");
         assert_eq!(gettext(Locale::Turkish, "Groups"), "Gruplar");
         assert_eq!(pgettext(Locale::Turkish, "sound", "None"), "Yok");
         assert_eq!(gettext(Locale::Turkish, "None"), "None");
