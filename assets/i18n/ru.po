@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: ZapWell\n"
 "Report-Msgid-Bugs-To: https://github.com/wendellalves23/zapwell/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-01 20:11+0100\n"
+"POT-Creation-Date: 2026-12-01 23:58-0300\n"
 "PO-Revision-Date: 2026-09-22 00:00-0300\n"
 "Last-Translator: ZapWell contributors\n"
 "Language-Team: Russian\n"
@@ -23,7 +23,7 @@ msgctxt "mention"
 msgid "all"
 msgstr "все"
 
-#: src/new_group.rs:190 src/ui/new_group.rs:452
+#: src/new_group.rs:190 src/ui/new_group.rs:337
 msgid "Enter a name for the group."
 msgstr "Введите название группы."
 
@@ -85,11 +85,11 @@ msgstr "Непрочитанные"
 msgid "Private"
 msgstr "Личные"
 
-#: src/model.rs:206 src/ui/picker.rs:1284
+#: src/model.rs:206 src/ui/picker.rs:1292
 msgid "Favorites"
 msgstr "Избранное"
 
-#: src/model.rs:207 src/settings.rs:382
+#: src/model.rs:207 src/settings.rs:383
 msgid "Groups"
 msgstr "Группы"
 
@@ -101,117 +101,117 @@ msgstr "Каналы"
 msgid "Missed"
 msgstr "Пропущенные"
 
-#: src/model.rs:1738 src/ui/conversation.rs:2388 src/ui/image_preview.rs:1061
-#: src/ui/info.rs:1380 src/a11y.rs:199
+#: src/model.rs:1757 src/ui/conversation.rs:3097 src/ui/image_preview.rs:1062
+#: src/ui/info.rs:1540 src/a11y.rs:199
 msgid "Photo"
 msgstr "Фото"
 
-#: src/model.rs:1739 src/ui/image_preview.rs:1059 src/ui/info.rs:1378
+#: src/model.rs:1758 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
 #: src/a11y.rs:211
 msgid "Video"
 msgstr "Видео"
 
-#: src/model.rs:1740 src/ui/picker.rs:141 src/a11y.rs:207
+#: src/model.rs:1759 src/ui/picker.rs:142 src/a11y.rs:207
 msgid "GIF"
 msgstr "GIF"
 
-#: src/model.rs:1741 src/a11y.rs:209
+#: src/model.rs:1760 src/a11y.rs:209
 msgid "Video message"
 msgstr "Видеосообщение"
 
-#: src/model.rs:1742 src/app.rs:10956 src/a11y.rs:221
+#: src/model.rs:1761 src/app.rs:12181 src/a11y.rs:221
 msgid "Voice message"
 msgstr "Голосовое сообщение"
 
-#: src/model.rs:1743 src/ui/conversation.rs:11479 src/a11y.rs:223
+#: src/model.rs:1762 src/ui/conversation.rs:12536 src/a11y.rs:223
 msgid "Audio"
 msgstr "Аудио"
 
-#: src/model.rs:1744 src/a11y.rs:228
+#: src/model.rs:1763 src/a11y.rs:228
 msgid "Document"
 msgstr "Документ"
 
-#: src/model.rs:1745 src/a11y.rs:232
+#: src/model.rs:1764 src/a11y.rs:232
 msgid "Sticker"
 msgstr "Стикер"
 
-#: src/model.rs:1746 src/ui/dialogs.rs:1247 src/a11y.rs:234
+#: src/model.rs:1765 src/ui/dialogs.rs:1306 src/a11y.rs:234
 msgid "Sticker pack"
 msgstr "Набор стикеров"
 
-#: src/model.rs:1747 src/ui/conversation.rs:8313 src/a11y.rs:239
+#: src/model.rs:1766 src/ui/conversation.rs:9322 src/a11y.rs:239
 msgid "Location"
 msgstr "Геопозиция"
 
-#: src/model.rs:1748 src/ui/conversation.rs:8360 src/ui/conversation.rs:8586
+#: src/model.rs:1767 src/ui/conversation.rs:9369 src/ui/conversation.rs:9591
 #: src/a11y.rs:243 src/a11y.rs:275
 msgid "Live location"
 msgstr "Геоданные в реальном времени"
 
-#: src/model.rs:1749 src/ui/conversation.rs:8358 src/a11y.rs:262
+#: src/model.rs:1768 src/ui/conversation.rs:9367 src/a11y.rs:262
 msgid "Live location ended"
 msgstr "Трансляция геоданных завершена"
 
-#: src/model.rs:1750 src/a11y.rs:245
+#: src/model.rs:1769 src/a11y.rs:245
 msgid "Contact"
 msgstr "Контакт"
 
-#: src/model.rs:1751
+#: src/model.rs:1770
 msgid "Poll"
 msgstr "Опрос"
 
-#: src/model.rs:1752 src/ui/conversation.rs:7840 src/a11y.rs:267
+#: src/model.rs:1771 src/ui/conversation.rs:8844 src/a11y.rs:267
 #: src/a11y.rs:695
 msgid "This message was deleted"
 msgstr "Это сообщение удалено"
 
-#: src/model.rs:1753
+#: src/model.rs:1772
 msgid "Unsupported message"
 msgstr "Неподдерживаемое сообщение"
 
-#: src/model.rs:1754 src/a11y.rs:279
+#: src/model.rs:1773 src/a11y.rs:279
 msgid "View once photo"
 msgstr "Фото для однократного просмотра"
 
-#: src/model.rs:1755 src/a11y.rs:280
+#: src/model.rs:1774 src/a11y.rs:280
 msgid "View once video"
 msgstr "Видео для однократного просмотра"
 
-#: src/model.rs:1756 src/a11y.rs:281
+#: src/model.rs:1775 src/a11y.rs:281
 msgid "View once voice message"
 msgstr "Голосовое сообщение для однократного прослушивания"
 
-#: src/model.rs:1757 src/a11y.rs:282
+#: src/model.rs:1776 src/a11y.rs:282
 msgid "View once audio"
 msgstr "Аудио для однократного прослушивания"
 
-#: src/model.rs:1758 src/a11y.rs:287
+#: src/model.rs:1777 src/a11y.rs:287
 msgid "View once message"
 msgstr "Сообщение для однократного просмотра"
 
-#: src/model.rs:1759 src/a11y.rs:288
+#: src/model.rs:1778 src/a11y.rs:288
 msgid "Message on your phone"
 msgstr "Сообщение на телефоне"
 
-#: src/model.rs:1760 src/ui/calls.rs:100
+#: src/model.rs:1779 src/ui/calls.rs:100
 msgid "Missed voice call"
 msgstr "Пропущенный аудиозвонок"
 
-#: src/model.rs:1761 src/ui/calls.rs:101
+#: src/model.rs:1780 src/ui/calls.rs:101
 msgid "Missed video call"
 msgstr "Пропущенный видеозвонок"
 
-#: src/model.rs:1762 src/ui/conversation.rs:687 src/ui/conversation.rs:854
-#: src/ui/conversation.rs:5295 src/ui/calls.rs:104 src/ui/calls.rs:389
+#: src/model.rs:1781 src/ui/conversation.rs:856 src/ui/conversation.rs:1056
+#: src/ui/conversation.rs:6196 src/ui/calls.rs:104 src/ui/calls.rs:390
 msgid "Voice call"
 msgstr "Аудиозвонок"
 
-#: src/model.rs:1763 src/ui/conversation.rs:688 src/ui/conversation.rs:882
-#: src/ui/conversation.rs:5312 src/ui/calls.rs:105 src/ui/calls.rs:387
+#: src/model.rs:1782 src/ui/conversation.rs:857 src/ui/conversation.rs:1084
+#: src/ui/conversation.rs:6213 src/ui/calls.rs:105 src/ui/calls.rs:388
 msgid "Video call"
 msgstr "Видеозвонок"
 
-#: src/model.rs:1773 src/util.rs:303 src/ui/info.rs:539 src/a11y.rs:265
+#: src/model.rs:1792 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
 msgid "Disappearing messages"
 msgstr "Исчезающие сообщения"
 
@@ -234,31 +234,31 @@ msgstr "{weekday} в {time}"
 msgid "{date} at {time}"
 msgstr "{date} в {time}"
 
-#: src/util.rs:312 src/settings.rs:380 src/ui/info.rs:602
+#: src/util.rs:312 src/settings.rs:381 src/ui/info.rs:629
 msgid "Off"
 msgstr "Выкл."
 
-#: src/util.rs:313 src/ui/info.rs:603
+#: src/util.rs:313 src/ui/info.rs:630
 msgid "24 hours"
 msgstr "24 часа"
 
-#: src/util.rs:314 src/ui/info.rs:604
+#: src/util.rs:314 src/ui/info.rs:631
 msgid "7 days"
 msgstr "7 дней"
 
-#: src/util.rs:315 src/ui/info.rs:605
+#: src/util.rs:315 src/ui/info.rs:632
 msgid "90 days"
 msgstr "90 дней"
 
 #: src/util.rs:325
-#, fuzzy, rust-format
+#, rust-format
 msgid "{name} turned off disappearing messages"
-msgstr "Исчезающие сообщения"
+msgstr "{name} отключил(а) исчезающие сообщения"
 
 #: src/util.rs:329
 #, rust-format
 msgid "{name} changed the disappearing messages setting to {duration}"
-msgstr ""
+msgstr "{name} изменил(а) настройку исчезающих сообщений: {duration}"
 
 #: src/util.rs:356
 #, rust-format
@@ -284,112 +284,172 @@ msgstr "был(а) в сети: {date}"
 msgid "Today"
 msgstr "Сегодня"
 
-#: src/util.rs:421
+#: src/util.rs:425
 msgid "Monday"
 msgstr "Понедельник"
 
-#: src/util.rs:422
+#: src/util.rs:426
 msgid "Tuesday"
 msgstr "Вторник"
 
-#: src/util.rs:423
+#: src/util.rs:427
 msgid "Wednesday"
 msgstr "Среда"
 
-#: src/util.rs:424
+#: src/util.rs:428
 msgid "Thursday"
 msgstr "Четверг"
 
-#: src/util.rs:425
+#: src/util.rs:429
 msgid "Friday"
 msgstr "Пятница"
 
-#: src/util.rs:426
+#: src/util.rs:430
 msgid "Saturday"
 msgstr "Суббота"
 
-#: src/util.rs:427
+#: src/util.rs:431
 msgid "Sunday"
 msgstr "Воскресенье"
 
-#: src/util.rs:435
+#: src/util.rs:439
 msgid "January"
 msgstr "Январь"
 
-#: src/util.rs:436
+#: src/util.rs:440
 msgid "February"
 msgstr "Февраль"
 
-#: src/util.rs:437
+#: src/util.rs:441
 msgid "March"
 msgstr "Март"
 
-#: src/util.rs:438
+#: src/util.rs:442
 msgid "April"
 msgstr "Апрель"
 
-#: src/util.rs:439
+#: src/util.rs:443
 msgid "May"
 msgstr "Май"
 
-#: src/util.rs:440
+#: src/util.rs:444
 msgid "June"
 msgstr "Июнь"
 
-#: src/util.rs:441
+#: src/util.rs:445
 msgid "July"
 msgstr "Июль"
 
-#: src/util.rs:442
+#: src/util.rs:446
 msgid "August"
 msgstr "Август"
 
-#: src/util.rs:443
+#: src/util.rs:447
 msgid "September"
 msgstr "Сентябрь"
 
-#: src/util.rs:444
+#: src/util.rs:448
 msgid "October"
 msgstr "Октябрь"
 
-#: src/util.rs:445
+#: src/util.rs:449
 msgid "November"
 msgstr "Ноябрь"
 
-#: src/util.rs:446
+#: src/util.rs:450
 msgid "December"
 msgstr "Декабрь"
 
-#: src/util.rs:637
+#: src/util.rs:483
+msgctxt "month in a date"
+msgid "January"
+msgstr "января"
+
+#: src/util.rs:484
+msgctxt "month in a date"
+msgid "February"
+msgstr "февраля"
+
+#: src/util.rs:485
+msgctxt "month in a date"
+msgid "March"
+msgstr "марта"
+
+#: src/util.rs:486
+msgctxt "month in a date"
+msgid "April"
+msgstr "апреля"
+
+#: src/util.rs:487
+msgctxt "month in a date"
+msgid "May"
+msgstr "мая"
+
+#: src/util.rs:488
+msgctxt "month in a date"
+msgid "June"
+msgstr "июня"
+
+#: src/util.rs:489
+msgctxt "month in a date"
+msgid "July"
+msgstr "июля"
+
+#: src/util.rs:490
+msgctxt "month in a date"
+msgid "August"
+msgstr "августа"
+
+#: src/util.rs:491
+msgctxt "month in a date"
+msgid "September"
+msgstr "сентября"
+
+#: src/util.rs:492
+msgctxt "month in a date"
+msgid "October"
+msgstr "октября"
+
+#: src/util.rs:493
+msgctxt "month in a date"
+msgid "November"
+msgstr "ноября"
+
+#: src/util.rs:494
+msgctxt "month in a date"
+msgid "December"
+msgstr "декабря"
+
+#: src/util.rs:675
 #, rust-format
 msgid "{seconds} s"
 msgstr "{seconds} с"
 
-#: src/util.rs:638
+#: src/util.rs:676
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes} мин"
 
-#: src/util.rs:639
+#: src/util.rs:677
 #, rust-format
 msgid "{minutes} min {seconds} s"
 msgstr "{minutes} мин {seconds} с"
 
-#: src/util.rs:640
+#: src/util.rs:678
 #, rust-format
 msgid "{hours} h"
 msgstr "{hours} ч"
 
-#: src/util.rs:641
+#: src/util.rs:679
 #, rust-format
 msgid "{hours} h {minutes} min"
 msgstr "{hours} ч {minutes} мин"
 
-#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:3809
+#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:4827
 msgid "Starred"
 msgstr "Отмеченные"
 
-#: src/ui/chats.rs:268 src/ui/conversation.rs:950
+#: src/ui/chats.rs:268 src/ui/conversation.rs:1152
 msgid "Back to the calls"
 msgstr "Вернуться к звонкам"
 
@@ -405,267 +465,308 @@ msgstr "Поиск по имени или номеру"
 msgid "Search"
 msgstr "Поиск"
 
-#: src/ui/chats.rs:695
+#: src/ui/chats.rs:702
 msgid "No starred messages"
 msgstr "Нет отмеченных сообщений"
 
-#: src/ui/chats.rs:698
+#: src/ui/chats.rs:705
 msgid "Right-click a message and choose Star to keep it here."
 msgstr ""
 "Щёлкните сообщение правой кнопкой и выберите «Отметить», чтобы оно осталось "
 "здесь."
 
-#: src/ui/chats.rs:945
+#: src/ui/chats.rs:949
 msgid "No favorites yet"
 msgstr "Пока нет избранных"
 
-#: src/ui/chats.rs:1100 src/ui/chats.rs:1970 src/ui/dialogs.rs:352
-#, fuzzy
+#: src/ui/chats.rs:1107 src/ui/chats.rs:2028 src/ui/dialogs.rs:360
 msgid "Locked chats"
-msgstr "Заблокированный чат"
+msgstr "Заблокированные чаты"
 
-#: src/ui/chats.rs:1406 src/app.rs:3078
+#: src/ui/chats.rs:1415 src/app.rs:3833
 msgid "Message yourself"
 msgstr "Написать себе"
 
-#: src/ui/chats.rs:1620 src/ui/conversation.rs:1008
+#: src/ui/chats.rs:1660 src/ui/conversation.rs:1219
 #, rust-format
 msgid "{name} is recording audio…"
-msgstr ""
+msgstr "{name} записывает аудио…"
 
-#: src/ui/chats.rs:1625 src/ui/conversation.rs:1028
-#, fuzzy
+#: src/ui/chats.rs:1665 src/ui/conversation.rs:1239
 msgid "recording audio…"
-msgstr "Отправка набора стикеров…"
+msgstr "запись аудио…"
 
-#: src/ui/chats.rs:1639
+#: src/ui/chats.rs:1679
 msgid "Draft:"
 msgstr "Черновик:"
 
-#: src/ui/chats.rs:1729 src/ui/chats.rs:2126 src/ui/picker.rs:1715
+#: src/ui/chats.rs:1772 src/ui/chats.rs:2182 src/ui/picker.rs:1723
 msgid "Remove from favorites"
 msgstr "Убрать из избранного"
 
-#: src/ui/chats.rs:1731 src/ui/chats.rs:2128 src/ui/conversation.rs:7031
-#: src/ui/conversation.rs:7556 src/ui/dialogs.rs:1421 src/ui/picker.rs:1716
+#: src/ui/chats.rs:1774 src/ui/chats.rs:2184 src/ui/conversation.rs:7981
+#: src/ui/conversation.rs:8521 src/ui/dialogs.rs:1480 src/ui/picker.rs:1724
 msgid "Add to favorites"
 msgstr "Добавить в избранное"
 
-#: src/ui/chats.rs:1741 src/ui/chats.rs:2148 src/ui/conversation.rs:648
-#: src/ui/dialogs.rs:1758 src/ui/info.rs:745
+#: src/ui/chats.rs:1779 src/ui/chats.rs:2149
+msgid "Mark as read"
+msgstr "Отметить как прочитанное"
+
+#: src/ui/chats.rs:1780 src/ui/chats.rs:2159
+msgid "Mark as unread"
+msgstr "Отметить как непрочитанное"
+
+#: src/ui/chats.rs:1781 src/ui/chats.rs:2167 src/ui/conversation.rs:844
+msgid "Pin to top"
+msgstr "Закрепить вверху"
+
+#: src/ui/chats.rs:1782 src/ui/chats.rs:2165 src/ui/conversation.rs:842
+msgid "Unpin"
+msgstr "Открепить"
+
+#: src/ui/chats.rs:1784 src/ui/chats.rs:2194 src/ui/conversation.rs:849
+msgid "Archive"
+msgstr "В архив"
+
+#: src/ui/chats.rs:1785 src/ui/chats.rs:2192 src/ui/conversation.rs:847
+msgid "Unarchive"
+msgstr "Из архива"
+
+#: src/ui/chats.rs:1786 src/ui/chats.rs:2204 src/ui/conversation.rs:783
+#: src/ui/dialogs.rs:1856 src/ui/info.rs:788
 msgid "Leave group"
 msgstr "Покинуть группу"
 
-#: src/ui/chats.rs:1742 src/ui/chats.rs:2146 src/ui/conversation.rs:646
-#: src/ui/dialogs.rs:1756 src/ui/info.rs:743
+#: src/ui/chats.rs:1787 src/ui/chats.rs:2202 src/ui/conversation.rs:781
+#: src/ui/dialogs.rs:1854 src/ui/info.rs:786
 msgid "Leave channel"
 msgstr "Покинуть канал"
 
-#: src/ui/chats.rs:1745 src/ui/chats.rs:2223 src/ui/chats.rs:2496
-#: src/ui/conversation.rs:683 src/ui/dialogs.rs:1131
+#: src/ui/chats.rs:1788 src/ui/chats.rs:2220 src/ui/conversation.rs:11904
+#: src/ui/call.rs:522
+msgid "Unmute"
+msgstr "Включить звук"
+
+#: src/ui/chats.rs:1789 src/ui/chats.rs:2233 src/ui/dialogs.rs:466
+msgid "Lock chat"
+msgstr "Заблокировать чат"
+
+#: src/ui/chats.rs:1790 src/ui/chats.rs:2231
+msgid "Unlock chat"
+msgstr "Разблокировать чат"
+
+#: src/ui/chats.rs:1791 src/ui/chats.rs:2257 src/ui/conversation.rs:853
+#: src/ui/conversation.rs:10803
+msgid "Copy number"
+msgstr "Скопировать номер"
+
+#: src/ui/chats.rs:1792 src/ui/chats.rs:2266 src/ui/conversation.rs:840
+msgid "Info"
+msgstr "Информация"
+
+#: src/ui/chats.rs:1793 src/ui/chats.rs:2279 src/ui/chats.rs:2546
+#: src/ui/conversation.rs:852 src/ui/dialogs.rs:1190
 msgid "Clear chat"
 msgstr "Очистить чат"
 
-#: src/ui/chats.rs:1746 src/ui/chats.rs:2235
-#, fuzzy
+#: src/ui/chats.rs:1794 src/ui/chats.rs:2291
 msgid "Delete chat"
-msgstr "Удалить чат?"
+msgstr "Удалить чат"
 
-#: src/ui/chats.rs:1756 src/ui/chats.rs:2323 src/ui/conversation.rs:10859
+#: src/ui/chats.rs:1804 src/ui/chats.rs:2379 src/ui/conversation.rs:11906
 #: src/ui/call.rs:529
 msgid "Mute"
 msgstr "Выключить звук"
 
-#: src/ui/chats.rs:1759 src/ui/labels.rs:178 src/ui/labels.rs:223
+#: src/ui/chats.rs:1805 src/ui/chats.rs:2342
+msgid "Notification sound"
+msgstr "Звук уведомления"
+
+#: src/ui/chats.rs:1806 src/ui/chats.rs:2406
+msgid "Voice message speed"
+msgstr "Скорость голосовых"
+
+#: src/ui/chats.rs:1807 src/ui/labels.rs:178 src/ui/labels.rs:223
 msgid "Labels"
 msgstr "Метки"
 
-#: src/ui/chats.rs:2093
-msgid "Mark as read"
-msgstr ""
-
-#: src/ui/chats.rs:2103
-msgid "Mark as unread"
-msgstr ""
-
-#: src/ui/chats.rs:2109 src/ui/conversation.rs:673
-msgid "Unpin"
-msgstr ""
-
-#: src/ui/chats.rs:2111 src/ui/conversation.rs:675
-msgid "Pin to top"
-msgstr ""
-
-#: src/ui/chats.rs:2136 src/ui/conversation.rs:678
-#, fuzzy
-msgid "Unarchive"
-msgstr "Архив"
-
-#: src/ui/chats.rs:2138 src/ui/conversation.rs:680
-#, fuzzy
-msgid "Archive"
-msgstr "Архив"
-
-#: src/ui/chats.rs:2164 src/ui/conversation.rs:10857 src/ui/call.rs:522
-msgid "Unmute"
-msgstr "Включить звук"
-
-#: src/ui/chats.rs:2175
-#, fuzzy
-msgid "Unlock chat"
-msgstr "Заблокированный чат"
-
-#: src/ui/chats.rs:2177 src/ui/dialogs.rs:458
-#, fuzzy
-msgid "Lock chat"
-msgstr "Заблокированный чат"
-
-#: src/ui/chats.rs:2201 src/ui/conversation.rs:684 src/ui/conversation.rs:9777
-msgid "Copy number"
-msgstr "Скопировать номер"
-
-#: src/ui/chats.rs:2210 src/ui/conversation.rs:671
-msgid "Info"
-msgstr ""
-
-#: src/ui/chats.rs:2262
-#, fuzzy
+#: src/ui/chats.rs:2318
 msgid "Default"
 msgstr "По умолчанию"
 
-#: src/ui/chats.rs:2263
-#, fuzzy
+#: src/ui/chats.rs:2319
 msgid "System sound"
-msgstr "Система"
+msgstr "Системный звук"
 
-#: src/ui/chats.rs:2264
-#, fuzzy
+#: src/ui/chats.rs:2320
 msgid "No sound"
-msgstr "Звук упоминания"
+msgstr "Без звука"
 
-#: src/ui/chats.rs:2274
+#: src/ui/chats.rs:2330
 msgid "Custom"
-msgstr ""
+msgstr "Свой"
 
-#: src/ui/chats.rs:2279 src/ui/settings.rs:2005
+#: src/ui/chats.rs:2335 src/ui/settings.rs:2214
 msgid "Choose a file…"
 msgstr "Выбрать файл…"
 
-#: src/ui/chats.rs:2286
-#, fuzzy
-msgid "Notification sound"
-msgstr "Уведомления"
-
-#: src/ui/chats.rs:2313
-#, fuzzy
+#: src/ui/chats.rs:2369
 msgid "8 hours"
-msgstr "24 часа"
+msgstr "8 часов"
 
-#: src/ui/chats.rs:2317
+#: src/ui/chats.rs:2373
 msgid "1 week"
-msgstr ""
+msgstr "1 неделя"
 
-#: src/ui/chats.rs:2320
+#: src/ui/chats.rs:2376
 msgid "Always"
-msgstr ""
+msgstr "Всегда"
 
 #: src/ui/conversation.rs:264
 #, rust-format
 msgid "Pinned message {index} of {count}: {text}"
 msgstr "Закреплённое сообщение {index} из {count}: {text}"
 
-#: src/ui/conversation.rs:308
+#: src/ui/conversation.rs:307
 msgid "Your chats appear on the left as they load."
-msgstr ""
+msgstr "Ваши чаты появятся слева по мере загрузки."
 
-#: src/ui/conversation.rs:310
+#: src/ui/conversation.rs:309
 msgid "Select a chat on the left."
-msgstr ""
+msgstr "Выберите чат слева."
 
-#: src/ui/conversation.rs:320
+#: src/ui/conversation.rs:319
 msgid "Ctrl+K to search · ? for keyboard shortcuts"
 msgstr "Ctrl+K для поиска · ? для сочетаний клавиш"
 
-#: src/ui/conversation.rs:650
+#: src/ui/conversation.rs:440
+msgid "Grupo bloqueado"
+msgstr "Группа заблокирована"
+
+#: src/ui/conversation.rs:442
+msgid "Pausado"
+msgstr "Пауза"
+
+#: src/ui/conversation.rs:475
+msgid "Retomar todas as auto-respostas"
+msgstr "Возобновить все автоответы"
+
+#: src/ui/conversation.rs:477
+msgid "Pausar todas as auto-respostas"
+msgstr "Приостановить все автоответы"
+
+#: src/ui/conversation.rs:508 src/ui/conversation.rs:539
+#: src/ui/conversation.rs:971
+msgid "Permitir neste grupo"
+msgstr "Разрешить в этой группе"
+
+#: src/ui/conversation.rs:785
 msgid "Select messages"
 msgstr "Выбрать сообщения"
 
-#: src/ui/conversation.rs:665
+#: src/ui/conversation.rs:800
 msgid "More"
-msgstr ""
+msgstr "Ещё"
 
-#: src/ui/conversation.rs:682
+#: src/ui/conversation.rs:824
+msgid "Marque \"Permitir neste grupo\" para o assistente responder aqui"
+msgstr "Включите «Разрешить в этой группе», чтобы ассистент отвечал здесь"
+
+#: src/ui/conversation.rs:827
+msgid "Auto-resposta neste chat"
+msgstr "Автоответ в этом чате"
+
+#: src/ui/conversation.rs:851
 msgid "Export chat…"
-msgstr ""
+msgstr "Экспорт чата…"
 
-#: src/ui/conversation.rs:685
-#, fuzzy
+#: src/ui/conversation.rs:854
 msgid "Close chat"
-msgstr "Очистить чат"
+msgstr "Закрыть чат"
 
-#: src/ui/conversation.rs:686 src/ui/conversation.rs:908 src/ui/pane.rs:224
+#: src/ui/conversation.rs:855 src/ui/conversation.rs:1110 src/ui/pane.rs:224
 msgid "Search messages"
 msgstr "Поиск сообщений"
 
-#: src/ui/conversation.rs:847 src/ui/call.rs:129 src/ui/call.rs:577
+#: src/ui/conversation.rs:858
+msgid "Auto-resposta"
+msgstr "Автоответ"
+
+#: src/ui/conversation.rs:1049 src/ui/call.rs:129 src/ui/call.rs:577
 msgid "Hang up"
 msgstr "Завершить звонок"
 
-#: src/ui/conversation.rs:1012
+#: src/ui/conversation.rs:1223
 #, rust-format
 msgid "{names} and {last} are recording audio…"
-msgstr ""
+msgstr "{names} и {last} записывают аудио…"
 
-#: src/ui/conversation.rs:1514
-#, fuzzy
+#: src/ui/conversation.rs:1852
+msgid "Comandos IA"
+msgstr "Команды ИИ"
+
+#: src/ui/conversation.rs:1905
+msgid "IA indisponível"
+msgstr "ИИ недоступен"
+
+#: src/ui/conversation.rs:1910
+msgid "Web desligada"
+msgstr "Веб выключен"
+
+#: src/ui/conversation.rs:2065
 msgid "You blocked this contact"
-msgstr "Вы покинули этот канал"
+msgstr "Вы заблокировали этот контакт"
 
-#: src/ui/conversation.rs:1526
+#: src/ui/conversation.rs:2077
 msgid "You left this channel"
 msgstr "Вы покинули этот канал"
 
-#: src/ui/conversation.rs:1530
+#: src/ui/conversation.rs:2081
 msgid "Channels are read-only in ZapWell"
 msgstr "Каналы в ZapWell доступны только для чтения"
 
-#: src/ui/conversation.rs:1553
+#: src/ui/conversation.rs:2104
 msgid "You left this group"
 msgstr "Вы покинули эту группу"
 
-#: src/ui/conversation.rs:1604
+#: src/ui/conversation.rs:2155
 msgid "Original group message unavailable"
 msgstr "Исходное сообщение группы недоступно"
 
-#: src/ui/conversation.rs:1732
+#: src/ui/conversation.rs:2322
 msgid "Attach"
 msgstr "Прикрепить"
 
-#: src/ui/conversation.rs:1831
+#: src/ui/conversation.rs:2360 src/ui/settings.rs:896
+msgid "Assistente de IA"
+msgstr "ИИ-ассистент"
+
+#: src/ui/conversation.rs:2450
 msgid "Type a message"
 msgstr "Введите сообщение"
 
-#: src/ui/conversation.rs:1834
+#: src/ui/conversation.rs:2453
 msgid "Add a caption"
 msgstr "Добавить подпись"
 
-#: src/ui/conversation.rs:1935
+#: src/ui/conversation.rs:2628
 msgid "Bold"
-msgstr ""
+msgstr "Жирный"
 
-#: src/ui/conversation.rs:1936
+#: src/ui/conversation.rs:2629
 msgid "Italic"
-msgstr ""
+msgstr "Курсив"
 
-#: src/ui/conversation.rs:1937
+#: src/ui/conversation.rs:2630
 msgid "Strikethrough"
-msgstr ""
+msgstr "Зачёркнутый"
 
-#: src/ui/conversation.rs:1938
+#: src/ui/conversation.rs:2631
 msgid "Monospace"
-msgstr ""
+msgstr "Моноширинный"
 
-#: src/ui/conversation.rs:2112
+#: src/ui/conversation.rs:2821
 msgid ""
 "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V "
 "pastes a picture"
@@ -673,84 +774,83 @@ msgstr ""
 "Enter отправляет · Shift+Enter для новой строки · *жирный* _курсив_ "
 "~зачёркнутый~ · Ctrl+V вставляет изображение"
 
-#: src/ui/conversation.rs:2114
+#: src/ui/conversation.rs:2823
 msgid "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"
 msgstr ""
 "Ctrl+Enter отправляет · *жирный* _курсив_ ~зачёркнутый~ · Ctrl+V вставляет "
 "изображение"
 
-#: src/ui/conversation.rs:2125
+#: src/ui/conversation.rs:2834
 msgid "Hide shortcut hints (bring them back from Keyboard shortcuts)"
 msgstr "Скрыть подсказки сочетаний клавиш (вернуть в окне «Сочетания клавиш»)"
 
-#: src/ui/conversation.rs:2140
+#: src/ui/conversation.rs:2849
 #, rust-format
 msgid "All shortcuts ({})"
 msgstr "Все сочетания клавиш ({})"
 
-#: src/ui/conversation.rs:2273
+#: src/ui/conversation.rs:2982
 msgid "Send files"
 msgstr "Отправить файлы"
 
-#: src/ui/conversation.rs:2279
+#: src/ui/conversation.rs:2988
 msgid "Send as document"
 msgstr "Отправить как документ"
 
-#: src/ui/conversation.rs:2283 src/ui/locations.rs:16
+#: src/ui/conversation.rs:2992 src/ui/locations.rs:16
 msgid "Send location"
 msgstr "Отправить геопозицию"
 
-#: src/ui/conversation.rs:2288 src/ui/polls.rs:16
+#: src/ui/conversation.rs:2997 src/ui/polls.rs:16
 msgid "Create poll"
 msgstr "Создать опрос"
 
-#: src/ui/conversation.rs:2350
+#: src/ui/conversation.rs:3059
 #, rust-format
 msgid "Voice message ({duration}) not sent"
 msgstr "Голосовое сообщение ({duration}) не отправлено"
 
-#: src/ui/conversation.rs:2352
+#: src/ui/conversation.rs:3061
 msgid "Discard voice message"
 msgstr "Удалить голосовое сообщение"
 
-#: src/ui/conversation.rs:2384
-#, fuzzy, rust-format
+#: src/ui/conversation.rs:3093
+#, rust-format
 msgid "Cancel sending {name}"
-msgstr "Данные сообщения"
+msgstr "Отменить отправку: {name}"
 
-#: src/ui/conversation.rs:2392
-#, fuzzy, rust-format
+#: src/ui/conversation.rs:3101
+#, rust-format
 msgid "Sending {name}"
-msgstr "Данные сообщения"
+msgstr "Отправка: {name}"
 
-#: src/ui/conversation.rs:2398
+#: src/ui/conversation.rs:3107
 #, rust-format
 msgid "{time} left"
-msgstr ""
+msgstr "осталось {time}"
 
-#: src/ui/conversation.rs:2534
-#, fuzzy
+#: src/ui/conversation.rs:3246
 msgid "Loading preview…"
-msgstr "Загрузка…"
+msgstr "Загрузка предпросмотра…"
 
-#: src/ui/conversation.rs:2545
+#: src/ui/conversation.rs:3257
 msgid "Remove link preview"
-msgstr ""
+msgstr "Убрать предпросмотр ссылки"
 
-#: src/ui/conversation.rs:2862
+#: src/ui/conversation.rs:3582
 msgid "You pinned a message"
 msgstr "Вы закрепили сообщение"
 
-#: src/ui/conversation.rs:2865
+#: src/ui/conversation.rs:3585
 msgid "A message was pinned"
 msgstr "Сообщение закреплено"
 
-#: src/ui/conversation.rs:2867
+#: src/ui/conversation.rs:3587
 #, rust-format
 msgid "{} pinned a message"
 msgstr "{} закрепил(а) сообщение"
 
-#: src/ui/conversation.rs:3613 src/notify.rs:19
+#: src/ui/conversation.rs:4371 src/notify.rs:19
 #, rust-format
 msgid "{} unread message"
 msgid_plural "{} unread messages"
@@ -758,190 +858,191 @@ msgstr[0] "{} непрочитанное сообщение"
 msgstr[1] "{} непрочитанных сообщения"
 msgstr[2] "{} непрочитанных сообщений"
 
-#: src/ui/conversation.rs:3801 src/ui/conversation.rs:3938
-#: src/ui/conversation.rs:3995 src/ui/conversation.rs:4838
-#: src/ui/conversation.rs:6884 src/ui/call.rs:1017 src/app/calls.rs:135
-#: src/app.rs:3060 src/app.rs:3079
+#: src/ui/conversation.rs:4613 src/ui/conversation.rs:4750
+#: src/ui/conversation.rs:4807 src/ui/conversation.rs:5716
+#: src/ui/conversation.rs:7833 src/ui/call.rs:1020 src/app/calls.rs:135
+#: src/app.rs:3815 src/app.rs:3834
 msgid "You"
 msgstr "Вы"
 
-#: src/ui/conversation.rs:3817
+#: src/ui/conversation.rs:4629
 #, rust-format
 msgid "Select message from {sender}, {time}: {summary}"
 msgstr "Выбрать сообщение от {sender} ({time}): {summary}"
 
-#: src/ui/conversation.rs:4739 src/ui/image_preview.rs:399
+#: src/ui/conversation.rs:5617 src/ui/image_preview.rs:399
 msgid "React"
 msgstr "Реакция"
 
-#: src/ui/conversation.rs:4766 src/ui/conversation.rs:7018
-#: src/ui/conversation.rs:7347 src/ui/image_preview.rs:386
+#: src/ui/conversation.rs:5644 src/ui/conversation.rs:7967
+#: src/ui/conversation.rs:8299 src/ui/image_preview.rs:386
 msgid "Reply"
 msgstr "Ответить"
 
-#: src/ui/conversation.rs:4790 src/ui/conversation.rs:7024
-#: src/ui/conversation.rs:7403 src/ui/dialogs.rs:791 src/ui/dialogs.rs:810
+#: src/ui/conversation.rs:5668 src/ui/conversation.rs:7973
+#: src/ui/conversation.rs:8355 src/ui/dialogs.rs:837 src/ui/dialogs.rs:856
 #: src/ui/image_preview.rs:419
 msgid "Forward"
 msgstr "Переслать"
 
-#: src/ui/conversation.rs:5262
+#: src/ui/conversation.rs:6163
 msgid "Group calls happen on the phone"
 msgstr "Групповые звонки проходят на телефоне"
 
-#: src/ui/conversation.rs:6686 src/ui/conversation.rs:7039
-#: src/ui/conversation.rs:7640 src/ui/message_info.rs:17
+#: src/ui/conversation.rs:7630 src/ui/conversation.rs:7989
+#: src/ui/conversation.rs:8605 src/ui/message_info.rs:17
 msgid "Message info"
 msgstr "Данные сообщения"
 
-#: src/ui/conversation.rs:6954
-#, fuzzy
+#: src/ui/conversation.rs:7903
 msgid "Remove reaction"
 msgstr "Убрать реакцию"
 
-#: src/ui/conversation.rs:7019 src/ui/conversation.rs:7364
+#: src/ui/conversation.rs:7968 src/ui/conversation.rs:8316
 msgid "Reply privately"
 msgstr "Ответить лично"
 
-#: src/ui/conversation.rs:7020 src/ui/conversation.rs:7376
+#: src/ui/conversation.rs:7969 src/ui/conversation.rs:8328
 msgid "Star"
 msgstr "Отметить"
 
-#: src/ui/conversation.rs:7021 src/ui/conversation.rs:7374
+#: src/ui/conversation.rs:7970 src/ui/conversation.rs:8326
 msgid "Unstar"
 msgstr "Снять отметку"
 
-#: src/ui/conversation.rs:7022 src/ui/conversation.rs:7390
+#: src/ui/conversation.rs:7971 src/ui/conversation.rs:8342
 msgid "Pin message"
 msgstr "Закрепить сообщение"
 
-#: src/ui/conversation.rs:7023 src/ui/conversation.rs:7388
+#: src/ui/conversation.rs:7972 src/ui/conversation.rs:8340
 msgid "Unpin message"
 msgstr "Открепить сообщение"
 
-#: src/ui/conversation.rs:7025 src/ui/conversation.rs:7415
+#: src/ui/conversation.rs:7974 src/ui/conversation.rs:8367
 msgid "Open in the viewer"
 msgstr "Открыть в просмотре"
 
-#: src/ui/conversation.rs:7026 src/ui/conversation.rs:7429
+#: src/ui/conversation.rs:7975 src/ui/conversation.rs:8381
 msgid "Select"
 msgstr "Выбрать"
 
-#: src/ui/conversation.rs:7027 src/ui/conversation.rs:7495
+#: src/ui/conversation.rs:7976 src/ui/conversation.rs:8450 src/ui/info.rs:1910
+msgid "Copy link"
+msgstr "Копировать ссылку"
+
+#: src/ui/conversation.rs:7977 src/ui/conversation.rs:8460
 msgid "Copy text"
 msgstr "Копировать текст"
 
-#: src/ui/conversation.rs:7028 src/ui/conversation.rs:7511
+#: src/ui/conversation.rs:7978 src/ui/conversation.rs:8476
 msgid "Edit"
 msgstr "Изменить"
 
-#: src/ui/conversation.rs:7029 src/ui/conversation.rs:7219
-#: src/ui/conversation.rs:7527 src/ui/conversation.rs:7870
-#: src/ui/conversation.rs:11722
+#: src/ui/conversation.rs:7979 src/ui/conversation.rs:8171
+#: src/ui/conversation.rs:8492 src/ui/conversation.rs:8874
+#: src/ui/conversation.rs:12928
 msgid "Delete for everyone"
 msgstr "Удалить у всех"
 
-#: src/ui/conversation.rs:7030 src/ui/conversation.rs:7224
-#: src/ui/conversation.rs:7536 src/ui/conversation.rs:11723
+#: src/ui/conversation.rs:7980 src/ui/conversation.rs:8176
+#: src/ui/conversation.rs:8501 src/ui/conversation.rs:12929
 msgid "Delete for me"
 msgstr "Удалить у меня"
 
-#: src/ui/conversation.rs:7032 src/ui/conversation.rs:7565
+#: src/ui/conversation.rs:7982 src/ui/conversation.rs:8530
 msgid "Open in system player"
 msgstr "Открыть в системном плеере"
 
-#: src/ui/conversation.rs:7033 src/ui/conversation.rs:7567
-#: src/ui/picker.rs:1609
+#: src/ui/conversation.rs:7983 src/ui/conversation.rs:8532
+#: src/ui/picker.rs:1617
 msgid "Open file"
 msgstr "Открыть файл"
 
-#: src/ui/conversation.rs:7034 src/ui/conversation.rs:7577
-#: src/ui/image_preview.rs:302 src/ui/image_preview.rs:628
+#: src/ui/conversation.rs:7984 src/ui/conversation.rs:8542
+#: src/ui/image_preview.rs:302 src/ui/image_preview.rs:633
 msgid "Copy image"
 msgstr "Копировать изображение"
 
-#: src/ui/conversation.rs:7035 src/ui/conversation.rs:7586
-#: src/ui/image_preview.rs:444 src/ui/image_preview.rs:629
+#: src/ui/conversation.rs:7985 src/ui/conversation.rs:8551
+#: src/ui/image_preview.rs:444 src/ui/image_preview.rs:634
 msgid "Save as…"
 msgstr "Сохранить как…"
 
-#: src/ui/conversation.rs:7036 src/ui/conversation.rs:7598
+#: src/ui/conversation.rs:7986 src/ui/conversation.rs:8563
 msgid "Show in folder"
 msgstr "Показать в папке"
 
-#: src/ui/conversation.rs:7037 src/ui/conversation.rs:7611
+#: src/ui/conversation.rs:7987 src/ui/conversation.rs:8576
 msgid "Downloading…"
 msgstr "Скачивание…"
 
-#: src/ui/conversation.rs:7038 src/ui/conversation.rs:7613
-#: src/ui/image_preview.rs:460 src/ui/image_preview.rs:815
-#: src/ui/image_preview.rs:823 src/ui/image_preview.rs:905
+#: src/ui/conversation.rs:7988 src/ui/conversation.rs:8578
+#: src/ui/image_preview.rs:460 src/ui/image_preview.rs:816
+#: src/ui/image_preview.rs:824 src/ui/image_preview.rs:906
 msgid "Download"
 msgstr "Скачать"
 
-#: src/ui/conversation.rs:7040 src/ui/conversation.rs:7652
+#: src/ui/conversation.rs:7990 src/ui/conversation.rs:8617
 msgid "Reload earlier messages"
 msgstr "Перезагрузить более ранние сообщения"
 
-#: src/ui/conversation.rs:7041 src/ui/conversation.rs:7665
+#: src/ui/conversation.rs:7991 src/ui/conversation.rs:8630
 msgid "Copy message ID"
 msgstr "Копировать ID сообщения"
 
-#: src/ui/conversation.rs:7284
+#: src/ui/conversation.rs:8236
 msgid "Remove your reaction"
 msgstr "Убрать реакцию"
 
-#: src/ui/conversation.rs:7301
+#: src/ui/conversation.rs:8253
 msgid "React with any emoji"
 msgstr "Отреагировать любым эмодзи"
 
-#: src/ui/conversation.rs:7460 src/ui/conversation.rs:7866
+#: src/ui/conversation.rs:8412 src/ui/conversation.rs:8870
 #, rust-format
 msgid "{option}, unavailable: {reason}"
-msgstr ""
+msgstr "{option}, недоступно: {reason}"
 
-#: src/ui/conversation.rs:7708
+#: src/ui/conversation.rs:8673
 #, rust-format
 msgid "Card {number}: {button}"
-msgstr ""
+msgstr "Карточка {number}: {button}"
 
-#: src/ui/conversation.rs:7750
-#, fuzzy
+#: src/ui/conversation.rs:8715
 msgid "Go to replied message"
-msgstr "Нет отмеченных сообщений"
+msgstr "Перейти к исходному сообщению"
 
-#: src/ui/conversation.rs:7761
+#: src/ui/conversation.rs:8726
 #, rust-format
 msgid "Info about {name}"
-msgstr ""
+msgstr "Информация об отправителе: {name}"
 
-#: src/ui/conversation.rs:7839
-#, fuzzy
+#: src/ui/conversation.rs:8843
 msgid "Only messages you sent"
-msgstr "Сообщения не найдены"
+msgstr "Только сообщения, которые вы отправили"
 
-#: src/ui/conversation.rs:7841
+#: src/ui/conversation.rs:8845
 msgid "The time limit has passed"
-msgstr ""
+msgstr "Срок истёк"
 
-#: src/ui/conversation.rs:8370
+#: src/ui/conversation.rs:9379
 #, rust-format
 msgid "Updated {time}"
 msgstr "Обновлено в {time}"
 
-#: src/ui/conversation.rs:8385 src/ui/conversation.rs:8594
+#: src/ui/conversation.rs:9394 src/ui/conversation.rs:9599
 msgid "Open WhatsApp on your phone to follow it."
 msgstr "Откройте WhatsApp на телефоне, чтобы следить за ними."
 
-#: src/ui/conversation.rs:8429
+#: src/ui/conversation.rs:9446 src/app.rs:3020
 msgid "Chat"
 msgstr "Написать"
 
-#: src/ui/conversation.rs:8444
+#: src/ui/conversation.rs:9461
 msgid "Add"
 msgstr "Добавить"
 
-#: src/ui/conversation.rs:8492
+#: src/ui/conversation.rs:9497
 #, rust-format
 msgid "{} sticker"
 msgid_plural "{} stickers"
@@ -949,116 +1050,146 @@ msgstr[0] "{} стикер"
 msgstr[1] "{} стикера"
 msgstr[2] "{} стикеров"
 
-#: src/ui/conversation.rs:8505
+#: src/ui/conversation.rs:9510
 msgid "View stickers"
 msgstr "Посмотреть стикеры"
 
-#: src/ui/conversation.rs:8612
+#: src/ui/conversation.rs:9617
 msgid "View once photo. For your privacy, it opens only on your phone."
 msgstr ""
 "Одноразовое фото. В целях конфиденциальности оно открывается только на "
 "телефоне."
 
-#: src/ui/conversation.rs:8616
+#: src/ui/conversation.rs:9621
 msgid "View once video. For your privacy, it opens only on your phone."
 msgstr ""
 "Одноразовое видео. В целях конфиденциальности оно открывается только на "
 "телефоне."
 
-#: src/ui/conversation.rs:8620
+#: src/ui/conversation.rs:9625
 msgid "View once voice message. For your privacy, it opens only on your phone."
 msgstr ""
 "Одноразовое голосовое сообщение. В целях конфиденциальности оно открывается "
 "только на телефоне."
 
-#: src/ui/conversation.rs:8624
+#: src/ui/conversation.rs:9629
 msgid "View once audio. For your privacy, it opens only on your phone."
 msgstr ""
 "Одноразовое аудио. В целях конфиденциальности оно открывается только на "
 "телефоне."
 
-#: src/ui/conversation.rs:8628
+#: src/ui/conversation.rs:9633
 msgid "View once message. For your privacy, it opens only on your phone."
 msgstr ""
 "Одноразовое сообщение. В целях конфиденциальности оно открывается только на "
 "телефоне."
 
-#: src/ui/conversation.rs:8630
+#: src/ui/conversation.rs:9635
 msgid "This message can only be seen on your phone."
 msgstr "Это сообщение можно посмотреть только на телефоне."
 
-#: src/ui/conversation.rs:8972
+#: src/ui/conversation.rs:9977
 msgid "Save all…"
 msgstr "Сохранить все…"
 
-#: src/ui/conversation.rs:9260 src/ui/conversation.rs:10328
-#, fuzzy
+#: src/ui/conversation.rs:10287 src/ui/conversation.rs:11375
 msgid "Download failed. Click to retry."
-msgstr "Загружать файлы автоматически"
+msgstr "Не удалось скачать. Нажмите, чтобы повторить."
 
-#: src/ui/conversation.rs:9403 src/ui/dialogs.rs:225
-#, fuzzy
+#: src/ui/conversation.rs:10430 src/ui/dialogs.rs:233
 msgid "Sending reply…"
-msgstr "Отправка набора стикеров…"
+msgstr "Отправка ответа…"
 
-#: src/ui/conversation.rs:9404 src/ui/dialogs.rs:227
-#, fuzzy
+#: src/ui/conversation.rs:10431 src/ui/dialogs.rs:235
 msgid "Connect to WhatsApp to reply"
-msgstr "Подключитесь к WhatsApp, чтобы создать группу."
+msgstr "Подключитесь к WhatsApp, чтобы ответить"
 
-#: src/ui/conversation.rs:9405
+#: src/ui/conversation.rs:10432
 msgid "This conversation is read-only"
-msgstr ""
+msgstr "Этот чат доступен только для чтения"
 
-#: src/ui/conversation.rs:9406
+#: src/ui/conversation.rs:10433
 msgid "Reply options are for the recipient"
-msgstr ""
+msgstr "Варианты ответа предназначены получателю"
 
-#: src/ui/conversation.rs:9407
-#, fuzzy
+#: src/ui/conversation.rs:10434
 msgid "Open this option in WhatsApp Web or on your phone"
-msgstr "Откройте WhatsApp на телефоне, чтобы следить за ними."
+msgstr "Откройте этот вариант в WhatsApp Web или на телефоне"
 
-#: src/ui/conversation.rs:9586
+#: src/ui/conversation.rs:10612
 #, rust-format
 msgid "Send reply: {label}"
-msgstr ""
+msgstr "Отправить ответ: {label}"
 
-#: src/ui/conversation.rs:9590 src/ui/login.rs:307
-#, fuzzy
+#: src/ui/conversation.rs:10616 src/ui/login.rs:307
 msgid "Copy code"
-msgstr "Копировать текст"
+msgstr "Копировать код"
 
-#: src/ui/conversation.rs:9776 src/ui/dialogs.rs:2051
+#: src/ui/conversation.rs:10802 src/ui/dialogs.rs:2149
 msgid "Message"
 msgstr "Написать сообщение"
 
-#: src/ui/conversation.rs:10032 src/ui/locations.rs:52
+#: src/ui/conversation.rs:10907
+#, rust-format
+msgid "{} page"
+msgid_plural "{} pages"
+msgstr[0] "{} страница"
+msgstr[1] "{} страницы"
+msgstr[2] "{} страниц"
+
+#: src/ui/conversation.rs:11079 src/ui/locations.rs:52
 msgid "Open in a map"
 msgstr "Открыть на карте"
 
-#: src/ui/conversation.rs:10797
+#: src/ui/conversation.rs:11844
 msgid "Pause"
 msgstr "Пауза"
 
-#: src/ui/conversation.rs:10799 src/ui/settings.rs:1988
+#: src/ui/conversation.rs:11846 src/ui/settings.rs:2197
 msgid "Play"
 msgstr "Воспроизвести"
 
-#: src/ui/conversation.rs:10828
+#: src/ui/conversation.rs:11875
 msgid "Back to the message (Esc)"
 msgstr "Вернуть в сообщение (Esc)"
 
-#: src/ui/conversation.rs:10830
+#: src/ui/conversation.rs:11877
 msgid "Fill the window"
 msgstr "На всё окно"
 
-#: src/ui/conversation.rs:11669
-#, fuzzy
-msgid "Cancel selection"
-msgstr "Отмена (Esc)"
+#: src/ui/conversation.rs:12667
+msgid "Transcrever de novo"
+msgstr "Расшифровать заново"
 
-#: src/ui/conversation.rs:11678 src/ui/new_group.rs:146
+#: src/ui/conversation.rs:12684
+msgid "Transcrevendo áudio…"
+msgstr "Расшифровка аудио…"
+
+#: src/ui/conversation.rs:12695
+msgid "Transcrição em andamento…"
+msgstr "Идёт расшифровка…"
+
+#: src/ui/conversation.rs:12702
+msgid "Atualizar"
+msgstr "Обновить"
+
+#: src/ui/conversation.rs:12720
+msgid "Não foi possível transcrever: "
+msgstr "Не удалось расшифровать: "
+
+#: src/ui/conversation.rs:12729
+msgid "Tentar novamente"
+msgstr "Повторить"
+
+#: src/ui/conversation.rs:12742
+msgid "Transcrever"
+msgstr "Расшифровать"
+
+#: src/ui/conversation.rs:12875
+msgid "Cancel selection"
+msgstr "Отменить выбор"
+
+#: src/ui/conversation.rs:12884 src/ui/new_group.rs:101
 #, rust-format
 msgid "{count} selected"
 msgid_plural "{count} selected"
@@ -1066,134 +1197,129 @@ msgstr[0] "Выбран {count}"
 msgstr[1] "Выбрано {count}"
 msgstr[2] "Выбрано {count}"
 
-#: src/ui/conversation.rs:11692
-#, fuzzy
+#: src/ui/conversation.rs:12898
 msgid "Forward…"
-msgstr "Переслать"
+msgstr "Переслать…"
 
-#: src/ui/conversation.rs:11708
-#, fuzzy
+#: src/ui/conversation.rs:12914
 msgid "Delete…"
-msgstr "Удалить"
+msgstr "Удалить…"
 
-#: src/ui/conversation.rs:13594
+#: src/ui/conversation.rs:15618
 msgid "View once"
 msgstr "Просмотр один раз"
 
-#: src/ui/conversation.rs:13623
+#: src/ui/conversation.rs:15647
 msgid "The recipient can open this photo only once, on their phone."
 msgstr "Получатель сможет открыть это фото только один раз на телефоне."
 
-#: src/ui/dialogs.rs:179
-#, fuzzy
+#: src/ui/dialogs.rs:187
 msgid "Choose an option"
-msgstr "Выбрать файл…"
+msgstr "Выберите вариант"
 
-#: src/ui/dialogs.rs:198 src/ui/dialogs.rs:899 src/ui/dialogs.rs:1231
-#: src/ui/dialogs.rs:1283 src/ui/locations.rs:27 src/ui/message_info.rs:28
-#: src/ui/labels.rs:234 src/ui/info.rs:283 src/ui/mod.rs:924
-#: src/ui/new_group.rs:57 src/ui/polls.rs:27 src/ui/polls.rs:468
+#: src/ui/dialogs.rs:206 src/ui/dialogs.rs:953 src/ui/dialogs.rs:1290
+#: src/ui/dialogs.rs:1342 src/ui/locations.rs:27 src/ui/message_info.rs:28
+#: src/ui/labels.rs:234 src/ui/info.rs:311 src/ui/mod.rs:1006
+#: src/ui/new_group.rs:59 src/ui/polls.rs:27 src/ui/polls.rs:467
 msgid "Close"
 msgstr "Закрыть"
 
-#: src/ui/dialogs.rs:209
-#, fuzzy
+#: src/ui/dialogs.rs:217
 msgid "This list is no longer available."
-msgstr "Это сообщение больше недоступно."
+msgstr "Этот список больше недоступен."
 
-#: src/ui/dialogs.rs:223
+#: src/ui/dialogs.rs:231
 msgid "This list can no longer receive replies."
-msgstr ""
-
-#: src/ui/dialogs.rs:350
-#, fuzzy
-msgid "Set up locked chats"
-msgstr "Заблокированный чат"
+msgstr "Этот список больше не принимает ответы."
 
 #: src/ui/dialogs.rs:358
+msgid "Set up locked chats"
+msgstr "Настроить заблокированные чаты"
+
+#: src/ui/dialogs.rs:366
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
 "code. This hides chats in ZapWell, it does not add another encryption layer."
-msgstr ""
+msgstr "Выберите локальный код для открытия вкладки «Заблокированные». Он не "
+"связан с кодом на телефоне. Он скрывает чаты в ZapWell, но не добавляет "
+"новый уровень шифрования."
 
-#: src/ui/dialogs.rs:363
+#: src/ui/dialogs.rs:371
 msgid ""
 "Enter your local ZapWell code. Leaving the Locked tab or closing the window "
 "locks it again."
-msgstr ""
+msgstr "Введите локальный код ZapWell. При выходе из вкладки "
+"«Заблокированные» или закрытии окна она снова блокируется."
 
-#: src/ui/dialogs.rs:374
-#, fuzzy
+#: src/ui/dialogs.rs:382
 msgid "Local code"
-msgstr "Код для заблокированных чатов"
+msgstr "Локальный код"
 
-#: src/ui/dialogs.rs:386
-#, fuzzy
+#: src/ui/dialogs.rs:394
 msgid "Confirm code"
-msgstr "Исходный код"
+msgstr "Подтвердите код"
 
-#: src/ui/dialogs.rs:398
-#, fuzzy
+#: src/ui/dialogs.rs:406
 msgid "That code did not match. Try again."
-msgstr "Не удалось создать группу. Попробуйте снова."
+msgstr "Код не совпадает. Попробуйте ещё раз."
 
-#: src/ui/dialogs.rs:407
+#: src/ui/dialogs.rs:415
 msgid "Set code and open"
-msgstr ""
+msgstr "Задать код и открыть"
 
-#: src/ui/dialogs.rs:409
-#, fuzzy
+#: src/ui/dialogs.rs:417
 msgid "Open locked chats"
-msgstr "Заблокированный чат"
+msgstr "Открыть заблокированные чаты"
 
-#: src/ui/dialogs.rs:420 src/ui/dialogs.rs:472 src/ui/dialogs.rs:1212
-#: src/ui/dialogs.rs:1428 src/ui/dialogs.rs:1631 src/ui/dialogs.rs:1720
-#: src/ui/dialogs.rs:1786 src/ui/dialogs.rs:1877 src/ui/dialogs.rs:2062
-#: src/ui/locations.rs:82 src/ui/settings.rs:1062 src/ui/settings.rs:1758
-#: src/ui/lock.rs:142 src/ui/accounts.rs:373 src/ui/info.rs:2122
-#: src/ui/polls.rs:154
+#: src/ui/dialogs.rs:428 src/ui/dialogs.rs:480 src/ui/dialogs.rs:1271
+#: src/ui/dialogs.rs:1487 src/ui/dialogs.rs:1698 src/ui/dialogs.rs:1818
+#: src/ui/dialogs.rs:1884 src/ui/dialogs.rs:1975 src/ui/dialogs.rs:2160
+#: src/ui/locations.rs:82 src/ui/settings.rs:1259 src/ui/settings.rs:1962
+#: src/ui/lock.rs:142 src/ui/accounts.rs:377 src/ui/info.rs:2324
+#: src/ui/polls.rs:153
 msgid "Cancel"
 msgstr "Отмена"
 
-#: src/ui/dialogs.rs:443
-#, fuzzy
+#: src/ui/dialogs.rs:451
 msgid "Lock this chat?"
-msgstr "этим чатом"
+msgstr "Заблокировать этот чат?"
 
-#: src/ui/dialogs.rs:449
+#: src/ui/dialogs.rs:457
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
 "phone. Open Locked with a separate local ZapWell code to read it."
-msgstr ""
+msgstr "Чат переместится во вкладку «Заблокированные» и исчезнет из обычного "
+"списка, поиска, счётчиков непрочитанного и уведомлений. Статус блокировки "
+"также синхронизируется с телефоном. Чтобы прочитать чат, откройте "
+"«Заблокированные» с отдельным локальным кодом ZapWell."
 
-#: src/ui/dialogs.rs:489
-#, fuzzy
+#: src/ui/dialogs.rs:497
 msgid "New chat"
-msgstr "Новый звонок"
+msgstr "Новый чат"
 
-#: src/ui/dialogs.rs:491 src/ui/new_group.rs:91
+#: src/ui/dialogs.rs:499 src/ui/new_group.rs:164
 msgid "Search contacts"
 msgstr "Поиск контактов"
 
-#: src/ui/dialogs.rs:512 src/ui/new_group.rs:292
+#: src/ui/dialogs.rs:553 src/ui/new_group.rs:364
 msgid "New group"
 msgstr "Новая группа"
 
-#: src/ui/dialogs.rs:516
+#: src/ui/dialogs.rs:557
 msgid "Add contact"
 msgstr "Добавить контакт"
 
-#: src/ui/dialogs.rs:527 src/ui/calls.rs:566 src/ui/new_group.rs:125
+#: src/ui/dialogs.rs:570 src/ui/calls.rs:618 src/ui/new_group.rs:203
 msgid "No matching contacts"
 msgstr "Нет подходящих контактов"
 
 #
-#: src/ui/dialogs.rs:587
+#: src/ui/dialogs.rs:631
 msgid "Forward message"
 msgstr "Переслать сообщение"
 
-#: src/ui/dialogs.rs:591
+#: src/ui/dialogs.rs:635
 #, rust-format
 msgid "Forward {count} message"
 msgid_plural "Forward {count} messages"
@@ -1201,21 +1327,21 @@ msgstr[0] "Переслать {count} сообщение"
 msgstr[1] "Переслать {count} сообщения"
 msgstr[2] "Переслать {count} сообщений"
 
-#: src/ui/dialogs.rs:616
+#: src/ui/dialogs.rs:660
 msgid "Forward to these chats?"
 msgstr "Переслать в эти чаты?"
 
-#: src/ui/dialogs.rs:781 src/ui/info.rs:281 src/ui/info.rs:1212
-#: src/ui/info.rs:1852 src/ui/new_group.rs:35 src/ui/new_group.rs:463
+#: src/ui/dialogs.rs:827 src/ui/info.rs:309 src/ui/info.rs:1372
+#: src/ui/info.rs:2007 src/ui/new_group.rs:37 src/ui/new_group.rs:348
 msgid "Back"
 msgstr "Назад"
 
 #
-#: src/ui/dialogs.rs:805
+#: src/ui/dialogs.rs:851
 msgid "Review recipients"
 msgstr "Проверить получателей"
 
-#: src/ui/dialogs.rs:828
+#: src/ui/dialogs.rs:874
 #, rust-format
 msgid "{count} recipient selected"
 msgid_plural "{count} recipients selected"
@@ -1223,12 +1349,12 @@ msgstr[0] "{count} получатель выбран"
 msgstr[1] "{count} получателя выбрано"
 msgstr[2] "{count} получателей выбрано"
 
-#: src/ui/dialogs.rs:852
+#: src/ui/dialogs.rs:898
 msgid "Messages forwarded many times can be sent to one chat at a time"
 msgstr ""
 "Сообщения, пересланные много раз, можно отправлять только в один чат за раз"
 
-#: src/ui/dialogs.rs:860
+#: src/ui/dialogs.rs:906
 #, rust-format
 msgid "You can forward to up to {count} chat"
 msgid_plural "You can forward to up to {count} chats"
@@ -1236,40 +1362,42 @@ msgstr[0] "Можно переслать не более чем в {count} ча�
 msgstr[1] "Можно переслать не более чем в {count} чата"
 msgstr[2] "Можно переслать не более чем в {count} чатов"
 
-#: src/ui/dialogs.rs:964 src/ui/settings.rs:888 src/ui/settings.rs:1836
+#: src/ui/dialogs.rs:1018 src/ui/settings.rs:1080 src/ui/settings.rs:2040
 msgid "Keyboard shortcuts"
 msgstr "Сочетания клавиш"
 
-#: src/ui/dialogs.rs:1016
+#: src/ui/dialogs.rs:1070
 msgid "Show shortcut hints under the message box"
 msgstr "Показывать подсказки сочетаний клавиш под полем ввода"
 
-#: src/ui/dialogs.rs:1026 src/ui/settings.rs:884 src/ui/settings.rs:1847
+#: src/ui/dialogs.rs:1080 src/ui/settings.rs:1076 src/ui/settings.rs:2051
 msgid "About"
 msgstr "О программе"
 
-#: src/ui/dialogs.rs:1032
-#, fuzzy, rust-format
+#: src/ui/dialogs.rs:1086
+#, rust-format
 msgid "Version {version}"
-msgstr "Обновить до {version}"
+msgstr "Версия {version}"
 
-#: src/ui/dialogs.rs:1042
+#: src/ui/dialogs.rs:1096
 msgid ""
 "A native WhatsApp client written in Rust with egui. It connects through "
 "whatsapp-rust. Messages are end-to-end encrypted on this device."
-msgstr ""
+msgstr "Нативный клиент WhatsApp на Rust с egui. Подключается через "
+"whatsapp-rust. Сообщения шифруются сквозным шифрованием на этом устройстве."
 
-#: src/ui/dialogs.rs:1051
+#: src/ui/dialogs.rs:1105
 msgid ""
 "This is an unofficial client. Using it may be against WhatsApp's terms of "
 "service and could get an account suspended."
-msgstr ""
+msgstr "Это неофициальный клиент. Его использование может нарушать условия "
+"WhatsApp и привести к блокировке аккаунта."
 
-#: src/ui/dialogs.rs:1060 src/ui/settings.rs:889 src/ui/settings.rs:1858
+#: src/ui/dialogs.rs:1114 src/ui/settings.rs:1081 src/ui/settings.rs:2062
 msgid "Source code"
 msgstr "Исходный код"
 
-#: src/ui/dialogs.rs:1087
+#: src/ui/dialogs.rs:1146
 #, rust-format
 msgid "{count} selected message"
 msgid_plural "{count} selected messages"
@@ -1277,11 +1405,11 @@ msgstr[0] "{count} сообщение выбрано"
 msgstr[1] "{count} сообщения выбрано"
 msgstr[2] "{count} сообщений выбрано"
 
-#: src/ui/dialogs.rs:1097 src/ui/dialogs.rs:1118
+#: src/ui/dialogs.rs:1156 src/ui/dialogs.rs:1177
 msgid "this chat"
 msgstr "этим чатом"
 
-#: src/ui/dialogs.rs:1102
+#: src/ui/dialogs.rs:1161
 #, rust-format
 msgid ""
 "This deletes your chat with {name}, including all messages, on this computer "
@@ -1290,15 +1418,15 @@ msgstr ""
 "Ваш чат с {name} будет удалён вместе со всеми сообщениями на этом компьютере "
 "и на телефоне. Это действие нельзя отменить."
 
-#: src/ui/dialogs.rs:1108
+#: src/ui/dialogs.rs:1167
 msgid "Delete chat?"
 msgstr "Удалить чат?"
 
-#: src/ui/dialogs.rs:1110 src/ui/dialogs.rs:1522
+#: src/ui/dialogs.rs:1169 src/ui/dialogs.rs:1581
 msgid "Delete"
 msgstr "Удалить"
 
-#: src/ui/dialogs.rs:1123
+#: src/ui/dialogs.rs:1182
 #, rust-format
 msgid ""
 "This clears every message in your chat with {name}, including downloaded "
@@ -1309,21 +1437,19 @@ msgstr ""
 "удалены на этом компьютере и на телефоне. Сам чат останется. Это действие "
 "нельзя отменить."
 
-#: src/ui/dialogs.rs:1129
+#: src/ui/dialogs.rs:1188
 msgid "Clear chat?"
 msgstr "Очистить чат?"
 
-#: src/ui/dialogs.rs:1145 src/ui/dialogs.rs:1157
-#, fuzzy
+#: src/ui/dialogs.rs:1204 src/ui/dialogs.rs:1216
 msgid "Group invite"
-msgstr "Информация о группе"
+msgstr "Приглашение в группу"
 
-#: src/ui/dialogs.rs:1149
-#, fuzzy
+#: src/ui/dialogs.rs:1208
 msgid "Looking up the group…"
-msgstr "Создание группы…"
+msgstr "Поиск группы…"
 
-#: src/ui/dialogs.rs:1166 src/ui/info.rs:501
+#: src/ui/dialogs.rs:1225 src/ui/info.rs:529
 #, rust-format
 msgid "{} member"
 msgid_plural "{} members"
@@ -1331,62 +1457,59 @@ msgstr[0] "{} участник"
 msgstr[1] "{} участника"
 msgstr[2] "{} участников"
 
-#: src/ui/dialogs.rs:1184
+#: src/ui/dialogs.rs:1243
 msgid "An admin must approve your request before you join."
-msgstr ""
+msgstr "Прежде чем вы присоединитесь, запрос должен одобрить администратор."
 
-#: src/ui/dialogs.rs:1194
-#, fuzzy
+#: src/ui/dialogs.rs:1253
 msgid "Open chat"
-msgstr "Очистить чат"
+msgstr "Открыть чат"
 
-#: src/ui/dialogs.rs:1195
+#: src/ui/dialogs.rs:1254
 msgid "Request to join"
-msgstr ""
+msgstr "Запросить вступление"
 
-#: src/ui/dialogs.rs:1196
-#, fuzzy
+#: src/ui/dialogs.rs:1255
 msgid "Join group"
-msgstr "Новая группа"
+msgstr "Вступить в группу"
 
-#: src/ui/dialogs.rs:1199
-#, fuzzy
+#: src/ui/dialogs.rs:1258
 msgid "Joining…"
-msgstr "Гудки…"
+msgstr "Присоединение…"
 
-#: src/ui/dialogs.rs:1252
+#: src/ui/dialogs.rs:1311
 msgid "Downloading the pack…"
 msgstr "Загрузка набора…"
 
-#: src/ui/dialogs.rs:1276
+#: src/ui/dialogs.rs:1335
 msgid "Add to my stickers"
 msgstr "Добавить в мои стикеры"
 
-#: src/ui/dialogs.rs:1300
+#: src/ui/dialogs.rs:1359
 msgid "Make a sticker"
 msgstr "Создать стикер"
 
-#: src/ui/dialogs.rs:1364
+#: src/ui/dialogs.rs:1423
 msgid "Size"
 msgstr "Размер"
 
-#: src/ui/dialogs.rs:1379
+#: src/ui/dialogs.rs:1438
 msgid "Keep the transparent background"
 msgstr "Сохранить прозрачный фон"
 
-#: src/ui/dialogs.rs:1396
+#: src/ui/dialogs.rs:1455
 msgid "Emojis that describe it, like 😂 or ❤️"
 msgstr "Эмодзи, которые его описывают, например 😂 или ❤️"
 
-#: src/ui/dialogs.rs:1413 src/ui/locations.rs:87
+#: src/ui/dialogs.rs:1472 src/ui/locations.rs:87
 msgid "Send"
 msgstr "Отправить"
 
-#: src/ui/dialogs.rs:1442
+#: src/ui/dialogs.rs:1501
 msgid "Start over?"
 msgstr "Начать заново?"
 
-#: src/ui/dialogs.rs:1446
+#: src/ui/dialogs.rs:1505
 msgid ""
 "ZapWell keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
@@ -1398,19 +1521,19 @@ msgstr ""
 "вернётся с телефона. После этого удалите старую запись ZapWell в разделе "
 "«Связанные устройства» на телефоне."
 
-#: src/ui/dialogs.rs:1450
+#: src/ui/dialogs.rs:1509
 msgid ""
 "If you can restore the original keyring instead, choose Cancel and Try "
 "again: nothing is lost that way."
 msgstr ""
 "Если вместо этого вы можете восстановить исходную связку ключей, выберите "
-"«Отмена», а затем «Try again»: так ничего не потеряется."
+"«Отмена», а затем «Повторить»: так ничего не потеряется."
 
-#: src/ui/dialogs.rs:1453
+#: src/ui/dialogs.rs:1512
 msgid "Start over"
 msgstr "Начать заново"
 
-#: src/ui/dialogs.rs:1461
+#: src/ui/dialogs.rs:1520
 msgid ""
 "This removes the message from your phone and linked devices. Other people "
 "keep their copy. Connect to WhatsApp to delete it. This cannot be undone."
@@ -1419,7 +1542,7 @@ msgstr ""
 "участников останутся их копии. Подключитесь к WhatsApp, чтобы удалить его. "
 "Это действие нельзя отменить."
 
-#: src/ui/dialogs.rs:1462
+#: src/ui/dialogs.rs:1521
 msgid ""
 "Everyone in this chat will see \"This message was deleted\" instead. It "
 "cannot be undone."
@@ -1427,7 +1550,7 @@ msgstr ""
 "Все в этом чате увидят вместо него \"Это сообщение удалено\". Это действие "
 "нельзя отменить."
 
-#: src/ui/dialogs.rs:1463
+#: src/ui/dialogs.rs:1522
 msgid ""
 "This removes these messages from your phone and linked devices. Other people "
 "keep their copy. Connect to WhatsApp to delete them. This cannot be undone."
@@ -1436,7 +1559,7 @@ msgstr ""
 "других людей останутся их копии. Подключитесь к WhatsApp, чтобы удалить "
 "сообщения. Это действие нельзя отменить."
 
-#: src/ui/dialogs.rs:1464
+#: src/ui/dialogs.rs:1523
 #, rust-format
 msgid ""
 "Everyone in this chat will see \"This message was deleted\" in place of the "
@@ -1454,15 +1577,15 @@ msgstr[2] ""
 "Все в этом чате увидят «Это сообщение удалено» вместо выбранных сообщений. "
 "Это действие нельзя отменить."
 
-#: src/ui/dialogs.rs:1492
+#: src/ui/dialogs.rs:1551
 msgid "Delete for everyone?"
 msgstr "Удалить у всех?"
 
-#: src/ui/dialogs.rs:1494
+#: src/ui/dialogs.rs:1553
 msgid "Delete for me?"
 msgstr "Удалить у меня?"
 
-#: src/ui/dialogs.rs:1536
+#: src/ui/dialogs.rs:1595
 #, rust-format
 msgid ""
 "This deletes \"{name}\" and its stickers from this computer. To use it "
@@ -1471,19 +1594,19 @@ msgstr ""
 "Набор «{name}» и его стикеры будут удалены с этого компьютера. Чтобы снова "
 "им пользоваться, импортируйте его ещё раз."
 
-#: src/ui/dialogs.rs:1542
+#: src/ui/dialogs.rs:1601
 msgid "Remove sticker pack?"
 msgstr "Удалить набор стикеров?"
 
-#: src/ui/dialogs.rs:1544 src/ui/dialogs.rs:1602 src/ui/dialogs.rs:1708
+#: src/ui/dialogs.rs:1603 src/ui/dialogs.rs:1669 src/ui/dialogs.rs:1806
 msgid "Remove"
 msgstr "Удалить"
 
-#: src/ui/dialogs.rs:1554 src/ui/lock.rs:123
+#: src/ui/dialogs.rs:1613 src/ui/lock.rs:123
 msgid "Unlink this computer?"
 msgstr "Отвязать этот компьютер?"
 
-#: src/ui/dialogs.rs:1557
+#: src/ui/dialogs.rs:1616 src/ui/dialogs.rs:1656
 msgid ""
 "This removes the device from WhatsApp and deletes the chats stored here. You "
 "can link again with a new code."
@@ -1491,15 +1614,15 @@ msgstr ""
 "Устройство будет удалено из WhatsApp, а сохранённые здесь чаты будут "
 "удалены. Привязать его снова можно с новым кодом."
 
-#: src/ui/dialogs.rs:1559 src/ui/lock.rs:139
+#: src/ui/dialogs.rs:1618 src/ui/lock.rs:139
 msgid "Unlink"
 msgstr "Отвязать"
 
-#: src/ui/dialogs.rs:1575
+#: src/ui/dialogs.rs:1634
 msgid "Clear the media cache?"
 msgstr "Очистить кэш медиафайлов?"
 
-#: src/ui/dialogs.rs:1579
+#: src/ui/dialogs.rs:1638
 #, rust-format
 msgid ""
 "This deletes the photos, videos, stickers and files {account} downloaded to "
@@ -1510,19 +1633,15 @@ msgstr ""
 "этот компьютер. Сообщения останутся, а вложения загрузятся снова при "
 "открытии, пока они есть в WhatsApp."
 
-#: src/ui/dialogs.rs:1584
+#: src/ui/dialogs.rs:1643
 msgid "Files in a download folder you chose are kept."
 msgstr "Файлы в выбранной вами папке загрузок сохранятся."
 
-#: src/ui/dialogs.rs:1587 src/ui/settings.rs:507
+#: src/ui/dialogs.rs:1646 src/ui/settings.rs:608
 msgid "Clear"
 msgstr "Очистить"
 
-#: src/ui/dialogs.rs:1597
-msgid "Remove this account?"
-msgstr "Удалить этот аккаунт?"
-
-#: src/ui/dialogs.rs:1600
+#: src/ui/dialogs.rs:1661
 msgid ""
 "This unlinks the number on this computer and deletes its local chats. Other "
 "accounts stay."
@@ -1530,114 +1649,136 @@ msgstr ""
 "Это отвяжет номер на этом компьютере и удалит локальные чаты. Другие "
 "аккаунты останутся."
 
-#: src/ui/dialogs.rs:1659
-msgid "Reset the invite link?"
-msgstr ""
+#: src/ui/dialogs.rs:1667
+msgid "Remove this account?"
+msgstr "Удалить этот аккаунт?"
 
-#: src/ui/dialogs.rs:1665
+#: src/ui/dialogs.rs:1726
+msgid "Reset the invite link?"
+msgstr "Сбросить ссылку-приглашение?"
+
+#: src/ui/dialogs.rs:1732
 msgid ""
 "The current link will stop working, and nobody can join with it any more. A "
 "new link replaces it."
-msgstr ""
+msgstr "Текущая ссылка перестанет работать, и по ней больше нельзя будет "
+"вступить. Её заменит новая ссылка."
 
-#: src/ui/dialogs.rs:1674 src/ui/info.rs:1770
+#: src/ui/dialogs.rs:1741 src/ui/info.rs:1925
 msgid "Reset link"
-msgstr ""
+msgstr "Сбросить ссылку"
 
-#: src/ui/dialogs.rs:1691
+#: src/ui/dialogs.rs:1754
+msgid "Join the call?"
+msgstr "Присоединиться к звонку?"
+
+#: src/ui/dialogs.rs:1759
+msgid ""
+"This link joins a video call. Your microphone and camera turn on as you join."
+msgstr "Эта ссылка ведёт в видеозвонок. При подключении включатся микрофон и "
+"камера."
+
+#: src/ui/dialogs.rs:1764
+msgid "This link joins a voice call. Your microphone turns on as you join."
+msgstr "Эта ссылка ведёт в аудиозвонок. При подключении включится микрофон."
+
+#: src/ui/dialogs.rs:1772
+msgid "Join"
+msgstr "Присоединиться"
+
+#: src/ui/dialogs.rs:1789
 msgid "Remove from the group?"
-msgstr ""
+msgstr "Удалить из группы?"
 
-#: src/ui/dialogs.rs:1697
+#: src/ui/dialogs.rs:1795
 #, rust-format
 msgid ""
 "{name} will no longer receive messages from {group}. You can add them again "
 "later."
-msgstr ""
+msgstr "{name} больше не будет получать сообщения из группы «{group}». "
+"Добавить снова можно позже."
 
-#: src/ui/dialogs.rs:1740
+#: src/ui/dialogs.rs:1838
 msgid "Leave this channel?"
 msgstr "Покинуть этот канал?"
 
-#: src/ui/dialogs.rs:1742
+#: src/ui/dialogs.rs:1840
 msgid "Leave this group?"
 msgstr "Покинуть эту группу?"
 
-#: src/ui/dialogs.rs:1749
+#: src/ui/dialogs.rs:1847
 msgid ""
 "You will not receive new messages. The local history stays on this computer."
 msgstr ""
 "Вы не будете получать новые сообщения. Локальная история остаётся на этом "
 "компьютере."
 
-#: src/ui/dialogs.rs:1769
+#: src/ui/dialogs.rs:1867
 msgid "Leave channel and archive"
 msgstr "Покинуть канал и архивировать"
 
-#: src/ui/dialogs.rs:1771
+#: src/ui/dialogs.rs:1869
 msgid "Leave group and archive"
 msgstr "Покинуть группу и архивировать"
 
-#: src/ui/dialogs.rs:1802
+#: src/ui/dialogs.rs:1900
 msgid "Link with a phone number"
-msgstr ""
+msgstr "Привязать по номеру телефона"
 
-#: src/ui/dialogs.rs:1808
+#: src/ui/dialogs.rs:1906
 msgid ""
 "Enter the WhatsApp phone number with its country code. Do not include a plus "
 "sign or leading zero. You will get a code to enter on the phone."
-msgstr ""
+msgstr "Введите номер телефона WhatsApp с кодом страны. Без знака «плюс» и "
+"ведущего нуля. Вы получите код, который нужно ввести на телефоне."
 
-#: src/ui/dialogs.rs:1857
+#: src/ui/dialogs.rs:1955
 msgid "Enter the whole number, starting with the country code"
-msgstr ""
+msgstr "Введите номер полностью, начиная с кода страны"
 
-#: src/ui/dialogs.rs:1864
-#, fuzzy
+#: src/ui/dialogs.rs:1962
 msgid "Get a code"
-msgstr "Секретный код"
+msgstr "Получить код"
 
-#: src/ui/dialogs.rs:1890
-#, fuzzy
+#: src/ui/dialogs.rs:1988
 msgid "New contact"
-msgstr "Добавить контакт"
+msgstr "Новый контакт"
 
-#: src/ui/dialogs.rs:1895
+#: src/ui/dialogs.rs:1993
 msgid ""
 "Enter a phone number with its country code. Add a name to save the contact, "
 "or leave it blank to message the number without saving it. WhatsApp uses the "
 "first name as the display name."
-msgstr ""
+msgstr "Введите номер телефона с кодом страны. Добавьте имя, чтобы сохранить "
+"контакт, или оставьте поле пустым, чтобы написать без сохранения. WhatsApp "
+"использует имя как отображаемое."
 
-#: src/ui/dialogs.rs:1954
-#, fuzzy
+#: src/ui/dialogs.rs:2052
 msgid "First name"
-msgstr "Первая камера"
+msgstr "Имя"
 
-#: src/ui/dialogs.rs:1955
-#, fuzzy
+#: src/ui/dialogs.rs:2053
 msgid "Surname"
-msgstr "Ваше имя"
+msgstr "Фамилия"
 
-#: src/ui/dialogs.rs:2014
+#: src/ui/dialogs.rs:2112
 msgid "Also save to your phone's contacts"
 msgstr "Также сохранить в контакты телефона"
 
-#: src/ui/dialogs.rs:2024 src/ui/dialogs.rs:2033
-#, fuzzy
+#: src/ui/dialogs.rs:2122 src/ui/dialogs.rs:2131
 msgid "Checking the number…"
-msgstr "Создание группы…"
+msgstr "Проверка номера…"
 
-#: src/ui/dialogs.rs:2037
+#: src/ui/dialogs.rs:2135
 msgid ""
 "Enter a phone number with its country code, using only digits, spaces, "
 "hyphens and brackets"
-msgstr ""
+msgstr "Введите номер телефона с кодом страны, используя только цифры, "
+"пробелы, дефисы и скобки"
 
-#: src/ui/dialogs.rs:2043
-#, fuzzy
+#: src/ui/dialogs.rs:2141
 msgid "Save contact"
-msgstr "Поиск контактов"
+msgstr "Сохранить контакт"
 
 #: src/ui/locations.rs:36
 msgid "Paste a map link or coordinates"
@@ -1654,36 +1795,36 @@ msgstr ""
 msgid "That is not a location."
 msgstr "Это не геопозиция."
 
-#: src/ui/settings.rs:271
+#: src/ui/settings.rs:347
 msgid "Settings"
 msgstr "Настройки"
 
-#: src/ui/settings.rs:288
+#: src/ui/settings.rs:366
 #, rust-format
 msgid "No settings match “{query}”."
 msgstr "Нет настроек, подходящих под «{query}»."
 
-#: src/ui/settings.rs:324
+#: src/ui/settings.rs:402
 msgid "Search settings"
 msgstr "Поиск в настройках"
 
-#: src/ui/settings.rs:342
+#: src/ui/settings.rs:435
 msgid "Appearance"
 msgstr "Внешний вид"
 
-#: src/ui/settings.rs:349
+#: src/ui/settings.rs:442
 msgid "Follow system uses your Omarchy colours."
 msgstr "«Как в системе» использует ваши цвета Omarchy."
 
-#: src/ui/settings.rs:353 src/ui/settings.rs:1140
+#: src/ui/settings.rs:446 src/ui/settings.rs:1337
 msgid "Theme"
 msgstr "Тема"
 
-#: src/ui/settings.rs:355
+#: src/ui/settings.rs:448
 msgid "Font"
 msgstr "Шрифт"
 
-#: src/ui/settings.rs:358
+#: src/ui/settings.rs:451
 msgid ""
 "System is your desktop's interface font. Inter looks the same on every "
 "computer."
@@ -1691,70 +1832,81 @@ msgstr ""
 "«Система» — шрифт интерфейса вашего рабочего стола. Inter выглядит одинаково "
 "на любом компьютере."
 
-#: src/ui/settings.rs:363
+#: src/ui/settings.rs:456
 msgid "Wallpaper"
 msgstr "Обои"
 
-#: src/ui/settings.rs:367 src/app.rs:3607 src/ui/image_preview.rs:248
+#: src/ui/settings.rs:460 src/app.rs:4362 src/ui/image_preview.rs:248
 msgid "Image"
 msgstr "Изображение"
 
-#: src/ui/settings.rs:377
+#: src/ui/settings.rs:470
 msgid "Zoom"
 msgstr "Масштаб"
 
-#: src/ui/settings.rs:380
+#: src/ui/settings.rs:473
 msgid "Ctrl+Plus and Ctrl+Minus work anywhere, and Ctrl+0 resets it."
 msgstr "Ctrl+Плюс и Ctrl+Минус работают везде, Ctrl+0 сбрасывает масштаб."
 
-#: src/ui/settings.rs:389
+#: src/ui/settings.rs:482
 msgid "Larger"
 msgstr "Крупнее"
 
-#: src/ui/settings.rs:407
+#: src/ui/settings.rs:500
 msgid "Smaller"
 msgstr "Мельче"
 
-#: src/ui/settings.rs:415
+#: src/ui/settings.rs:508
 msgid "Language"
 msgstr "Язык"
 
-#: src/ui/settings.rs:419 src/ui/settings.rs:1878
+#: src/ui/settings.rs:512 src/ui/settings.rs:2087
 msgid "Custom title bar"
 msgstr "Собственный заголовок окна"
 
-#: src/ui/settings.rs:422
+#: src/ui/settings.rs:515
 msgid ""
 "Draw ZapWell's own title bar and window buttons instead of the desktop's."
 msgstr ""
 "Рисовать собственный заголовок и кнопки окна ZapWell вместо стандартных "
 "элементов рабочего стола."
 
-#: src/ui/settings.rs:428 src/ui/rail.rs:293
+#: src/ui/settings.rs:521 src/ui/rail.rs:299
 msgid "Chats"
 msgstr "Чаты"
 
-#: src/ui/settings.rs:430
+#: src/ui/settings.rs:523
 msgid "Enter sends"
 msgstr "Enter отправляет"
 
-#: src/ui/settings.rs:431
+#: src/ui/settings.rs:524
 msgid "When off, Ctrl+Enter sends."
 msgstr "Если выключено, отправка по Ctrl+Enter."
 
-#: src/ui/settings.rs:435
+#: src/ui/settings.rs:528
+msgid "Autocorrect Portuguese"
+msgstr "Автокоррекция португальского"
+
+#: src/ui/settings.rs:531
+msgid ""
+"Fixes missing accents and a few common typos when you finish a word. "
+"Everything stays on this computer."
+msgstr "Исправляет пропущенные диакритические знаки и частые опечатки по "
+"завершении слова. Всё остаётся на этом компьютере."
+
+#: src/ui/settings.rs:536
 msgid "Download files automatically"
 msgstr "Загружать файлы автоматически"
 
-#: src/ui/settings.rs:438
+#: src/ui/settings.rs:539
 msgid "Files up to 64 MiB download as they come into view."
 msgstr "Файлы до 64 МиБ загружаются, когда появляются на экране."
 
-#: src/ui/settings.rs:443
+#: src/ui/settings.rs:544
 msgid "Fetch older history"
 msgstr "Загружать старую историю"
 
-#: src/ui/settings.rs:446
+#: src/ui/settings.rs:547
 msgid ""
 "Asks your phone in the background for older messages in the open, pinned and "
 "ten most recent chats."
@@ -1762,27 +1914,27 @@ msgstr ""
 "В фоне запрашивает у телефона более старые сообщения в открытом, "
 "закреплённых и десяти последних чатах."
 
-#: src/ui/settings.rs:453
+#: src/ui/settings.rs:554
 msgid "Pause other media while recording or playing"
 msgstr "Ставить другие медиа на паузу при записи и воспроизведении"
 
-#: src/ui/settings.rs:454
+#: src/ui/settings.rs:555
 msgid "Music and videos in other apps resume afterwards."
 msgstr "Музыка и видео в других приложениях потом продолжатся."
 
-#: src/ui/settings.rs:459 src/ui/settings.rs:468
+#: src/ui/settings.rs:560 src/ui/settings.rs:569
 msgid "Keep chats archived"
 msgstr "Оставлять чаты в архиве"
 
-#: src/ui/settings.rs:462
+#: src/ui/settings.rs:563
 msgid "When off, a new message brings an archived chat back to the list."
 msgstr "Если выключено, новое сообщение возвращает чат из архива в список."
 
-#: src/ui/settings.rs:483
+#: src/ui/settings.rs:584
 msgid "Locked chats code"
 msgstr "Код для заблокированных чатов"
 
-#: src/ui/settings.rs:486
+#: src/ui/settings.rs:587
 msgid ""
 "Opens the Locked tab on this computer. It hides chats, it does not encrypt "
 "them."
@@ -1790,35 +1942,35 @@ msgstr ""
 "Открывает вкладку «Заблокированные» на этом компьютере. Он скрывает чаты, но "
 "не шифрует их."
 
-#: src/ui/settings.rs:498
+#: src/ui/settings.rs:599
 msgid "Secret code"
 msgstr "Секретный код"
 
-#: src/ui/settings.rs:517 src/ui/settings.rs:2116
+#: src/ui/settings.rs:618 src/ui/settings.rs:2320
 msgid "Notifications"
 msgstr "Уведомления"
 
-#: src/ui/settings.rs:519
+#: src/ui/settings.rs:620
 msgid "Desktop notifications"
 msgstr "Уведомления на рабочем столе"
 
-#: src/ui/settings.rs:522
+#: src/ui/settings.rs:623
 msgid "For chats you are not looking at. Muted chats stay quiet."
 msgstr "Для чатов, которые вы сейчас не смотрите. Чаты без звука молчат."
 
-#: src/ui/settings.rs:529
+#: src/ui/settings.rs:630
 msgid "Show message content in notifications"
 msgstr "Показывать текст сообщений в уведомлениях"
 
-#: src/ui/settings.rs:530
+#: src/ui/settings.rs:631
 msgid "When off, they say only “New message”."
 msgstr "Если выключено, в них будет только «Новое сообщение»."
 
-#: src/ui/settings.rs:535
+#: src/ui/settings.rs:636
 msgid "Limit repeat notifications"
 msgstr "Ограничить повторные уведомления"
 
-#: src/ui/settings.rs:538
+#: src/ui/settings.rs:639
 msgid ""
 "After one notification, a chat stays quiet for 10 minutes. Opening the chat "
 "resets this. In groups, mentions and replies to you still notify."
@@ -1826,98 +1978,104 @@ msgstr ""
 "После одного уведомления чат молчит 10 минут. Если открыть чат, отсчёт "
 "сбрасывается. В группах упоминания и ответы вам по-прежнему приходят."
 
-#: src/ui/settings.rs:564 src/ui/settings.rs:2123
+#: src/ui/settings.rs:665 src/ui/settings.rs:2327
 msgid "Play sounds for group messages"
 msgstr "Звук для сообщений в группах"
 
-#: src/ui/settings.rs:567
+#: src/ui/settings.rs:668
 msgid "When off, only mentions and replies to you make a sound."
 msgstr "Если выключено, звучат только упоминания и ответы вам."
 
-#: src/ui/settings.rs:575
+#: src/ui/settings.rs:676
 msgid "Privacy"
 msgstr "Конфиденциальность"
 
-#: src/ui/settings.rs:577
+#: src/ui/settings.rs:678
 msgid "Off for your account, so only groups get them."
 msgstr "Выключены для вашего аккаунта, поэтому их получают только группы."
 
-#: src/ui/settings.rs:579
+#: src/ui/settings.rs:680
 msgid "Let people see when you read their messages."
 msgstr "Собеседники видят, когда вы прочитали их сообщения."
 
-#: src/ui/settings.rs:582
+#: src/ui/settings.rs:683
 msgid "Send read receipts"
 msgstr "Отправлять отчёты о прочтении"
 
-#: src/ui/settings.rs:587
+#: src/ui/settings.rs:688
 msgid "Show when you are typing"
 msgstr "Показывать, что вы печатаете"
 
-#: src/ui/settings.rs:593
-#, fuzzy
+#: src/ui/settings.rs:694
 msgid "Blocked contacts"
-msgstr "Все контакты"
+msgstr "Заблокированные контакты"
 
-#: src/ui/settings.rs:599
-#, fuzzy
+#: src/ui/settings.rs:700
 msgid "Manage"
-msgstr "Управление метками"
+msgstr "Управление"
 
-#: src/ui/settings.rs:615
+#: src/ui/settings.rs:716
 msgid ""
 "Could not load your account privacy. Trying again when ZapWell reconnects."
 msgstr ""
 "Не удалось загрузить настройки конфиденциальности аккаунта. Повторим, когда "
 "ZapWell переподключится."
 
-#: src/ui/settings.rs:620
+#: src/ui/settings.rs:721
 msgid "Connect to WhatsApp to change your account privacy."
 msgstr ""
 "Подключитесь к WhatsApp, чтобы изменить настройки конфиденциальности "
 "аккаунта."
 
-#: src/ui/settings.rs:625
+#: src/ui/settings.rs:726
 msgid "Loading your account privacy…"
 msgstr "Загрузка настроек конфиденциальности аккаунта…"
 
-#: src/ui/settings.rs:650
+#: src/ui/settings.rs:751
 msgid "Change who is excluded on your phone."
 msgstr "Кого исключить, меняется на телефоне."
 
-#: src/ui/settings.rs:668
+#: src/ui/settings.rs:769
 msgid "System"
 msgstr "Система"
 
-#: src/ui/settings.rs:670
+#: src/ui/settings.rs:774
+msgid "Show in the menu bar"
+msgstr "Показывать в строке меню"
+
+#: src/ui/settings.rs:777
+msgid "Closing the window keeps ZapWell in the Dock. Quit with Ctrl+Q."
+msgstr "При закрытии окна ZapWell остаётся в Dock. Выход по Ctrl+Q."
+
+#: src/ui/settings.rs:783
 msgid "Keep running when the window closes"
 msgstr "Продолжать работу после закрытия окна"
 
-#: src/ui/settings.rs:671
+#: src/ui/settings.rs:784
 msgid "Quit from the tray or with Ctrl+Q."
 msgstr "Выход из трея или по Ctrl+Q."
 
-#: src/ui/settings.rs:676 src/ui/settings.rs:684
+#: src/ui/settings.rs:790 src/ui/settings.rs:798
 msgid "Start at login"
 msgstr "Запускать при входе в систему"
 
-#: src/ui/settings.rs:677
+#: src/ui/settings.rs:791
 msgid "Starts in the tray, without a window."
 msgstr "Запускается в трее, без окна."
 
-#: src/ui/settings.rs:700
+#: src/ui/settings.rs:814
 msgid "Check for updates"
 msgstr "Проверять обновления"
 
-#: src/ui/settings.rs:703
+#: src/ui/settings.rs:817
 msgid "Asks GitHub once a day, sending only the ZapWell version."
 msgstr "Раз в день обращается к GitHub, передавая только версию ZapWell."
 
-#: src/ui/settings.rs:708
+#: src/ui/settings.rs:822
 msgid "Download updates automatically"
 msgstr "Загружать обновления автоматически"
 
-#: src/ui/settings.rs:711
+#: src/ui/settings.rs:825
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
 "ZapWell themselves."
@@ -1925,128 +2083,288 @@ msgstr ""
 "Когда перезапускать, решаете вы. Менеджеры пакетов и Flatpak обновляют "
 "ZapWell сами."
 
-#: src/ui/settings.rs:724
+#: src/ui/settings.rs:838
 #, rust-format
 msgid "Using {proxy} from the environment."
 msgstr "Используется {proxy} из окружения."
 
-#: src/ui/settings.rs:732
+#: src/ui/settings.rs:846
 msgid "For WhatsApp, media, and updates. Empty uses ALL_PROXY or HTTPS_PROXY."
 msgstr ""
 "Для WhatsApp, медиа и обновлений. Если пусто, используется ALL_PROXY или "
 "HTTPS_PROXY."
 
-#: src/ui/settings.rs:735
+#: src/ui/settings.rs:849
 msgid "Proxy"
 msgstr "Прокси"
 
-#: src/ui/settings.rs:755
+#: src/ui/settings.rs:869
 msgid "GIPHY API key"
 msgstr "Ключ API GIPHY"
 
-#: src/ui/settings.rs:759
+#: src/ui/settings.rs:873
 msgid "For GIF search. Replaces the key this build includes."
 msgstr "Для поиска GIF. Заменяет ключ, встроенный в эту сборку."
 
-#: src/ui/settings.rs:764
+#: src/ui/settings.rs:878
 msgid "For GIF search. Get a free key at developers.giphy.com."
 msgstr ""
 "Для поиска GIF. Бесплатный ключ можно получить на developers.giphy.com."
 
-#: src/ui/settings.rs:780 src/ui/settings.rs:2170 src/ui/settings.rs:2176
+#: src/ui/settings.rs:900
+msgid "Ativar assistente de IA"
+msgstr "Включить ИИ-ассистента"
+
+#: src/ui/settings.rs:901
+msgid "Modo do assistente"
+msgstr "Режим ассистента"
+
+#: src/ui/settings.rs:902
+msgid "IA Direta"
+msgstr "Прямой ИИ"
+
+#: src/ui/settings.rs:903
+msgid "Painel MCP (token)"
+msgstr "Панель MCP (токен)"
+
+#: src/ui/settings.rs:904
+msgid "Detectar IAs locais"
+msgstr "Найти локальные ИИ"
+
+#: src/ui/settings.rs:905
+msgid "Provedor de IA"
+msgstr "Провайдер ИИ"
+
+#: src/ui/settings.rs:906
+msgid "Chave API"
+msgstr "Ключ API"
+
+#: src/ui/settings.rs:907
+msgid "Personalidade (.md)"
+msgstr "Персона (.md)"
+
+#: src/ui/settings.rs:908
+msgid "Token do painel"
+msgstr "Токен панели"
+
+#: src/ui/settings.rs:909
+msgid "Conta no painel"
+msgstr "Аккаунт в панели"
+
+#: src/ui/settings.rs:910
+msgid "Limite de contexto"
+msgstr "Лимит контекста"
+
+#: src/ui/settings.rs:911
+msgid "Tempo limite"
+msgstr "Тайм-аут"
+
+#: src/ui/settings.rs:912
+msgid "Modelo padrão"
+msgstr "Модель по умолчанию"
+
+#: src/ui/settings.rs:913
+msgid "Modelo"
+msgstr "Модель"
+
+#: src/ui/settings.rs:914
+msgid "Conexão com o painel"
+msgstr "Подключение к панели"
+
+#: src/ui/settings.rs:915
+msgid "Sincronizar painel"
+msgstr "Синхронизировать панель"
+
+#: src/ui/settings.rs:916
+msgid "Testar modelo"
+msgstr "Проверить модель"
+
+#: src/ui/settings.rs:917
+msgid "Ler áudios transcritos"
+msgstr "Учитывать расшифровки аудио"
+
+#: src/ui/settings.rs:918
+msgid "Transcrição de áudio"
+msgstr "Расшифровка аудио"
+
+#: src/ui/settings.rs:919
+msgid "Como transcrever"
+msgstr "Способ расшифровки"
+
+#: src/ui/settings.rs:920
+msgid "Endereço do Whisper"
+msgstr "Адрес Whisper"
+
+#: src/ui/settings.rs:921
+msgid "Chave do Whisper"
+msgstr "Ключ Whisper"
+
+#: src/ui/settings.rs:922
+msgid "Modelo do Whisper"
+msgstr "Модель Whisper"
+
+#: src/ui/settings.rs:923
+msgid "Modelo local"
+msgstr "Локальная модель"
+
+#: src/ui/settings.rs:924
+msgid "Ferramentas locais"
+msgstr "Локальные инструменты"
+
+#: src/ui/settings.rs:932
+msgid "OpenCode"
+msgstr "OpenCode"
+
+#: src/ui/settings.rs:933
+msgid "AI"
+msgstr "ИИ"
+
+#: src/ui/settings.rs:934
+msgid "O envio continua manual."
+msgstr "Отправка по-прежнему вручную."
+
+#: src/ui/settings.rs:946
+msgid "Pesquisa web e Auto-resposta"
+msgstr "Веб-поиск и автоответ"
+
+#: src/ui/settings.rs:947
+msgid "Pesquisa na web"
+msgstr "Веб-поиск"
+
+#: src/ui/settings.rs:948
+msgid "Pausar respostas automáticas"
+msgstr "Приостановить автоответы"
+
+#: src/ui/settings.rs:949
+msgid "Espera entre respostas automáticas"
+msgstr "Пауза между автоответами"
+
+#: src/ui/settings.rs:950
+msgid "Limite de respostas por hora"
+msgstr "Лимит автоответов в час"
+
+#: src/ui/settings.rs:951
+msgid "Sincronizar regras com o painel"
+msgstr "Синхронизировать правила с панелью"
+
+#: src/ui/settings.rs:952
+msgid "Regras da IA"
+msgstr "Правила ИИ"
+
+#: src/ui/settings.rs:953
+msgid "Adicionar regra"
+msgstr "Добавить правило"
+
+#: src/ui/settings.rs:954
+msgid "Usar esta regra"
+msgstr "Использовать это правило"
+
+#: src/ui/settings.rs:955
+msgid "Remover regra"
+msgstr "Удалить правило"
+
+#: src/ui/settings.rs:956
+msgid "regras"
+msgstr "правила"
+
+#: src/ui/settings.rs:957
+msgid "estilo"
+msgstr "стиль"
+
+#: src/ui/settings.rs:972 src/ui/settings.rs:2399 src/ui/settings.rs:2412
 msgid "Account"
 msgstr "Аккаунт"
 
-#: src/ui/settings.rs:783 src/ui/settings.rs:1657
+#: src/ui/settings.rs:975 src/ui/settings.rs:1860
 msgid "Your name"
 msgstr "Ваше имя"
 
-#: src/ui/settings.rs:785 src/ui/settings.rs:1665
+#: src/ui/settings.rs:977 src/ui/settings.rs:1868
 msgctxt "profile"
 msgid "About"
 msgstr "Сведения"
 
-#: src/ui/settings.rs:788 src/ui/settings.rs:1634
+#: src/ui/settings.rs:980 src/ui/settings.rs:1837
 msgid "Change profile picture"
 msgstr "Изменить фото профиля"
 
-#: src/ui/settings.rs:789 src/ui/settings.rs:1717 src/ui/settings.rs:2172
+#: src/ui/settings.rs:981 src/ui/settings.rs:1921 src/ui/settings.rs:2401
 msgid "Unlink this computer"
 msgstr "Отвязать этот компьютер"
 
-#: src/ui/settings.rs:790 src/ui/settings.rs:1728 src/ui/accounts.rs:167
+#: src/ui/settings.rs:982 src/ui/settings.rs:1932 src/ui/accounts.rs:169
 msgid "Add account"
 msgstr "Добавить аккаунт"
 
-#: src/ui/settings.rs:791 src/ui/settings.rs:1704 src/ui/accounts.rs:377
+#: src/ui/settings.rs:983 src/ui/settings.rs:1907 src/ui/accounts.rs:381
 msgid "Remove this account"
 msgstr "Удалить этот аккаунт"
 
-#: src/ui/settings.rs:796
+#: src/ui/settings.rs:988
 msgid "Files"
 msgstr "Файлы"
 
-#: src/ui/settings.rs:799
+#: src/ui/settings.rs:991
 msgid "Open folder"
 msgstr "Открыть папку"
 
-#: src/ui/settings.rs:801
+#: src/ui/settings.rs:993
 msgid "Message archive"
 msgstr "Архив сообщений"
 
-#: src/ui/settings.rs:819
+#: src/ui/settings.rs:1011
 msgid "Downloads"
 msgstr "Загрузки"
 
-#: src/ui/settings.rs:832
+#: src/ui/settings.rs:1024
 msgid "Change…"
 msgstr "Изменить…"
 
-#: src/ui/settings.rs:844
+#: src/ui/settings.rs:1036
 msgid "Use default"
 msgstr "По умолчанию"
 
-#: src/ui/settings.rs:855 src/ui/settings.rs:1470
+#: src/ui/settings.rs:1047 src/ui/settings.rs:1667
 msgid "Storage used"
 msgstr "Занято места"
 
-#: src/ui/settings.rs:856
+#: src/ui/settings.rs:1048
 msgid "Media cache"
 msgstr "Кэш медиафайлов"
 
-#: src/ui/settings.rs:857 src/ui/settings.rs:1524
+#: src/ui/settings.rs:1049 src/ui/settings.rs:1721
 msgid "Images"
 msgstr "Изображения"
 
-#: src/ui/settings.rs:858 src/ui/settings.rs:1530
+#: src/ui/settings.rs:1050 src/ui/settings.rs:1727
 msgid "Videos and GIFs"
 msgstr "Видео и GIF"
 
-#: src/ui/settings.rs:859 src/ui/settings.rs:1536 src/ui/picker.rs:142
+#: src/ui/settings.rs:1051 src/ui/settings.rs:1733 src/ui/picker.rs:143
 msgid "Stickers"
 msgstr "Стикеры"
 
-#: src/ui/settings.rs:860 src/ui/settings.rs:1542
+#: src/ui/settings.rs:1052 src/ui/settings.rs:1739
 msgid "Other"
 msgstr "Другое"
 
-#: src/ui/settings.rs:861 src/ui/settings.rs:1476
+#: src/ui/settings.rs:1053 src/ui/settings.rs:1673
 msgid "Clear…"
 msgstr "Очистить…"
 
-#: src/ui/settings.rs:867
+#: src/ui/settings.rs:1059
 msgid "Log"
 msgstr "Журнал"
 
-#: src/ui/settings.rs:874
+#: src/ui/settings.rs:1066
 msgid "Open"
 msgstr "Открыть"
 
-#: src/ui/settings.rs:914 src/ui/settings.rs:941
+#: src/ui/settings.rs:1111 src/ui/settings.rs:1138
 msgid "App lock"
 msgstr "Блокировка приложения"
 
-#: src/ui/settings.rs:917
+#: src/ui/settings.rs:1114
 msgid ""
 "Asks for a password at start and after a while unused. It keeps people using "
 "this computer out of your chats and encrypts nothing more. A forgotten "
@@ -2056,23 +2374,23 @@ msgstr ""
 "пользователей этого компьютера в ваши чаты, но больше ничего не шифрует. "
 "Если забыть пароль, придётся отвязать компьютер."
 
-#: src/ui/settings.rs:924
+#: src/ui/settings.rs:1121
 msgid "Turn off…"
 msgstr "Выключить…"
 
-#: src/ui/settings.rs:925
+#: src/ui/settings.rs:1122
 msgid "Change password…"
 msgstr "Изменить пароль…"
 
-#: src/ui/settings.rs:928
+#: src/ui/settings.rs:1125
 msgid "Set password…"
 msgstr "Задать пароль…"
 
-#: src/ui/settings.rs:942 src/ui/settings.rs:949
+#: src/ui/settings.rs:1139 src/ui/settings.rs:1146
 msgid "Lock after"
 msgstr "Блокировать"
 
-#: src/ui/settings.rs:952
+#: src/ui/settings.rs:1149
 msgid ""
 "Time without using ZapWell, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
@@ -2080,91 +2398,90 @@ msgstr ""
 "Время без использования ZapWell, в том числе пока он в трее. Ctrl+Shift+L "
 "блокирует сразу."
 
-#: src/ui/settings.rs:994
+#: src/ui/settings.rs:1191
 msgid "Set an app lock password"
 msgstr "Задать пароль блокировки"
 
-#: src/ui/settings.rs:995
+#: src/ui/settings.rs:1192
 msgid "Change the app lock password"
 msgstr "Изменить пароль блокировки"
 
-#: src/ui/settings.rs:996
+#: src/ui/settings.rs:1193
 msgid "Turn off the app lock"
 msgstr "Выключить блокировку приложения"
 
-#: src/ui/settings.rs:1006
+#: src/ui/settings.rs:1203
 msgid "Current password"
 msgstr "Текущий пароль"
 
-#: src/ui/settings.rs:1013
+#: src/ui/settings.rs:1210
 #, rust-format
 msgid "New password, at least {count} characters"
 msgstr "Новый пароль, не короче {count} символов"
 
-#: src/ui/settings.rs:1018
+#: src/ui/settings.rs:1215
 msgid "Type the new password again"
 msgstr "Повторите новый пароль"
 
-#: src/ui/settings.rs:1042
+#: src/ui/settings.rs:1239
 #, rust-format
 msgid "The password needs at least {count} characters."
 msgstr "Пароль должен быть не короче {count} символов."
 
-#: src/ui/settings.rs:1044
+#: src/ui/settings.rs:1241
 msgid "The two new passwords are different."
 msgstr "Новые пароли не совпадают."
 
-#: src/ui/settings.rs:1045 src/ui/lock.rs:85
+#: src/ui/settings.rs:1242 src/ui/lock.rs:85
 msgid "Wrong password. Try again."
 msgstr "Неверный пароль. Попробуйте ещё раз."
 
-#: src/ui/settings.rs:1052
+#: src/ui/settings.rs:1249
 msgid "Turn on"
 msgstr "Включить"
 
-#: src/ui/settings.rs:1053
+#: src/ui/settings.rs:1250
 msgid "Change password"
 msgstr "Изменить пароль"
 
-#: src/ui/settings.rs:1054
+#: src/ui/settings.rs:1251
 msgid "Turn off"
 msgstr "Выключить"
 
-#: src/ui/settings.rs:1149
-#, fuzzy
+#: src/ui/settings.rs:1346
 msgid "Open themes folder"
-msgstr "Открыть папку"
+msgstr "Открыть папку тем"
 
-#: src/ui/settings.rs:1160
+#: src/ui/settings.rs:1357
 msgid "How to make a theme"
 msgstr "Как создать тему"
 
-#: src/ui/settings.rs:1201 src/ui/settings.rs:1210
+#: src/ui/settings.rs:1398 src/ui/settings.rs:1407
 msgid "Auto"
 msgstr "Автоматически"
 
-#: src/ui/settings.rs:1295
+#: src/ui/settings.rs:1492
 msgid "Add doodles"
 msgstr "Добавить рисунки"
 
-#: src/ui/settings.rs:1299
+#: src/ui/settings.rs:1496
 msgid "Show the default doodles over the selected colour."
 msgstr "Показывать стандартные рисунки поверх выбранного цвета."
 
-#: src/ui/settings.rs:1383
+#: src/ui/settings.rs:1580
 msgid "Choose image…"
 msgstr "Выбрать изображение…"
 
-#: src/ui/settings.rs:1384
+#: src/ui/settings.rs:1581
 msgid "Remove image"
 msgstr "Удалить изображение"
 
-#: src/ui/settings.rs:1412
+#: src/ui/settings.rs:1609
 msgctxt "wallpaper colour"
 msgid "Theme"
 msgstr "Тема"
 
-#: src/ui/settings.rs:1505
+#: src/ui/settings.rs:1702
 #, rust-format
 msgid ""
 "Photos, videos, stickers and files {account} downloaded to this computer. "
@@ -2174,49 +2491,49 @@ msgstr ""
 "Фото, видео, стикеры и файлы, которые {account} загрузил на этот компьютер. "
 "Очистка сохраняет ваши сообщения; вложения загрузятся снова при открытии."
 
-#: src/ui/settings.rs:1673
+#: src/ui/settings.rs:1876
 msgid "Linked device"
 msgstr "Связанное устройство"
 
-#: src/ui/settings.rs:1684
+#: src/ui/settings.rs:1887
 msgid "Edit your name and About"
 msgstr "Изменить имя и сведения"
 
-#: src/ui/settings.rs:1748
+#: src/ui/settings.rs:1952
 msgid "Save"
 msgstr "Сохранить"
 
-#: src/ui/settings.rs:1815
+#: src/ui/settings.rs:2019
 msgid "A native WhatsApp client built with Rust, egui, and whatsapp-rust."
 msgstr "Нативный клиент WhatsApp на Rust, egui и whatsapp-rust."
 
-#: src/ui/settings.rs:1826
+#: src/ui/settings.rs:2030
 #, rust-format
 msgid "Update to {version}"
 msgstr "Обновить до {version}"
 
-#: src/ui/settings.rs:1944
+#: src/ui/settings.rs:2153
 msgid "Mention sound"
 msgstr "Звук упоминания"
 
-#: src/ui/settings.rs:1945
+#: src/ui/settings.rs:2154
 msgid "When a group mentions you or replies to you."
 msgstr "Когда вас упоминают или отвечают вам в группе."
 
-#: src/ui/settings.rs:1948
+#: src/ui/settings.rs:2157
 msgid "Message sound"
 msgstr "Звук сообщения"
 
-#: src/ui/settings.rs:1965
+#: src/ui/settings.rs:2174
 msgid "Pidgin alert"
 msgstr "Сигнал Pidgin"
 
-#: src/ui/settings.rs:1966 src/ui/call.rs:597
+#: src/ui/settings.rs:2175 src/ui/call.rs:597
 msgid "System default"
 msgstr "Системный"
 
 #. Translators: no notification sound.
-#: src/ui/settings.rs:1968
+#: src/ui/settings.rs:2177
 msgctxt "sound"
 msgid "None"
 msgstr "Без звука"
@@ -2281,7 +2598,7 @@ msgstr "Не удалось подключиться"
 msgid "No answer"
 msgstr "Нет ответа"
 
-#: src/ui/call.rs:407 src/ui/calls.rs:126 src/app.rs:5058
+#: src/ui/call.rs:407 src/ui/calls.rs:126 src/app.rs:6088
 msgid "Connection lost"
 msgstr "Соединение потеряно"
 
@@ -2382,11 +2699,11 @@ msgstr "Входящий групповой видеозвонок"
 msgid "Decline"
 msgstr "Отклонить"
 
-#: src/ui/call.rs:798
+#: src/ui/call.rs:799
 msgid "Accept"
 msgstr "Принять"
 
-#: src/ui/call.rs:1226
+#: src/ui/call.rs:1229
 msgid "Invited"
 msgstr "Приглашён"
 
@@ -2441,60 +2758,60 @@ msgstr "Выберите «Все», чтобы увидеть все звонк
 msgid "No matching calls"
 msgstr "Нет подходящих звонков"
 
-#: src/ui/calls.rs:496
+#: src/ui/calls.rs:548
 #, rust-format
 msgid "{} participant"
 msgid_plural "{} participants"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "{} участник"
+msgstr[1] "{} участника"
+msgstr[2] "{} участников"
 
-#: src/ui/calls.rs:554
+#: src/ui/calls.rs:606
 msgid "Frequently contacted"
 msgstr "Часто используемые контакты"
 
-#: src/ui/calls.rs:572
+#: src/ui/calls.rs:624
 msgid "All contacts"
 msgstr "Все контакты"
 
-#: src/ui/calls.rs:636
+#: src/ui/calls.rs:688
 #, rust-format
 msgid "Video call {name}"
 msgstr "Видеозвонок: {name}"
 
-#: src/ui/calls.rs:650
+#: src/ui/calls.rs:702
 #, rust-format
 msgid "Voice call {name}"
 msgstr "Аудиозвонок: {name}"
 
-#: src/ui/calls.rs:680
+#: src/ui/calls.rs:732
 msgid "Start call"
 msgstr "Начать звонок"
 
-#: src/ui/calls.rs:701
+#: src/ui/calls.rs:753
 msgid ""
 "Call one person by voice or video, or choose a call in the list to see it."
 msgstr ""
 "Позвоните одному человеку голосом или по видео или выберите звонок в списке, "
 "чтобы посмотреть его."
 
-#: src/app/calls.rs:116 src/app.rs:10953
+#: src/app/calls.rs:116 src/app.rs:12178
 msgid "Locked chat"
 msgstr "Заблокированный чат"
 
-#: src/app/calls.rs:377
+#: src/app/calls.rs:385
 msgid "Unblock this contact to call them."
-msgstr ""
+msgstr "Разблокируйте этот контакт, чтобы позвонить."
 
-#: src/app/calls.rs:405 src/app/calls.rs:686
+#: src/app/calls.rs:413 src/app/calls.rs:694
 msgid "Hang up the current call first"
 msgstr "Сначала завершите текущий звонок"
 
-#: src/app/calls.rs:510 src/app/calls.rs:579
+#: src/app/calls.rs:518 src/app/calls.rs:587
 msgid "Incoming call"
 msgstr "Входящий звонок"
 
-#: src/app/calls.rs:620
+#: src/app/calls.rs:628
 #, rust-format
 msgid ""
 "{caller} is calling {group}. ZapWell can't join group calls yet: answer on "
@@ -2503,7 +2820,7 @@ msgstr ""
 "{caller} звонит в {group}. ZapWell пока не может присоединяться к групповым "
 "звонкам: ответьте на телефоне."
 
-#: src/app/calls.rs:628
+#: src/app/calls.rs:636
 #, rust-format
 msgid ""
 "{caller} is calling you and others. ZapWell can't join group calls yet: "
@@ -2513,7 +2830,7 @@ msgstr ""
 "присоединяться к групповым звонкам: ответьте на телефоне."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
-#: src/ui/widgets.rs:1178
+#: src/ui/widgets.rs:1192
 #, rust-format
 msgid "Built with love by {name}"
 msgstr "Сделано с любовью: {name}"
@@ -2578,76 +2895,95 @@ msgstr[2] "ещё {}"
 msgid "No one yet"
 msgstr "Пока никто"
 
-#: src/app.rs:1038
+#: src/app.rs:1300
 msgid "Could not check the number. Please try again."
 msgstr "Не удалось проверить номер. Повторите попытку."
 
-#: src/app.rs:1042
+#: src/app.rs:1304
 msgid "This number is not on WhatsApp"
 msgstr "Этот номер не зарегистрирован в WhatsApp"
 
-#: src/app.rs:1045
+#: src/app.rs:1307
 msgid "Not connected to WhatsApp"
 msgstr "Нет подключения к WhatsApp"
 
-#: src/app.rs:1048 src/app.rs:9159
+#: src/app.rs:1310 src/app.rs:10292
 msgid "Enter a valid international phone number"
 msgstr "Введите допустимый международный номер телефона"
 
-#: src/app.rs:2157
-msgid "Could not delete the removed account's files"
-msgstr "Не удалось удалить файлы удалённого аккаунта"
+#: src/app.rs:1726
+msgid "More unread chats"
+msgstr "Ещё непрочитанные чаты"
 
-#: src/app.rs:2970
+#: src/app.rs:3725
 #, rust-format
 msgid "A label named “{name}” already exists."
 msgstr "Метка «{name}» уже есть."
 
-#: src/app.rs:3059
+#: src/app.rs:3814
 #, rust-format
 msgid "{name} (You)"
 msgstr "{name} (Вы)"
 
-#: src/app.rs:3676
+#: src/app.rs:4431
 msgid "Media cache cleared"
 msgstr "Кэш медиафайлов очищен"
 
-#: src/app.rs:3811
+#: src/app.rs:4507
+#, rust-format
+msgid "Teste do modelo: {model} respondeu em {latency} ms."
+msgstr "Проверка модели: {model} ответила за {latency} мс."
+
+#: src/app.rs:4513
+msgid "O modelo não respondeu. Confira o painel."
+msgstr "Модель не ответила. Проверьте панель."
+
+#: src/app.rs:4542
+msgid "O texto mudou enquanto o assistente respondia. Tente de novo."
+msgstr "Текст изменился, пока ассистент отвечал. Попробуйте снова."
+
+#: src/app.rs:4636
+msgid ""
+"Não há mensagens suas de texto nesta conversa para gerar a personalidade."
+msgstr "В этом чате нет ваших текстовых сообщений, чтобы создать персону."
+
+#: src/app.rs:4829
 msgid "Star removed"
 msgstr "Отметка снята"
 
-#: src/app.rs:3847
+#: src/app.rs:4865
 msgid "Pinned for 7 days"
 msgstr "Закреплено на 7 дней"
 
-#: src/app.rs:3849
+#: src/app.rs:4867
 msgid "Pin removed"
 msgstr "Закрепление снято"
 
-#: src/app.rs:4130
+#: src/app.rs:5156
 #, rust-format
 msgid ""
 "Saved {path}. Messages: {messages}; attachments: {files}; unavailable: "
 "{missing}."
-msgstr ""
+msgstr "Сохранено: {path}. Сообщений: {messages}; вложений: {files}; "
+"недоступно: {missing}."
 
-#: src/app.rs:4499
+#: src/app.rs:5525
 msgid "Loading chat history"
 msgstr "Загрузка истории чата"
 
-#: src/app.rs:4593
+#: src/app.rs:5619
 msgid "Could not use this image"
 msgstr "Не удалось использовать это изображение"
 
-#: src/app.rs:4651
+#: src/app.rs:5677
 msgid "Could not use this picture."
 msgstr "Не удалось использовать это изображение."
 
-#: src/app.rs:4897 src/app.rs:9028
+#: src/app.rs:5927 src/app.rs:10162
 msgid "This chat already has three pinned messages"
 msgstr "В этом чате уже три закреплённых сообщения"
 
-#: src/app.rs:4902
+#: src/app.rs:5932
 msgid ""
 "WhatsApp hasn't turned on group calls from a computer for your account yet. "
 "Ask someone in the group to call it, and answer here."
@@ -2655,71 +2991,61 @@ msgstr ""
 "WhatsApp пока не включил для вашего аккаунта групповые звонки с компьютера. "
 "Попросите кого-нибудь из группы позвонить и ответьте здесь."
 
-#: src/app.rs:4907 src/app.rs:8029
+#: src/app.rs:5937 src/app.rs:9129
 msgid "ZapWell can't join group calls yet: open the link on your phone."
 msgstr ""
 "ZapWell пока не может присоединяться к групповым звонкам: откройте ссылку на "
 "телефоне."
 
-#: src/app.rs:4913
-#, fuzzy
+#: src/app.rs:5943
 msgid "Connect to WhatsApp to change disappearing messages."
-msgstr ""
-"Подключитесь к WhatsApp, чтобы изменить настройки конфиденциальности "
-"аккаунта."
+msgstr "Подключитесь к WhatsApp, чтобы изменить исчезающие сообщения."
 
-#: src/app.rs:4919
-#, fuzzy
+#: src/app.rs:5949
 msgid "Could not change disappearing messages."
-msgstr "Исчезающие сообщения"
+msgstr "Не удалось изменить исчезающие сообщения."
 
-#: src/app.rs:4924
-#, fuzzy
+#: src/app.rs:5954
 msgid "Only admins can change disappearing messages."
-msgstr "Исчезающие сообщения"
+msgstr "Только администраторы могут менять исчезающие сообщения."
 
-#: src/app.rs:4961
-#, fuzzy
+#: src/app.rs:5991
 msgid "Connect to WhatsApp to archive this chat"
-msgstr "Подключитесь к WhatsApp, чтобы создать группу."
+msgstr "Подключитесь к WhatsApp, чтобы архивировать этот чат"
 
-#: src/app.rs:4965
-#, fuzzy
+#: src/app.rs:5995
 msgid "Connect to WhatsApp to unarchive this chat"
-msgstr "Подключитесь к WhatsApp, чтобы создать группу."
+msgstr "Подключитесь к WhatsApp, чтобы убрать этот чат из архива"
 
-#: src/app.rs:4968
-#, fuzzy
+#: src/app.rs:5998
 msgid "Could not read this chat. Try again"
-msgstr "Не удалось создать группу. Попробуйте снова."
+msgstr "Не удалось прочитать этот чат. Повторите попытку"
 
-#: src/app.rs:4972
-#, fuzzy
+#: src/app.rs:6002
 msgid "Could not confirm archiving on WhatsApp. Try again"
-msgstr "Не удалось создать группу. Попробуйте снова."
+msgstr "Не удалось подтвердить архивацию в WhatsApp. Повторите попытку"
 
-#: src/app.rs:4976
-#, fuzzy
+#: src/app.rs:6006
 msgid "Could not confirm unarchiving on WhatsApp. Try again"
-msgstr "Не удалось создать группу. Попробуйте снова."
+msgstr "Не удалось подтвердить возврат из архива в WhatsApp. Повторите попытку"
 
-#: src/app.rs:4980
+#: src/app.rs:6010
 msgid "WhatsApp updated this chat, but ZapWell could not save the change"
-msgstr ""
+msgstr "WhatsApp обновил этот чат, но ZapWell не смог сохранить изменение"
 
-#: src/app.rs:5068
+#: src/app.rs:6098
 msgid "Connecting"
 msgstr "Подключение"
 
-#: src/app.rs:5736 src/app.rs:7363
+#: src/app.rs:6808 src/app.rs:8460
 msgid "Unblock this contact to send messages."
-msgstr ""
+msgstr "Разблокируйте этот контакт, чтобы отправлять сообщения."
 
-#: src/app.rs:5740
+#: src/app.rs:6812
 msgid "Not sent: ZapWell is not connected to WhatsApp."
 msgstr "Не отправлено: ZapWell не подключён к WhatsApp."
 
-#: src/app.rs:5744
+#: src/app.rs:6816
 msgid ""
 "Not sent: the message you’re replying to isn’t available on this computer. "
 "Cancel the reply to send without a quote."
@@ -2727,89 +3053,281 @@ msgstr ""
 "Не отправлено: сообщение, на которое вы отвечаете, недоступно на этом "
 "компьютере. Отмените ответ, чтобы отправить без цитаты."
 
-#: src/app.rs:5748 src/app.rs:6795
+#: src/app.rs:6820 src/app.rs:7893
 msgid "Not sent: view-once mode is available for one photo at a time."
 msgstr ""
 "Не отправлено: режим однократного просмотра доступен только для одной "
 "фотографии за раз."
 
 #
-#: src/app.rs:8204
+#: src/app.rs:9319
 msgid "A selected chat is no longer writable"
 msgstr "В один из выбранных чатов больше нельзя отправлять сообщения"
 
-#: src/app.rs:8776
+#: src/app.rs:9910
 msgid "Added to favorites"
 msgstr "Добавлено в избранное"
 
-#: src/app.rs:8853
+#: src/app.rs:9987
 msgid "Sending the sticker pack…"
 msgstr "Отправка набора стикеров…"
 
-#: src/app.rs:9279 src/ui/labels.rs:257
+#: src/app.rs:10412 src/ui/labels.rs:257
 #, rust-format
 msgid "You have {limit} labels, the most ZapWell keeps."
 msgstr "У вас {limit} меток — больше ZapWell не хранит."
 
-#: src/app.rs:9446
-#, fuzzy
+#: src/app.rs:10578
 msgid "No chat open"
-msgstr "Код для заблокированных чатов"
+msgstr "Чат не открыт"
 
-#: src/app.rs:9474
-#, fuzzy
+#: src/app.rs:10606
 msgid "Loading the replied message"
-msgstr "Перезагрузить более ранние сообщения"
+msgstr "Загрузка исходного сообщения"
 
-#: src/app.rs:9784
+#: src/app.rs:10916
 msgid "Invite link copied"
-msgstr ""
+msgstr "Ссылка-приглашение скопирована"
 
 #. Translators: an announcement from an account that is not on screen:
 #. the account's name, then what it announced.
-#: src/app.rs:10064
+#: src/app.rs:11196
 #, rust-format
 msgid "{}: {}"
 msgstr "{}: {}"
 
-#: src/app.rs:10174
+#: src/app.rs:11306
 msgid "The old link no longer works. Here is a new one."
-msgstr ""
+msgstr "Старая ссылка больше не работает. Вот новая."
 
-#: src/app.rs:10216
+#: src/app.rs:11348
 #, rust-format
 msgid "{count} person added to the group"
 msgid_plural "{count} people added to the group"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "В группу добавлен {count} человек"
+msgstr[1] "В группу добавлено {count} человека"
+msgstr[2] "В группу добавлено {count} человек"
 
-#: src/app.rs:10276
+#: src/app.rs:11408
 msgid "This file is no longer on this computer. Download it again."
-msgstr ""
+msgstr "Этого файла больше нет на этом компьютере. Скачайте его снова."
 
-#: src/app.rs:10652
+#: src/app.rs:11877
 msgid "App lock password saved"
 msgstr "Пароль блокировки сохранён"
 
-#: src/app.rs:10660
+#: src/app.rs:11885
 msgid "App lock turned off"
 msgstr "Блокировка приложения выключена"
 
-#: src/app.rs:10794
+#: src/app.rs:12019
 msgid "This video opens in your system player"
 msgstr "Это видео откроется в системном плеере"
 
-#: src/app.rs:11146 src/app.rs:11206
-#, fuzzy
+#: src/app.rs:12371 src/app.rs:12431
 msgid "Replied message not found"
-msgstr "Сообщения не найдены"
+msgstr "Исходное сообщение не найдено"
 
-#: src/app.rs:11836
+#: src/app.rs:13161
+msgid "Adicione o token e a conta do painel em Configurações > IA."
+msgstr "Добавьте токен и аккаунт панели в «Настройки > ИИ»."
+
+#: src/app.rs:13169 src/app.rs:13181
+msgid "A chave do provedor está sendo lida. Tente de novo em instantes."
+msgstr "Ключ провайдера загружается. Повторите через несколько секунд."
+
+#: src/app.rs:13175
+msgid "Salve a chave do provedor em Configurações > IA."
+msgstr "Сохраните ключ провайдера в «Настройки > ИИ»."
+
+#: src/app.rs:13187
+msgid "Escolha o provedor de IA em Configurações > IA."
+msgstr "Выберите провайдера ИИ в «Настройки > ИИ»."
+
+#: src/app.rs:13357
+msgid "Este provedor não usa chave."
+msgstr "Этот провайдер не использует ключ."
+
+#: src/app.rs:13365
+msgid "Digite a chave do provedor primeiro."
+msgstr "Сначала введите ключ провайдера."
+
+#: src/app.rs:13447 src/app.rs:14204
+msgid "Não foi possível concluir a tarefa do chaveiro."
+msgstr "Не удалось выполнить задачу связки ключей."
+
+#: src/app.rs:13478
+msgid "Chave salva."
+msgstr "Ключ сохранён."
+
+#: src/app.rs:13488
+msgid "Chave removida."
+msgstr "Ключ удалён."
+
+#: src/app.rs:13920
+msgid "Escolha um arquivo de personalidade primeiro."
+msgstr "Сначала выберите файл персоны."
+
+#: src/app.rs:13929
+msgid "O arquivo de personalidade não foi encontrado."
+msgstr "Файл персоны не найден."
+
+#: src/app.rs:13948 src/app.rs:17193
+msgid "Personalidade removida."
+msgstr "Персона удалена."
+
+#: src/app.rs:13968 src/app.rs:14061
+msgid "O caminho escolhido não pôde ser salvo."
+msgstr "Не удалось сохранить выбранный путь."
+
+#: src/app.rs:14008
+msgid "Não foi possível ler a personalidade."
+msgstr "Не удалось прочитать персону."
+
+#: src/app.rs:14088
+#, rust-format
+msgid "Modelo de personalidade salvo em {path}."
+msgstr "Шаблон персоны сохранён: {path}."
+
+#: src/app.rs:14137
+#, rust-format
+msgid "Personalidade salva em {path} ({count} caracteres)."
+msgstr "Персона сохранена: {path} ({count} симв.)."
+
+#: src/app.rs:14242
+msgid "Token salvo."
+msgstr "Токен сохранён."
+
+#: src/app.rs:14257
+msgid "Token removido."
+msgstr "Токен удалён."
+
+#: src/app.rs:14292
+msgid "O link de conexão não é válido."
+msgstr "Ссылка для подключения недействительна."
+
+#: src/app.rs:14299
+msgid "Digite o token do painel primeiro."
+msgstr "Сначала введите токен панели."
+
+#: src/app.rs:14426
+msgid "Abra uma conversa antes de usar o assistente."
+msgstr "Откройте чат, прежде чем использовать ассистента."
+
+#: src/app.rs:14439
+msgid "O texto é longo demais para o assistente (máximo 4000 caracteres)."
+msgstr "Текст слишком длинный для ассистента (не более 4000 символов)."
+
+#: src/app.rs:14473
+msgid "Abra uma conversa antes de pedir uma resposta."
+msgstr "Откройте чат, прежде чем просить ответ."
+
+#: src/app.rs:14530
+msgid ""
+"Ative o assistente de IA em Configurações > IA para gerar a personalidade."
+msgstr "Включите ИИ-ассистента в «Настройки > ИИ», чтобы создать персону."
+
+#: src/app.rs:14540 src/app.rs:14588
+msgid ""
+"Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > "
+"IA."
+msgstr "Создать персону по чату можно только через «Прямой ИИ» в «Настройки > "
+"ИИ»."
+
+#: src/app.rs:14550 src/app.rs:14560
+msgid "Abra uma conversa individual antes de gerar a personalidade."
+msgstr "Откройте личный чат, прежде чем создавать персону."
+
+#: src/app.rs:14570
+msgid "A personalidade é gerada apenas de conversas individuais."
+msgstr "Персона создаётся только по личным чатам."
+
+#: src/app.rs:14638
+msgid "A prévia está vazia; não há o que salvar."
+msgstr "Предпросмотр пуст, сохранять нечего."
+
+#: src/app.rs:14952
+msgid "O assistente de IA está desligado nas configurações."
+msgstr "ИИ-ассистент выключен в настройках."
+
+#: src/app.rs:14959
+msgid "Esse comando não existe."
+msgstr "Такой команды нет."
+
+#: src/app.rs:14966
+msgid "Abra uma conversa antes de usar um comando."
+msgstr "Откройте чат, прежде чем использовать команду."
+
+#: src/app.rs:14973
+msgid "Uso: /pesquisa <termo>"
+msgstr "Использование: /pesquisa <запрос>"
+
+#: src/app.rs:14986 src/app.rs:16999
+msgid "Uso: /link <endereço>"
+msgstr "Использование: /link <адрес>"
+
+#: src/app.rs:14999 src/app.rs:17107
+msgid "Não há texto nesta conversa para usar no comando."
+msgstr "В этом чате нет текста для команды."
+
+#: src/app.rs:15078
+msgid ""
+"A transcrição de áudio está desativada nas configurações do assistente de IA."
+msgstr "Расшифровка аудио выключена в настройках ИИ-ассистента."
+
+#: src/app.rs:15104
+msgid "Nenhum áudio nesta conversa."
+msgstr "В этом чате нет аудио."
+
+#: src/app.rs:15118
+#, rust-format
+msgid "Auto-resposta pausada nesta conta. Chat: {mode}."
+msgstr "Автоответы приостановлены в этом аккаунте. Чат: {mode}."
+
+#: src/app.rs:15121
+#, rust-format
+msgid "Auto-resposta neste chat: {mode}."
+msgstr "Автоответ в этом чате: {mode}."
+
+#: src/app.rs:15134
+msgid "Em grupos, o envio automático precisa ser liberado no seletor do chat."
+msgstr "В группах автоматическую отправку нужно разрешить в меню чата."
+
+#: src/app.rs:15144
+msgid "Uso: /auto <off|draft|auto_send|pausar|retomar|status>"
+msgstr "Использование: /auto <off|draft|auto_send|pausar|retomar|status>"
+
+#: src/app.rs:15161 src/app.rs:15216
+msgid "Nenhuma personalidade configurada."
+msgstr "Персона не настроена."
+
+#: src/app.rs:15176
+msgid "Personalidade recarregada."
+msgstr "Персона перезагружена."
+
+#: src/app.rs:15182
+msgid "Uso: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
+msgstr "Использование: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
+
+#: src/app.rs:15192
+msgid "Lendo a personalidade…"
+msgstr "Чтение персоны…"
+
+#: src/app.rs:15199
+#, rust-format
+msgid "Personalidade: {path} ({count} caracteres)."
+msgstr "Персона: {path} ({count} симв.)."
+
+#: src/app.rs:15209
+#, rust-format
+msgid "Personalidade configurada em {path}, ainda não lida."
+msgstr "Персона настроена: {path}, ещё не прочитана."
+
+#: src/app.rs:15645
 msgid "Copied image"
 msgstr "Изображение скопировано"
 
-#: src/app.rs:11839 src/app.rs:11844
+#: src/app.rs:15648 src/app.rs:15653
 msgid "Failed to copy image"
 msgstr "Не удалось скопировать изображение"
 
@@ -2888,7 +3406,7 @@ msgstr ""
 msgid "New label"
 msgstr "Новая метка"
 
-#: src/ui/labels.rs:281 src/ui/new_group.rs:451
+#: src/ui/labels.rs:281 src/ui/new_group.rs:336
 msgid "Create"
 msgstr "Создать"
 
@@ -2900,11 +3418,11 @@ msgstr ""
 "Меток пока нет. Создайте метку выше, затем добавляйте чаты через их "
 "контекстное меню."
 
-#: src/ui/labels.rs:346
+#: src/ui/labels.rs:343
 msgid "Next colour"
 msgstr "Следующий цвет"
 
-#: src/ui/labels.rs:395
+#: src/ui/labels.rs:391
 #, rust-format
 msgid "{} chat"
 msgid_plural "{} chats"
@@ -2912,83 +3430,79 @@ msgstr[0] "{} чат"
 msgstr[1] "{} чата"
 msgstr[2] "{} чатов"
 
-#: src/ui/labels.rs:416
+#: src/ui/labels.rs:412
 msgid "Rename or recolour"
 msgstr "Переименовать или сменить цвет"
 
-#: src/ui/labels.rs:441
+#: src/ui/labels.rs:435
 msgid "Delete this label. Its chats keep their messages."
 msgstr "Удалить эту метку. Сообщения в её чатах останутся."
 
-#: src/ui/picker.rs:140
+#: src/ui/picker.rs:141
 msgid "Emoji"
-msgstr ""
+msgstr "Эмодзи"
 
-#: src/ui/picker.rs:477
-#, fuzzy
+#: src/ui/picker.rs:482
 msgid "React to message"
-msgstr "Выбрать сообщения"
+msgstr "Отреагировать на сообщение"
 
-#: src/ui/picker.rs:488
-#, fuzzy
+#: src/ui/picker.rs:493
 msgid "Close reactions"
-msgstr "Закрыть поиск"
+msgstr "Закрыть реакции"
 
-#: src/ui/picker.rs:667
-#, fuzzy
+#: src/ui/picker.rs:672
 msgid "Search emoji"
-msgstr "Поиск в настройках"
+msgstr "Поиск эмодзи"
 
-#: src/ui/picker.rs:1053
+#: src/ui/picker.rs:1061
 msgid "Search GIFs via GIPHY"
-msgstr ""
+msgstr "Поиск GIF через GIPHY"
 
-#: src/ui/picker.rs:1070
-#, fuzzy
+#: src/ui/picker.rs:1078
 msgid "Searching…"
-msgstr "Сохранение…"
+msgstr "Поиск…"
 
-#: src/ui/picker.rs:1157 src/ui/mod.rs:656
+#: src/ui/picker.rs:1165 src/ui/mod.rs:673
 msgid "Retry"
-msgstr ""
+msgstr "Повторить"
 
-#: src/ui/picker.rs:1159
+#: src/ui/picker.rs:1167
 msgid "Load more"
-msgstr ""
+msgstr "Загрузить ещё"
 
-#: src/ui/picker.rs:1170
+#: src/ui/picker.rs:1178
 msgid "Search for a GIF or browse trending results."
-msgstr ""
+msgstr "Найдите GIF или посмотрите популярные."
 
-#: src/ui/picker.rs:1283
+#: src/ui/picker.rs:1291
 msgid "Recent"
 msgstr "Недавние"
 
-#: src/ui/picker.rs:1285
+#: src/ui/picker.rs:1293
 msgid "Received"
 msgstr "Полученные"
 
-#: src/ui/picker.rs:1286
+#: src/ui/picker.rs:1294
 msgid "Add stickers"
 msgstr "Добавить стикеры"
 
-#: src/ui/picker.rs:1321
+#: src/ui/picker.rs:1329
 msgid "Search by emoji, word, or pack"
 msgstr "Поиск по эмодзи, слову или набору"
 
-#: src/ui/picker.rs:1360
+#: src/ui/picker.rs:1368
 msgid "No stickers match your search."
 msgstr "Нет стикеров по вашему запросу."
 
-#: src/ui/picker.rs:1374
+#: src/ui/picker.rs:1382
 msgid "Loading your stickers…"
 msgstr "Загрузка ваших стикеров…"
 
-#: src/ui/picker.rs:1376
+#: src/ui/picker.rs:1384
 msgid "Stickers you send appear here."
 msgstr "Здесь появляются стикеры, которые вы отправляете."
 
-#: src/ui/picker.rs:1385
+#: src/ui/picker.rs:1393
 msgid ""
 "Right-click any sticker to add it to your favorites. They stay in sync with "
 "your phone."
@@ -2996,40 +3510,40 @@ msgstr ""
 "Нажмите на любой стикер правой кнопкой, чтобы добавить его в избранное. "
 "Избранное синхронизируется с телефоном."
 
-#: src/ui/picker.rs:1391
+#: src/ui/picker.rs:1399
 msgid "Stickers people send you appear here."
 msgstr "Здесь появляются стикеры, которые вам отправляют."
 
-#: src/ui/picker.rs:1406
+#: src/ui/picker.rs:1414
 msgid "Remove this pack"
 msgstr "Удалить этот набор"
 
-#: src/ui/picker.rs:1420
+#: src/ui/picker.rs:1428
 msgid "Send this pack to the chat"
 msgstr "Отправить этот набор в чат"
 
-#: src/ui/picker.rs:1434
+#: src/ui/picker.rs:1442
 msgid "Nothing here yet. Right-click any sticker to add it to this pack."
 msgstr ""
 "Здесь пока пусто. Нажмите на любой стикер правой кнопкой, чтобы добавить его "
 "в этот набор."
 
-#: src/ui/picker.rs:1511
+#: src/ui/picker.rs:1519
 msgid "Import a pack"
 msgstr "Импортировать набор"
 
-#: src/ui/picker.rs:1519
+#: src/ui/picker.rs:1527
 msgid ""
 "Paste a signal.art link from signalstickers.org, or open a .wastickers file."
 msgstr ""
 "Вставьте ссылку signal.art с signalstickers.org или откройте "
 "файл .wastickers."
 
-#: src/ui/picker.rs:1529
+#: src/ui/picker.rs:1537
 msgid "Make your own"
 msgstr "Создайте свои"
 
-#: src/ui/picker.rs:1537
+#: src/ui/picker.rs:1545
 msgid ""
 "Start a pack, then right-click any sticker to add it. Or turn a picture into "
 "a sticker."
@@ -3037,35 +3551,35 @@ msgstr ""
 "Создайте набор, затем нажмите на любой стикер правой кнопкой, чтобы добавить "
 "его. Или превратите картинку в стикер."
 
-#: src/ui/picker.rs:1549
+#: src/ui/picker.rs:1557
 msgid "Make a sticker from a picture…"
 msgstr "Сделать стикер из картинки…"
 
-#: src/ui/picker.rs:1564
+#: src/ui/picker.rs:1572
 msgid "Create pack"
 msgstr "Создать набор"
 
-#: src/ui/picker.rs:1575
+#: src/ui/picker.rs:1583
 msgid "New pack…"
 msgstr "Новый набор…"
 
-#: src/ui/picker.rs:1608
+#: src/ui/picker.rs:1616
 msgid "Find packs"
 msgstr "Найти наборы"
 
-#: src/ui/picker.rs:1624
+#: src/ui/picker.rs:1632
 msgid "Paste a signal.art link"
 msgstr "Вставьте ссылку signal.art"
 
-#: src/ui/picker.rs:1652
+#: src/ui/picker.rs:1660
 msgid "Browse signalstickers.org"
 msgstr "Открыть signalstickers.org"
 
-#: src/ui/picker.rs:1668
+#: src/ui/picker.rs:1676
 msgid "Importing the pack…"
 msgstr "Импорт набора…"
 
-#: src/ui/picker.rs:1717
+#: src/ui/picker.rs:1725
 msgid "Remove from recents"
 msgstr "Убрать из недавних"
 
@@ -3181,23 +3695,23 @@ msgctxt "privacy"
 msgid "Silence unknown callers"
 msgstr "Заглушать неизвестных абонентов"
 
-#: src/ui/image_editor.rs:125
+#: src/ui/image_editor.rs:129
 msgid "Cancel (Esc)"
 msgstr "Отмена (Esc)"
 
-#: src/ui/image_editor.rs:138
+#: src/ui/image_editor.rs:142
 msgid "Keep this crop"
 msgstr "Сохранить обрезку"
 
-#: src/ui/image_editor.rs:160
+#: src/ui/image_editor.rs:164
 msgid "Reset"
 msgstr "Сбросить"
 
-#: src/ui/image_editor.rs:164
+#: src/ui/image_editor.rs:168
 msgid "Turn right"
 msgstr "Повернуть вправо"
 
-#: src/ui/image_editor.rs:177
+#: src/ui/image_editor.rs:181
 msgid "Turn left"
 msgstr "Повернуть влево"
 
@@ -3205,7 +3719,7 @@ msgstr "Повернуть влево"
 msgid "Close preview (Esc)"
 msgstr "Закрыть просмотр (Esc)"
 
-#: src/ui/image_preview.rs:294 src/ui/image_preview.rs:631
+#: src/ui/image_preview.rs:294 src/ui/image_preview.rs:635
 msgid "Open in another app"
 msgstr "Открыть в другом приложении"
 
@@ -3241,15 +3755,15 @@ msgstr "Показать фото"
 msgid "Play motion photo"
 msgstr "Воспроизвести живое фото"
 
-#: src/ui/image_preview.rs:738
+#: src/ui/image_preview.rs:739
 msgid "This image could not be displayed in ZapWell."
 msgstr "ZapWell не смог показать это изображение."
 
-#: src/ui/image_preview.rs:741
+#: src/ui/image_preview.rs:742
 msgid "Open externally"
 msgstr "Открыть в другой программе"
 
-#: src/ui/image_preview.rs:903
+#: src/ui/image_preview.rs:904
 msgid "Play or pause the video"
 msgstr "Воспроизвести или приостановить видео"
 
@@ -3294,32 +3808,32 @@ msgstr ""
 
 #. Translators: the body of a notification that hides who wrote and
 #. what: a message has arrived.
-#: src/notify.rs:400
+#: src/notify.rs:413
 msgctxt "notification"
 msgid "New message"
 msgstr "Новое сообщение"
 
-#: src/settings.rs:347
+#: src/settings.rs:348
 msgid "After 1 minute"
 msgstr "Через 1 минуту"
 
-#: src/settings.rs:348
+#: src/settings.rs:349
 msgid "After 15 minutes"
 msgstr "Через 15 минут"
 
-#: src/settings.rs:349
+#: src/settings.rs:350
 msgid "After 1 hour"
 msgstr "Через 1 час"
 
-#: src/settings.rs:381
+#: src/settings.rs:382
 msgid "Direct messages"
 msgstr "Личные чаты"
 
-#: src/settings.rs:383
+#: src/settings.rs:384
 msgid "Direct messages and groups"
 msgstr "Личные чаты и группы"
 
-#: src/account.rs:342
+#: src/account.rs:364
 #, rust-format
 msgid "Account {id}"
 msgstr "Аккаунт {id}"
@@ -3328,245 +3842,231 @@ msgstr "Аккаунт {id}"
 msgid "Switch account"
 msgstr "Сменить аккаунт"
 
-#: src/ui/accounts.rs:115
+#: src/ui/accounts.rs:117
 msgid "Not linked"
 msgstr "Не привязан"
 
-#: src/ui/accounts.rs:203 src/ui/accounts.rs:321
-#, fuzzy
+#: src/ui/accounts.rs:207 src/ui/accounts.rs:325
 msgid "Mute notifications"
-msgstr "Уведомления"
+msgstr "Отключить уведомления"
 
-#: src/ui/accounts.rs:319
-#, fuzzy
+#: src/ui/accounts.rs:323
 msgid "Unmute notifications"
-msgstr "Ограничить повторные уведомления"
+msgstr "Включить уведомления"
 
-#: src/ui/accounts.rs:335
+#: src/ui/accounts.rs:339
 #, rust-format
 msgid "{count} unread chats"
 msgstr "Непрочитанных чатов: {count}"
 
-#: src/ui/accounts.rs:341
-#, fuzzy
+#: src/ui/accounts.rs:345
 msgid "notifications muted"
-msgstr "Уведомления"
+msgstr "уведомления отключены"
 
-#: src/ui/accounts.rs:375
-#, fuzzy
+#: src/ui/accounts.rs:379
 msgid "Use another account"
-msgstr "Удалить этот аккаунт"
+msgstr "Использовать другой аккаунт"
 
-#: src/ui/info.rs:47
+#: src/ui/info.rs:49
 msgid "Media, links and docs"
 msgstr "Медиа, ссылки и документы"
 
-#: src/ui/info.rs:273
+#: src/ui/info.rs:301
 msgid "Group info"
 msgstr "Информация о группе"
 
-#: src/ui/info.rs:275
+#: src/ui/info.rs:303
 msgid "Channel info"
 msgstr "Информация о канале"
 
-#: src/ui/info.rs:277
+#: src/ui/info.rs:305
 msgid "Contact info"
 msgstr "Информация о контакте"
 
-#: src/ui/info.rs:335
-#, fuzzy
+#: src/ui/info.rs:363
 msgid "View photo"
-msgstr "Фото для однократного просмотра"
+msgstr "Посмотреть фото"
 
-#: src/ui/info.rs:366
+#: src/ui/info.rs:394
 msgid "Edit group name"
 msgstr "Изменить название группы"
 
-#: src/ui/info.rs:493 src/ui/info.rs:644 src/ui/info.rs:1908
+#: src/ui/info.rs:521 src/ui/info.rs:677 src/ui/info.rs:2063
 msgid "Saving…"
 msgstr "Сохранение…"
 
-#: src/ui/info.rs:680
-#, fuzzy
+#: src/ui/info.rs:713
 msgid "Add group description"
-msgstr "Добавить фото группы"
+msgstr "Добавить описание группы"
 
-#: src/ui/info.rs:690
+#: src/ui/info.rs:723
 msgid "Description"
 msgstr "Описание"
 
-#: src/ui/info.rs:701
-#, fuzzy
+#: src/ui/info.rs:734
 msgid "Edit group description"
-msgstr "Изменить название группы"
+msgstr "Изменить описание группы"
 
-#: src/ui/info.rs:728 src/ui/info.rs:1853
+#: src/ui/info.rs:771 src/ui/info.rs:2008
 msgid "Group permissions"
-msgstr ""
+msgstr "Разрешения группы"
 
-#: src/ui/info.rs:903 src/ui/new_group.rs:76
+#: src/ui/info.rs:946 src/ui/new_group.rs:149
 msgid "Add members"
-msgstr ""
+msgstr "Добавить участников"
 
-#: src/ui/info.rs:957
+#: src/ui/info.rs:1002
 #, rust-format
 msgid "Options for {name}"
-msgstr ""
+msgstr "Действия: {name}"
 
-#: src/ui/info.rs:1009
+#: src/ui/info.rs:1054
 msgid "Group admin"
-msgstr ""
+msgstr "Администратор группы"
 
-#: src/ui/info.rs:1137
+#: src/ui/info.rs:1163
+#, rust-format
+msgid "{} group in common"
+msgid_plural "{} groups in common"
+msgstr[0] "{} общая группа"
+msgstr[1] "{} общие группы"
+msgstr[2] "{} общих групп"
+
+#: src/ui/info.rs:1297
 #, rust-format
 msgid "{}+"
 msgstr "{}+"
 
-#: src/ui/info.rs:1190
+#: src/ui/info.rs:1350
 msgid "Could not list the media."
 msgstr "Не удалось показать медиа."
 
-#: src/ui/info.rs:1198 src/ui/info.rs:1745 src/ui/login.rs:136
+#: src/ui/info.rs:1358 src/ui/info.rs:1900 src/ui/login.rs:136
 msgid "Try again"
 msgstr "Повторить"
 
-#: src/ui/info.rs:1310
+#: src/ui/info.rs:1470
 msgid "No media"
 msgstr "Нет медиа"
 
-#: src/ui/info.rs:1313
+#: src/ui/info.rs:1473
 msgid "Photos and videos shared in this chat will show here."
 msgstr "Здесь появятся фотографии и видео, отправленные в этом чате."
 
-#: src/ui/info.rs:1487
+#: src/ui/info.rs:1647
 msgid "No documents"
 msgstr "Нет документов"
 
-#: src/ui/info.rs:1488
+#: src/ui/info.rs:1648
 msgid "Files shared in this chat will show here."
 msgstr "Здесь появятся файлы, отправленные в этом чате."
 
-#: src/ui/info.rs:1511
-#, rust-format
-msgid "{} page"
-msgid_plural "{} pages"
-msgstr[0] "{} страница"
-msgstr[1] "{} страницы"
-msgstr[2] "{} страниц"
-
-#: src/ui/info.rs:1533
+#: src/ui/info.rs:1688
 msgid "No links"
 msgstr "Нет ссылок"
 
-#: src/ui/info.rs:1534
+#: src/ui/info.rs:1689
 msgid "Links shared in this chat will show here."
 msgstr "Здесь появятся ссылки, отправленные в этом чате."
 
-#: src/ui/info.rs:1607
+#: src/ui/info.rs:1762
 msgid "Only the newest items are listed."
 msgstr "Показаны только самые новые элементы."
 
-#: src/ui/info.rs:1623
+#: src/ui/info.rs:1778
 msgctxt "info tab"
 msgid "Media"
 msgstr "Медиа"
 
-#: src/ui/info.rs:1624
+#: src/ui/info.rs:1779
 msgctxt "info tab"
 msgid "Docs"
 msgstr "Документы"
 
-#: src/ui/info.rs:1625
+#: src/ui/info.rs:1780
 msgctxt "info tab"
 msgid "Links"
 msgstr "Ссылки"
 
-#: src/ui/info.rs:1708
+#: src/ui/info.rs:1863
 msgid "Invite via link"
-msgstr ""
+msgstr "Пригласить по ссылке"
 
-#: src/ui/info.rs:1718
+#: src/ui/info.rs:1873
 msgid "Getting the link…"
-msgstr ""
+msgstr "Получение ссылки…"
 
-#: src/ui/info.rs:1755
-msgid "Copy link"
-msgstr ""
-
-#: src/ui/info.rs:1819
+#: src/ui/info.rs:1974
 msgid "Make group admin"
-msgstr ""
+msgstr "Назначить администратором"
 
-#: src/ui/info.rs:1823
+#: src/ui/info.rs:1978
 msgid "Dismiss as admin"
-msgstr ""
+msgstr "Снять права администратора"
 
-#: src/ui/info.rs:1827
+#: src/ui/info.rs:1982
 msgid "Remove from group"
-msgstr ""
+msgstr "Удалить из группы"
 
-#: src/ui/info.rs:1892
+#: src/ui/info.rs:2047
 msgid "Admins can:"
-msgstr ""
+msgstr "Администраторы могут:"
 
-#: src/ui/info.rs:1894
+#: src/ui/info.rs:2049
 msgid "Members can:"
-msgstr ""
+msgstr "Участники могут:"
 
-#: src/ui/info.rs:2037
+#: src/ui/info.rs:2192
 msgid "Change group photo"
 msgstr "Изменить фото группы"
 
-#: src/ui/info.rs:2044 src/ui/new_group.rs:311
+#: src/ui/info.rs:2199 src/ui/new_group.rs:380
 msgid "Change photo"
 msgstr "Изменить фото"
 
-#: src/ui/info.rs:2045 src/ui/new_group.rs:312
+#: src/ui/info.rs:2200 src/ui/new_group.rs:381
 msgid "Remove photo"
 msgstr "Удалить фото"
 
-#: src/ui/info.rs:2071
-#, fuzzy
+#: src/ui/info.rs:2273
 msgid "Group description"
-msgstr "Описание"
+msgstr "Описание группы"
 
-#: src/ui/info.rs:2110
-#, fuzzy
+#: src/ui/info.rs:2312
 msgid "Save description"
-msgstr "Описание"
+msgstr "Сохранить описание"
 
-#: src/ui/info.rs:2152
+#: src/ui/info.rs:2356
 msgid "Group name"
 msgstr "Название группы"
 
-#: src/ui/info.rs:2195
+#: src/ui/info.rs:2399
 msgid "Save name (Enter)"
 msgstr "Сохранить имя (Enter)"
 
-#: src/ui/info.rs:2207
+#: src/ui/info.rs:2411
 msgid "Cancel (Escape)"
 msgstr "Отмена (Escape)"
 
 #: src/ui/login.rs:16
 msgid "A native WhatsApp client."
-msgstr ""
+msgstr "Нативный клиент WhatsApp."
 
-#: src/ui/login.rs:92 src/ui/mod.rs:589
-#, fuzzy
+#: src/ui/login.rs:92 src/ui/mod.rs:606
 msgid "Connecting to WhatsApp…"
-msgstr "Нет подключения к WhatsApp"
+msgstr "Подключение к WhatsApp…"
 
 #: src/ui/login.rs:99
 msgid "Linked. Waiting for your chats…"
-msgstr ""
+msgstr "Устройство привязано. Ожидание чатов…"
 
 #: src/ui/login.rs:108
 msgid "This computer was unlinked from your phone. Requesting a new code."
-msgstr ""
+msgstr "Этот компьютер отвязан от телефона. Запрашиваем новый код."
 
 #: src/ui/login.rs:117
 msgid "Requesting a new code…"
-msgstr ""
+msgstr "Запрос нового кода…"
 
 #: src/ui/login.rs:147
 msgid "Start over…"
@@ -3575,155 +4075,153 @@ msgstr "Начать заново…"
 #: src/ui/login.rs:165
 #, rust-format
 msgid "Requesting a code for +{phone}…"
-msgstr ""
+msgstr "Запрос кода для +{phone}…"
 
 #: src/ui/login.rs:174
 msgid "Waiting for a code from WhatsApp…"
-msgstr ""
+msgstr "Ожидание кода от WhatsApp…"
 
 #: src/ui/login.rs:185
 msgid "Unofficial client. Using it may be against WhatsApp's terms of service."
-msgstr ""
+msgstr "Неофициальный клиент. Его использование может нарушать условия "
+"WhatsApp."
 
 #: src/ui/login.rs:211
-#, fuzzy
 msgid "Link this computer"
-msgstr "Отвязать этот компьютер"
+msgstr "Привязать этот компьютер"
 
 #: src/ui/login.rs:225 src/ui/login.rs:281
-#, fuzzy
 msgid "Open WhatsApp on your phone"
-msgstr "Откройте WhatsApp на телефоне, чтобы следить за ними."
+msgstr "Откройте WhatsApp на телефоне"
 
 #: src/ui/login.rs:226 src/ui/login.rs:282
 msgid "Tap Menu or Settings, then Linked devices"
-msgstr ""
+msgstr "Откройте «Меню» или «Настройки», затем «Связанные устройства»"
 
 #: src/ui/login.rs:227
 msgid "Tap Link a device and point the phone at this code"
-msgstr ""
+msgstr "Нажмите «Привязать устройство» и наведите телефон на этот код"
 
 #: src/ui/login.rs:244
 msgid "Link with phone number instead"
-msgstr ""
+msgstr "Вместо этого привязать по номеру"
 
 #: src/ui/login.rs:259
-#, fuzzy
 msgid "Enter this code on your phone"
-msgstr "Кого исключить, меняется на телефоне."
+msgstr "Введите этот код на телефоне"
 
 #: src/ui/login.rs:264
 #, rust-format
 msgid "for +{phone}"
-msgstr ""
+msgstr "для +{phone}"
 
 #: src/ui/login.rs:285
 msgid "Tap Link a device, then Link with phone number instead"
-msgstr ""
+msgstr "Нажмите «Привязать устройство», затем «Привязать по номеру телефона»"
 
-#: src/ui/rail.rs:302
+#: src/ui/rail.rs:308
 msgid "Calls"
 msgstr "Звонки"
 
-#: src/ui/rail.rs:309
+#: src/ui/rail.rs:315
 msgid "Starred messages"
 msgstr "Отмеченные сообщения"
 
-#: src/ui/rail.rs:317
+#: src/ui/rail.rs:323
 msgid "Archived"
 msgstr "Архив"
 
-#: src/ui/rail.rs:323
+#: src/ui/rail.rs:329
 msgid "Locked"
 msgstr "Заблокированные"
 
-#: src/ui/mod.rs:545
-#, fuzzy, rust-format
-msgid "Drop to send to {name}"
-msgstr "Групповой аудиозвонок от {name}"
-
-#: src/ui/mod.rs:566
-#, fuzzy, rust-format
-msgid "Loading chat history… {percent}%"
-msgstr "Загрузка истории чата"
-
-#: src/ui/mod.rs:569
-#, fuzzy
-msgid "Loading chat history…"
-msgstr "Загрузка истории чата"
-
-#: src/ui/mod.rs:579
+#: src/ui/mod.rs:562
 #, rust-format
-msgid "ZapWell {version} is available"
-msgstr ""
+msgid "Drop to send to {name}"
+msgstr "Отпустите, чтобы отправить в «{name}»"
+
+#: src/ui/mod.rs:583
+#, rust-format
+msgid "Loading chat history… {percent}%"
+msgstr "Загрузка истории чата… {percent}%"
+
+#: src/ui/mod.rs:586
+msgid "Loading chat history…"
+msgstr "Загрузка истории чата…"
 
 #: src/ui/mod.rs:596
 #, rust-format
+msgid "ZapWell {version} is available"
+msgstr "Доступен ZapWell {version}"
+
+#: src/ui/mod.rs:613
+#, rust-format
 msgid "Offline ({reason}). Reconnecting…"
-msgstr ""
+msgstr "Не в сети ({reason}). Переподключение…"
 
-#: src/ui/mod.rs:611
-#, fuzzy
+#: src/ui/mod.rs:628
 msgid "Not linked to a phone"
-msgstr "Не привязан"
+msgstr "Нет привязки к телефону"
 
-#: src/ui/mod.rs:645
-#, fuzzy
+#: src/ui/mod.rs:662
 msgid "Update"
-msgstr "Обновлено в {time}"
+msgstr "Обновить"
 
-#: src/ui/mod.rs:771
+#: src/ui/mod.rs:788
 msgid "Dismiss"
-msgstr ""
+msgstr "Закрыть"
 
-#: src/ui/mod.rs:786
-#, fuzzy
+#: src/ui/mod.rs:803
 msgid "Copy this message"
-msgstr "Копировать ID сообщения"
+msgstr "Копировать это сообщение"
 
-#: src/ui/mod.rs:921
+#: src/ui/mod.rs:1003
 msgid "Minimize"
 msgstr "Свернуть"
 
-#: src/ui/mod.rs:922
+#: src/ui/mod.rs:1004
 msgid "Maximize"
 msgstr "Развернуть"
 
-#: src/ui/mod.rs:923
+#: src/ui/mod.rs:1005
 msgid "Restore"
 msgstr "Восстановить"
 
-#: src/ui/new_group.rs:78
-msgid "Add group members"
-msgstr "Добавить участников группы"
-
-#: src/ui/new_group.rs:156
+#: src/ui/new_group.rs:111
 msgctxt "add group members"
 msgid "Add"
-msgstr ""
+msgstr "Добавить"
 
-#: src/ui/new_group.rs:158
+#: src/ui/new_group.rs:113
 msgid "Next"
 msgstr "Далее"
 
-#: src/ui/new_group.rs:160
+#: src/ui/new_group.rs:115
 msgid "Choose at least one person"
 msgstr "Выберите хотя бы одного человека"
 
-#: src/ui/new_group.rs:186
+#: src/ui/new_group.rs:151
+msgid "Add group members"
+msgstr "Добавить участников группы"
+
+#: src/ui/new_group.rs:218
 #, rust-format
 msgid "Remove {name}"
 msgstr "Убрать: {name}"
 
-#: src/ui/new_group.rs:310
+#: src/ui/new_group.rs:330
+msgid "Creating the group…"
+msgstr "Создание группы…"
+
+#: src/ui/new_group.rs:379
 msgid "Add group photo"
 msgstr "Добавить фото группы"
 
-#: src/ui/new_group.rs:341
+#: src/ui/new_group.rs:410
 msgid "Group name (required)"
 msgstr "Название группы (обязательно)"
 
-#: src/ui/new_group.rs:416
+#: src/ui/new_group.rs:506
 #, rust-format
 msgid "{count} member besides you"
 msgid_plural "{count} members besides you"
@@ -3731,396 +4229,374 @@ msgstr[0] "{count} участник, кроме вас"
 msgstr[1] "{count} участника, кроме вас"
 msgstr[2] "{count} участников, кроме вас"
 
-#: src/ui/new_group.rs:445
-msgid "Creating the group…"
-msgstr "Создание группы…"
-
 #: src/group_admin.rs:60
 msgid "Edit group settings"
-msgstr ""
+msgstr "Изменять настройки группы"
 
 #: src/group_admin.rs:61
 msgid "Send new messages"
-msgstr ""
+msgstr "Отправлять новые сообщения"
 
 #: src/group_admin.rs:62
 msgid "Add other members"
-msgstr ""
+msgstr "Добавлять участников"
 
 #: src/group_admin.rs:63
 msgid "Approve new members"
-msgstr ""
+msgstr "Одобрять новых участников"
 
 #: src/group_admin.rs:73
 msgid "Change the group's name, photo, description and disappearing messages."
-msgstr ""
+msgstr "Менять название, фото и описание группы, а также исчезающие сообщения."
 
 #: src/group_admin.rs:75
 msgid "Write in the group."
-msgstr ""
+msgstr "Писать в группе."
 
 #: src/group_admin.rs:76
 msgid "Add people to the group."
-msgstr ""
+msgstr "Добавлять людей в группу."
 
 #: src/group_admin.rs:79
 msgid "When turned on, admins must approve anyone who wants to join."
-msgstr ""
+msgstr "Когда включено, администраторы должны одобрять каждого, кто хочет "
+"вступить."
 
 #: src/group_admin.rs:216
 msgid "Connect to WhatsApp to change the group."
-msgstr ""
+msgstr "Подключитесь к WhatsApp, чтобы изменить группу."
 
 #: src/group_admin.rs:217
 msgid "WhatsApp did not answer in time. Try again."
-msgstr ""
+msgstr "WhatsApp не ответил вовремя. Попробуйте снова."
 
 #: src/group_admin.rs:218
 msgid "Only group admins can do that."
-msgstr ""
+msgstr "Это могут только администраторы группы."
 
 #: src/group_admin.rs:219
 msgid "Too many changes at once. Try again later."
-msgstr ""
+msgstr "Слишком много изменений сразу. Попробуйте позже."
 
 #: src/group_admin.rs:220
 msgid "Could not change the group. Try again."
-msgstr ""
+msgstr "Не удалось изменить группу. Попробуйте снова."
 
 #: src/group_admin.rs:228
 msgid "Connect to WhatsApp to see the invite link."
-msgstr ""
+msgstr "Подключитесь к WhatsApp, чтобы увидеть ссылку-приглашение."
 
 #: src/group_admin.rs:229
 msgid "Only group admins can see the invite link."
-msgstr ""
+msgstr "Ссылку-приглашение видят только администраторы группы."
 
 #: src/group_admin.rs:230
 msgid "Could not get the invite link."
-msgstr ""
+msgstr "Не удалось получить ссылку-приглашение."
 
 #: src/group_admin.rs:291
 #, rust-format
 msgid ""
 "{names} could not be added to the group. Their privacy settings may not "
 "allow it. You can send them the invite link."
-msgstr ""
+msgstr "Не удалось добавить в группу: {names}. Возможно, это запрещают их "
+"настройки конфиденциальности. Можно отправить им ссылку-приглашение."
 
 #: src/group_admin.rs:295
 #, rust-format
 msgid "{names} left the group recently and cannot be added back yet."
-msgstr ""
+msgstr "Нельзя добавить {names}: группа была покинута недавно."
 
 #: src/group_admin.rs:297
 #, rust-format
 msgid "The group is full. {names} could not be added."
-msgstr ""
+msgstr "Группа заполнена. Не удалось добавить: {names}."
 
 #: src/group_admin.rs:298
 #, rust-format
 msgid "{names} could not be added to the group."
-msgstr ""
+msgstr "Не удалось добавить в группу: {names}."
 
 #: src/group_admin.rs:308
 #, rust-format
 msgid "{name} is now a group admin."
-msgstr ""
+msgstr "{name} теперь администратор группы."
 
 #: src/group_admin.rs:309
 #, rust-format
 msgid "{name} is no longer a group admin."
-msgstr ""
+msgstr "{name} больше не администратор группы."
 
 #: src/group_admin.rs:310
 #, rust-format
 msgid "{name} was removed from the group."
-msgstr ""
+msgstr "{name} больше нет в группе."
 
 #: src/ui/polls.rs:39
-#, fuzzy
 msgid "Question"
-msgstr "Описание"
+msgstr "Вопрос"
 
 #: src/ui/polls.rs:52
 msgid "Ask a question"
-msgstr ""
+msgstr "Задайте вопрос"
 
 #: src/ui/polls.rs:66
-#, fuzzy
 msgid "Answers"
-msgstr "Нет ответа"
+msgstr "Ответы"
 
-#: src/ui/polls.rs:90
+#: src/ui/polls.rs:89
 #, rust-format
 msgid "Answer {index}"
-msgstr ""
+msgstr "Ответ {index}"
 
-#: src/ui/polls.rs:109
-#, fuzzy
+#: src/ui/polls.rs:108
 msgid "Remove answer"
-msgstr "Нет ответа"
+msgstr "Удалить ответ"
 
-#: src/ui/polls.rs:126
-#, fuzzy
+#: src/ui/polls.rs:125
 msgid "Add answer"
-msgstr "Нет ответа"
+msgstr "Добавить ответ"
 
-#: src/ui/polls.rs:138
+#: src/ui/polls.rs:137
 msgid "Allow multiple answers"
-msgstr ""
+msgstr "Разрешить несколько ответов"
 
-#: src/ui/polls.rs:165
-#, fuzzy
+#: src/ui/polls.rs:164
 msgid "Sending…"
-msgstr "Сохранение…"
+msgstr "Отправка…"
 
-#: src/ui/polls.rs:167
-#, fuzzy
+#: src/ui/polls.rs:166
 msgid "Send poll"
-msgstr "Отправить файлы"
+msgstr "Отправить опрос"
 
-#: src/ui/polls.rs:217
-#, fuzzy
+#: src/ui/polls.rs:216
 msgid "Select one answer"
-msgstr "Выбрать сообщения"
+msgstr "Выберите один ответ"
 
-#: src/ui/polls.rs:219
-#, fuzzy
+#: src/ui/polls.rs:218
 msgid "Select answers"
-msgstr "Выбрать сообщения"
+msgstr "Выберите ответы"
 
-#: src/ui/polls.rs:321
-#, fuzzy
+#: src/ui/polls.rs:320
 msgid "Sending vote…"
-msgstr "Отправка набора стикеров…"
+msgstr "Отправка голоса…"
 
-#: src/ui/polls.rs:325
+#: src/ui/polls.rs:324
 msgid "Waiting for your phone · earlier votes may be missing"
-msgstr ""
+msgstr "Ожидание ответа телефона · ранние голоса могут отсутствовать"
 
-#: src/ui/polls.rs:328
+#: src/ui/polls.rs:327
 msgid "Loading earlier votes from your phone…"
-msgstr ""
+msgstr "Загрузка ранних голосов с телефона…"
 
-#: src/ui/polls.rs:330
+#: src/ui/polls.rs:329
 msgid "Earlier votes have not been loaded yet"
-msgstr ""
+msgstr "Ранние голоса ещё не загружены"
 
-#: src/ui/polls.rs:332
+#: src/ui/polls.rs:331
 #, rust-format
 msgid "{} voter"
 msgid_plural "{} voters"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "{} проголосовавший"
+msgstr[1] "{} проголосовавших"
+msgstr[2] "{} проголосовавших"
 
-#: src/ui/polls.rs:351
+#: src/ui/polls.rs:350
 msgid "Voting key unavailable · use your phone"
-msgstr ""
+msgstr "Ключ голосования недоступен · используйте телефон"
 
-#: src/ui/polls.rs:358
-#, fuzzy
+#: src/ui/polls.rs:357
 msgid "Reconnect to vote"
-msgstr "Соединение потеряно"
+msgstr "Переподключитесь, чтобы проголосовать"
 
-#: src/ui/polls.rs:401 src/ui/polls.rs:430
+#: src/ui/polls.rs:400 src/ui/polls.rs:429
 msgid "Show votes"
-msgstr ""
+msgstr "Показать проголосовавших"
 
-#: src/ui/polls.rs:457
+#: src/ui/polls.rs:456
 msgid "Poll results"
-msgstr ""
+msgstr "Результаты опроса"
 
-#: src/ui/polls.rs:484
-#, fuzzy
+#: src/ui/polls.rs:483
 msgid "This poll is no longer available."
-msgstr "Это сообщение больше недоступно."
+msgstr "Этот опрос больше недоступен."
 
-#: src/ui/polls.rs:505
+#: src/ui/polls.rs:504
 msgid "Earlier votes may still be missing. Results update as they arrive."
-msgstr ""
+msgstr "Ранние голоса всё ещё могут отсутствовать. Результаты обновляются по "
+"мере поступления."
 
-#: src/ui/polls.rs:537
+#: src/ui/polls.rs:536
 #, rust-format
 msgid "{} vote"
 msgid_plural "{} votes"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "{} голос"
+msgstr[1] "{} голоса"
+msgstr[2] "{} голосов"
 
-#: src/ui/polls.rs:581
+#: src/ui/polls.rs:580
 msgid "Participant details are not available yet"
-msgstr ""
+msgstr "Данные участников пока недоступны"
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
 msgid "Update ZapWell"
-msgstr ""
+msgstr "Обновить ZapWell"
 
 #: src/ui/update.rs:49
-#, fuzzy
 msgid "Close update"
-msgstr "Проверять обновления"
+msgstr "Закрыть обновление"
 
 #: src/ui/update.rs:63
 msgid "Release notes"
-msgstr ""
+msgstr "Примечания к выпуску"
 
 #: src/ui/update.rs:70
 msgid "Checking download…"
-msgstr ""
+msgstr "Проверка загрузки…"
 
 #: src/ui/update.rs:72
-#, fuzzy
 msgid "Downloading update…"
-msgstr "Скачивание…"
+msgstr "Загрузка обновления…"
 
 #: src/ui/update.rs:85
 #, rust-format
 msgid "{received} of {total} MB"
-msgstr ""
+msgstr "{received} из {total} МБ"
 
 #: src/ui/update.rs:104
 msgid "Ready to install"
-msgstr ""
+msgstr "Готово к установке"
 
 #: src/ui/update.rs:113
 msgid ""
 "Finish any unsent messages or recordings before restarting. ZapWell will "
 "briefly disconnect, then reconnect automatically."
-msgstr ""
+msgstr "Завершите неотправленные сообщения и записи перед перезапуском. "
+"ZapWell ненадолго отключится, а затем подключится снова автоматически."
 
 #: src/ui/update.rs:121
 msgid "Restart to update"
-msgstr ""
+msgstr "Перезапустить для обновления"
 
 #: src/ui/update.rs:130
 msgid "Preparing to restart…"
-msgstr ""
+msgstr "Подготовка к перезапуску…"
 
 #: src/ui/update.rs:147
 msgid "Download from GitHub"
-msgstr ""
+msgstr "Скачать с GitHub"
 
 #: src/ui/update.rs:152
-#, fuzzy
 msgid "Retry download"
-msgstr "Скачать"
+msgstr "Повторить загрузку"
 
 #: src/ui/update.rs:154
-#, fuzzy
 msgid "Download update"
-msgstr "Скачать"
+msgstr "Скачать обновление"
 
 #: src/a11y.rs:97
-#, fuzzy, rust-format
+#, rust-format
 msgid "Messages in {name}"
-msgstr "Данные сообщения"
+msgstr "Сообщения в чате «{name}»"
 
 #: src/a11y.rs:99
-#, fuzzy, rust-format
+#, rust-format
 msgid "Messages with {name}"
-msgstr "Поиск сообщений в чате «{}»"
+msgstr "Сообщения с {name}"
 
 #: src/a11y.rs:122
 #, rust-format
 msgid "replying to {name}: {text}"
-msgstr ""
+msgstr "ответ на сообщение от {name}: {text}"
 
 #: src/a11y.rs:130
-#, fuzzy
 msgid "forwarded"
-msgstr "Переслать"
+msgstr "переслано"
 
 #: src/a11y.rs:133
-#, fuzzy
 msgid "edited"
-msgstr "Приглашён"
+msgstr "изменено"
 
 #: src/a11y.rs:136
-#, fuzzy
 msgid "starred"
-msgstr "Отмеченные"
+msgstr "отмечено"
 
 #: src/a11y.rs:139
 msgid "pinned"
-msgstr ""
+msgstr "закреплено"
 
 #: src/a11y.rs:149
 #, rust-format
 msgid "reactions: {reactions}"
-msgstr ""
+msgstr "реакции: {reactions}"
 
 #: src/a11y.rs:167
-#, fuzzy, rust-format
+#, rust-format
 msgid "{count} photo"
 msgid_plural "{count} photos"
-msgstr[0] "Выбран {count}"
-msgstr[1] "Выбрано {count}"
-msgstr[2] "Выбрано {count}"
+msgstr[0] "{count} фото"
+msgstr[1] "{count} фото"
+msgstr[2] "{count} фото"
 
 #: src/a11y.rs:173
-#, fuzzy, rust-format
+#, rust-format
 msgid "{count} video"
 msgid_plural "{count} videos"
-msgstr[0] "Аккаунт {id}"
-msgstr[1] "Аккаунт {id}"
-msgstr[2] "Аккаунт {id}"
+msgstr[0] "{count} видео"
+msgstr[1] "{count} видео"
+msgstr[2] "{count} видео"
 
 #: src/a11y.rs:253
 #, rust-format
 msgid "Poll: {question}, {count} option"
 msgid_plural "Poll: {question}, {count} options"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Опрос: {question}, {count} вариант"
+msgstr[1] "Опрос: {question}, {count} варианта"
+msgstr[2] "Опрос: {question}, {count} вариантов"
 
 #: src/a11y.rs:269
-#, fuzzy, rust-format
+#, rust-format
 msgid "Unsupported message ({what})"
-msgstr "Неподдерживаемое сообщение"
+msgstr "Неподдерживаемое сообщение ({what})"
 
 #: src/a11y.rs:339
-#, fuzzy
 msgid "downloading"
-msgstr "Скачивание…"
+msgstr "загружается"
 
 #: src/a11y.rs:343
-#, fuzzy
 msgid "download failed"
-msgstr "Скачать"
+msgstr "ошибка загрузки"
 
 #: src/a11y.rs:348
-#, fuzzy
 msgid "not downloaded"
-msgstr "Скачать"
+msgstr "не загружено"
 
 #: src/a11y.rs:357
 msgid "sending"
-msgstr ""
+msgstr "отправляется"
 
 #: src/a11y.rs:358
 msgid "sent"
-msgstr ""
+msgstr "отправлено"
 
 #: src/a11y.rs:359
-#, fuzzy
 msgid "delivered"
-msgstr "Доставлено"
+msgstr "доставлено"
 
 #: src/a11y.rs:360
-#, fuzzy
 msgid "read"
-msgstr "Непрочитанные"
+msgstr "прочитано"
 
 #: src/a11y.rs:361
-#, fuzzy
 msgid "played"
-msgstr "Прослушано"
+msgstr "прослушано"
 
 #: src/a11y.rs:362
-#, fuzzy
 msgid "not sent"
-msgstr "Enter отправляет"
+msgstr "не отправлено"
+
+#~ msgid "Could not delete the removed account's files"
+#~ msgstr "Не удалось удалить файлы удалённого аккаунта"
 
 #~ msgid "Back to the chats"
 #~ msgstr "Вернуться к чатам"
