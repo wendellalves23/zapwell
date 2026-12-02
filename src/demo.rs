@@ -286,6 +286,7 @@ fn message(chat: &str, id: &str, from_me: bool, timestamp: i64, content: Content
         read_at: None,
         quoted: None,
         reactions: Vec::new(),
+        channel_reactions: None,
         history_order: None,
         edited: false,
         mentions: Vec::new(),

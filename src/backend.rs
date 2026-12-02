@@ -147,6 +147,129 @@ pub struct CreatedPoll {
     pub recipients: Vec<String>,
 }
 
+/// This account's own add-ons on one channel post, as the server readback
+/// returns them. Internal to the worker: no protocol type crosses this bridge.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelAddon {
+    pub server_id: u64,
+    pub reaction: Option<ChannelAddonReaction>,
+    pub vote: Option<ChannelAddonVote>,
+}
+
+/// This account's own reaction on a channel post.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelAddonReaction {
+    pub code: String,
+    pub at: i64,
+}
+
+/// This account's own poll selection on a channel post. An empty `hashes`
+/// is a vote the server recorded as removed, not an unknown one.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelAddonVote {
+    pub hashes: Vec<[u8; 32]>,
+    pub at: i64,
+}
+
+impl std::fmt::Debug for ChannelAddon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelAddon")
+            .field("server_id", &"<redacted>")
+            .field("reaction", &self.reaction.is_some())
+            .field("vote", &self.vote.is_some())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ChannelAddonReaction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelAddonReaction")
+            .field("code", &"<redacted>")
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ChannelAddonVote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelAddonVote")
+            .field("hashes", &"<redacted>")
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
+/// One channel message from a history page, reduced to what maps it and
+/// counts its add-ons.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelHistoryMessage {
+    pub message_id: Option<String>,
+    pub server_id: u64,
+    pub timestamp: i64,
+    pub reactions: Vec<crate::model::ChannelReactionCount>,
+    pub votes: Vec<([u8; 32], u64)>,
+}
+
+impl std::fmt::Debug for ChannelHistoryMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelHistoryMessage")
+            .field(
+                "message_id",
+                &self.message_id.as_ref().map(|_| "<redacted>"),
+            )
+            .field("server_id", &"<redacted>")
+            .field("timestamp", &self.timestamp)
+            .field("reactions", &self.reactions.len())
+            .field("votes", &self.votes.len())
+            .finish()
+    }
+}
+
+/// The answer to this account's own channel vote, as it returns to the worker.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelVoteResult {
+    pub chat: ChatId,
+    pub message: String,
+    pub server_id: u64,
+    pub hashes: Vec<[u8; 32]>,
+    pub at: i64,
+    pub error: Option<String>,
+}
+
+impl std::fmt::Debug for ChannelVoteResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelVoteResult")
+            .field("chat", &"<redacted>")
+            .field("message", &"<redacted>")
+            .field("server_id", &"<redacted>")
+            .field("hashes", &"<redacted>")
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
+/// The answer to this account's own channel reaction.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelReactionResult {
+    pub chat: ChatId,
+    pub message: String,
+    pub server_id: u64,
+    pub code: Option<String>,
+    pub error: Option<String>,
+}
+
+impl std::fmt::Debug for ChannelReactionResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelReactionResult")
+            .field("chat", &"<redacted>")
+            .field("message", &"<redacted>")
+            .field("server_id", &"<redacted>")
+            .field("code", &self.code.as_ref().map(|_| "<redacted>"))
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
 /// An attachment's place in its chat's line of sends.
 #[derive(Debug)]
 pub struct SendTurn {
@@ -212,6 +335,32 @@ pub enum Command {
         vote: crate::archive::PollVote,
         choices: Option<Vec<usize>>,
     },
+    /// Internal: the live-update subscription of one visible channel answered.
+    ChannelSubscribed {
+        chat: ChatId,
+        generation: u64,
+        attempt: u64,
+        result: Result<u64, String>,
+    },
+    /// Internal: this account's own add-ons on a channel's recent posts.
+    ChannelAddonsRead {
+        chat: ChatId,
+        generation: u64,
+        own_seq: u64,
+        result: Result<Vec<ChannelAddon>, String>,
+    },
+    /// Internal: one page of a channel's server history, for mapping server
+    /// ids to archived posts.
+    ChannelPageFetched {
+        chat: ChatId,
+        generation: u64,
+        before: Option<u64>,
+        result: Result<Vec<ChannelHistoryMessage>, String>,
+    },
+    /// Internal: a channel reaction was accepted by WhatsApp, or refused.
+    ChannelReactionSent(Box<ChannelReactionResult>),
+    /// Internal: a channel poll vote was accepted by WhatsApp, or refused.
+    ChannelVoteSent(Box<ChannelVoteResult>),
     SendText {
         chat: ChatId,
         text: String,

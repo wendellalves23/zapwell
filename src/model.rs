@@ -418,7 +418,7 @@ impl Chat {
 
     /// A followed WhatsApp channel (newsletter).
     pub fn is_channel(&self) -> bool {
-        self.id.ends_with("@newsletter")
+        is_channel_id(&self.id)
     }
 
     pub fn is_group(&self) -> bool {
@@ -570,6 +570,11 @@ pub fn phone_of(id: &str) -> Option<&str> {
     (server == "s.whatsapp.net" && user.chars().all(|c| c.is_ascii_digit())).then_some(user)
 }
 
+/// Whether a chat id is a followed WhatsApp channel (a newsletter).
+pub fn is_channel_id(id: &str) -> bool {
+    id.ends_with("@newsletter")
+}
+
 /// Outgoing-message delivery state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -612,6 +617,11 @@ pub struct Message {
     pub read_at: Option<i64>,
     pub quoted: Option<Quoted>,
     pub reactions: Vec<Reaction>,
+    /// Aggregate reaction counts and our own reaction on a channel post.
+    /// Channels never name the people who reacted, and the field stays
+    /// `None` outside channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_reactions: Option<ChannelReactions>,
     pub edited: bool,
     /// Mentions in the text or caption.
     #[serde(default)]
@@ -622,6 +632,24 @@ pub struct Message {
     /// JPEG preview sent with an attachment or link.
     #[serde(default)]
     pub thumbnail: Option<Vec<u8>>,
+}
+
+/// Aggregate reaction counts on a channel post, and our own reaction.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelReactions {
+    /// Every reaction code on the post and how many followers chose it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counts: Vec<ChannelReactionCount>,
+    /// The code this account reacted with, `None` when it has no reaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mine: Option<String>,
+}
+
+/// One reaction code's aggregate count on a channel post.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelReactionCount {
+    pub code: String,
+    pub count: u64,
 }
 
 /// Raw WhatsApp mention token and its canonical id.
@@ -1088,6 +1116,11 @@ pub struct PollState {
     pub refresh_needed: bool,
     pub refreshing: bool,
     pub refresh_failed: bool,
+    /// A channel poll, counted by WhatsApp and voted on through the channel.
+    #[serde(skip)]
+    pub channel: bool,
+    /// A result snapshot: the ballot is closed and shows no vote controls.
+    pub closed: bool,
     /// Latest decrypted votes only. Derived on load, never stored in content JSON.
     #[serde(skip)]
     pub votes: Vec<PollVoter>,
@@ -4193,6 +4226,67 @@ mod tests {
     fn a_broadcast_list_is_not_a_channel() {
         assert!(!Chat::new("1@broadcast".into(), "List".into()).is_channel());
         assert!(Chat::new("1@newsletter".into(), "News".into()).is_channel());
+        assert!(is_channel_id("1@newsletter"));
+        assert!(!is_channel_id("1@g.us"));
+        assert!(!is_channel_id("1@s.whatsapp.net"));
+    }
+
+    /// Channel counters are derived on load and never stored in content JSON;
+    /// the channel flag stays out of the persisted poll state, while an
+    /// archived result snapshot keeps `closed`.
+    #[test]
+    fn channel_state_stays_out_of_the_archived_poll_json() {
+        let state = PollState {
+            channel: true,
+            closed: true,
+            can_vote: true,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&state).unwrap();
+        assert!(json.get("channel").is_none());
+        assert_eq!(json["closed"], true);
+
+        let message = Message {
+            id: "m".into(),
+            chat: "1@newsletter".into(),
+            sender: "1@newsletter".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: 1,
+            history_order: None,
+            content: Content::Poll {
+                question: "Q".into(),
+                options: vec!["A".into()],
+                state,
+            },
+            status: Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            channel_reactions: Some(ChannelReactions {
+                counts: vec![ChannelReactionCount {
+                    code: "👍".into(),
+                    count: 2,
+                }],
+                mine: Some("👍".into()),
+            }),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["channel_reactions"]["counts"][0]["count"], 2);
+        assert_eq!(
+            serde_json::from_value::<Message>(json)
+                .unwrap()
+                .channel_reactions
+                .unwrap()
+                .mine
+                .as_deref(),
+            Some("👍")
+        );
     }
 
     #[test]
@@ -4442,6 +4536,7 @@ mod tests {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),

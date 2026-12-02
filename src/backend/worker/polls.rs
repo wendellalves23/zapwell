@@ -223,6 +223,11 @@ impl Worker {
     }
 
     pub(super) fn history_poll_votes(&self, row: &Message, updates: &[wa::PollUpdate]) -> bool {
+        if crate::model::is_channel_id(&row.chat) {
+            // Channel polls are counted by the server; encrypted per-person
+            // votes have no meaning there.
+            return false;
+        }
         let Content::Poll { options, state, .. } = &row.content else {
             return false;
         };
@@ -529,6 +534,7 @@ impl Worker {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),
@@ -558,6 +564,10 @@ impl Worker {
     }
 
     pub(super) fn vote_poll(&mut self, chat: ChatId, id: String, mut choices: Vec<usize>) {
+        if crate::model::is_channel_id(&chat) {
+            self.channel_vote(chat, id, choices);
+            return;
+        }
         let request = (chat.clone(), id.clone());
         if self.poll_sending.contains(&request) {
             return;
@@ -722,6 +732,9 @@ impl Worker {
             .pending_poll_votes(8 - self.poll_decrypting)
             .unwrap_or_default()
         {
+            if crate::model::is_channel_id(&vote.chat) {
+                continue;
+            }
             if self.archive.attempt_poll_vote(&vote).is_err() {
                 continue;
             }

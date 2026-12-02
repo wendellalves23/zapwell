@@ -505,6 +505,7 @@ mod tests {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             edited: false,
             history_order: None,
             mentions: Vec::new(),

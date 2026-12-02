@@ -27,7 +27,7 @@ use whatsapp_rust::prelude::{
 };
 use whatsapp_rust::send::{PinDuration, RevokeType};
 use whatsapp_rust::types::events as wa_events;
-use whatsapp_rust::types::message::{EncMediaType, MessageInfo, MessageSource};
+use whatsapp_rust::types::message::{EncMediaType, MessageInfo, MessageSource, PollType};
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::upload::UploadOptions;
 use whatsapp_rust::wacore::download::{DownloadWriter, Downloadable};
@@ -43,6 +43,7 @@ mod blocking;
 mod bot_replies;
 mod calls;
 mod channel_pictures;
+mod channels;
 mod chat_export;
 mod contact_names;
 mod device_store;
@@ -1140,6 +1141,8 @@ pub async fn run(
         poll_decrypting: 0,
         poll_history: Default::default(),
         poll_sending: HashSet::new(),
+        reaction_sending: HashSet::new(),
+        channels: Default::default(),
         prefetch: prefetch::State::default(),
         chat_export: chat_export::State::default(),
         older_serial: 0,
@@ -1271,6 +1274,7 @@ pub async fn run(
                 worker.pump_favorite_chats();
                 worker.pump_poll_votes();
                 worker.pump_poll_history();
+                worker.pump_channels();
                 worker.pump_prefetch();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
@@ -1769,6 +1773,11 @@ struct Worker {
     poll_decrypting: usize,
     poll_history: poll_history::Requests,
     poll_sending: HashSet<(ChatId, String)>,
+    /// Channel reactions waiting for WhatsApp's answer.
+    reaction_sending: HashSet<(ChatId, String)>,
+    /// The visible channel's live subscription, add-on readback and
+    /// server-id backfill.
+    channels: channels::Refresh,
     interactive_sending: HashMap<(ChatId, String), String>,
     /// Everything WhatsApp has not acknowledged yet, by id: our sent messages,
     /// whose first ack's server time replaces their local stamp, and direct
@@ -2219,6 +2228,8 @@ struct ParsedMessage {
     thumbnail: Option<Vec<u8>>,
     raw: Vec<u8>,
     poll_secret: Option<Vec<u8>>,
+    /// The channel post's server id, when the entry carries one.
+    newsletter_server_id: Option<u64>,
     poll_votes: Vec<wa::PollUpdate>,
     /// The phone's per-recipient receipts for one of our messages. A group's
     /// list may name only some of its members.
@@ -3236,6 +3247,7 @@ impl Worker {
         self.group_info_requested.remove(chat);
         self.group_info_tries.remove(chat);
         self.cancel_chat_export_for(chat);
+        self.close_channel(chat);
         match self.archive.remove_chat_through(chat, through, true) {
             Ok(removed) => {
                 self.pending_older.remove(chat);
@@ -3275,6 +3287,7 @@ impl Worker {
     /// Empties a chat through `through`; false when the archive could not.
     fn empty_chat(&mut self, chat: &str, through: i64, delete_media: bool) -> bool {
         self.cancel_chat_export_for(chat);
+        self.close_channel(chat);
         match self.archive.remove_chat_through(chat, through, false) {
             Ok(removed) => {
                 self.pending_older.remove(chat);
@@ -5346,6 +5359,12 @@ impl Worker {
     /// none, rather than under the list: `None`.
     fn message_chat(&self, info: &MessageInfo) -> Option<String> {
         let source = &info.source;
+        // A channel post is addressed by the exact newsletter JID. There is no
+        // privacy id to resolve, and the archive id must match the one live
+        // updates name.
+        if source.chat.is_newsletter() {
+            return Some(source.chat.to_non_ad_string());
+        }
         let Some(list) = received_through_list(source) else {
             return Some(self.canonical(&source.chat));
         };
@@ -5379,6 +5398,7 @@ impl Worker {
         raw: Option<Vec<u8>>,
         push_name: Option<&str>,
         poll_baseline: bool,
+        newsletter_server_id: Option<u64>,
     ) {
         let (chat, id) = (message.chat.clone(), message.id.clone());
         if let Some(list) = &list {
@@ -5397,7 +5417,7 @@ impl Worker {
                 self.early.wait_reaction(reaction);
             }
         }
-        self.archive_message(message, raw, push_name, poll_baseline);
+        self.archive_message(message, raw, push_name, poll_baseline, newsletter_server_id);
         if let Some(list) = list
             && let Err(error) = self.archive.set_broadcast_list(&chat, &id, &list)
         {
@@ -5924,6 +5944,7 @@ impl Worker {
                 self.pump_read_sync();
                 self.pump_favorite_chats();
                 self.poll_history.reconnect(Instant::now());
+                self.resume_channel();
                 self.push_favorites();
                 self.fetch_missing_favorites();
                 self.recover_favorites();
@@ -6060,6 +6081,7 @@ impl Worker {
                     self.ingest(&inbound.message, &inbound.info);
                 }
             }
+            E::NewsletterLiveUpdate(update) => self.channel_live_update(update),
             E::UndecryptableMessage(undecryptable) => {
                 self.ingest_undecryptable(
                     &undecryptable.info,
@@ -6529,6 +6551,7 @@ impl Worker {
                             .to_owned(),
                     ));
                     self.stop_bot().await;
+                    self.reset_channel_state();
                     self.account_session = self.account_session.wrapping_add(1);
                     self.privacy_generation = self.privacy_generation.wrapping_add(1);
                     self.start_bot().await;
@@ -6594,6 +6617,7 @@ impl Worker {
             self.keep_after_failed_deregistration = false;
             self.removal_in_progress = false;
             self.stop_bot().await;
+            self.reset_channel_state();
             self.account_session = self.account_session.wrapping_add(1);
             self.privacy_generation = self.privacy_generation.wrapping_add(1);
             self.start_bot().await;
@@ -6639,6 +6663,7 @@ impl Worker {
         self.read_sync = ReadSync::default();
         self.favorite_chats = Default::default();
         self.poll_sending.clear();
+        self.reset_channel_state();
         self.interactive_sending.clear();
         self.poll_history = Default::default();
         self.prefetch.reset_session();
@@ -7273,14 +7298,16 @@ impl Worker {
             return;
         }
         if let Some(update) = base.poll_update_message.as_option() {
-            self.ingest_poll_vote(
-                &chat,
-                &info.id,
-                &info.source.sender.to_non_ad_string(),
-                from_me,
-                info.timestamp.as_secs(),
-                update,
-            );
+            if !crate::model::is_channel_id(&chat) {
+                self.ingest_poll_vote(
+                    &chat,
+                    &info.id,
+                    &info.source.sender.to_non_ad_string(),
+                    from_me,
+                    info.timestamp.as_secs(),
+                    update,
+                );
+            }
             return;
         }
         if let Some(pin) = base.pin_in_chat_message.as_option() {
@@ -7297,6 +7324,11 @@ impl Worker {
         let Some(mut content) = classify(message) else {
             return;
         };
+        close_channel_result_snapshot(
+            &chat,
+            &mut content,
+            info.meta_info.as_deref().and_then(|meta| meta.poll_type),
+        );
         if let Content::PhoneOnly { live_location, .. } = &mut content
             && info.media_type == Some(EncMediaType::LiveLocation)
         {
@@ -7328,6 +7360,7 @@ impl Worker {
             read_at: None,
             quoted,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions,
@@ -7356,7 +7389,18 @@ impl Worker {
         // re-encoded message otherwise (a message composed here, or one whose
         // payload the buffer already let go).
         let raw = exact.unwrap_or_else(|| message.encode_to_vec());
-        self.archive_list_message(list, row, Some(raw), push_name.as_deref(), poll_baseline);
+        let newsletter_server_id = crate::model::is_channel_id(&chat)
+            .then_some(info.newsletter_server_id)
+            .flatten()
+            .filter(|server_id| *server_id != 0);
+        self.archive_list_message(
+            list,
+            row,
+            Some(raw),
+            push_name.as_deref(),
+            poll_baseline,
+            newsletter_server_id,
+        );
         if sent_elsewhere {
             self.settle_early_receipts(&chat, &id);
         }
@@ -7568,6 +7612,11 @@ impl Worker {
         reaction: WaitingReaction,
         secrets: Option<&HashMap<String, Vec<u8>>>,
     ) {
+        // A channel's reactions are aggregate counts from live updates and
+        // add-on readback; a per-person stanza is not that count.
+        if crate::model::is_channel_id(&reaction.chat) {
+            return;
+        }
         if matches!(
             self.archive.message(&reaction.chat, &reaction.target),
             Ok(None)
@@ -7616,6 +7665,9 @@ impl Worker {
         body: HistoryReactionBody,
         secrets: Option<&HashMap<String, Vec<u8>>>,
     ) -> Option<Message> {
+        if crate::model::is_channel_id(chat) {
+            return None;
+        }
         let emoji = match body {
             HistoryReactionBody::Plain(emoji) => emoji,
             HistoryReactionBody::Encrypted { payload, iv } => {
@@ -7914,6 +7966,7 @@ impl Worker {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),
@@ -7922,7 +7975,7 @@ impl Worker {
         };
         let id = row.id.clone();
         let chat = row.chat.clone();
-        self.archive_list_message(list, row, None, push_name.as_deref(), false);
+        self.archive_list_message(list, row, None, push_name.as_deref(), false, None);
         if from_me {
             self.settle_early_receipts(&chat, &id);
         }
@@ -7930,7 +7983,7 @@ impl Worker {
 
     /// Archives a message and emits chat and row updates.
     fn store_message(&mut self, message: Message, raw: Option<Vec<u8>>, push_name: Option<&str>) {
-        self.archive_message(message, raw, push_name, false);
+        self.archive_message(message, raw, push_name, false, None);
     }
 
     /// The phone's "Keep chats archived" once it has said, else Settings'.
@@ -7959,6 +8012,7 @@ impl Worker {
         raw: Option<Vec<u8>>,
         push_name: Option<&str>,
         poll_baseline: bool,
+        newsletter_server_id: Option<u64>,
     ) {
         if self.predates_removal(&message.chat, message.timestamp)
             || self.message_was_removed(&message.chat, &message.id)
@@ -7987,6 +8041,13 @@ impl Worker {
         if let Err(error) = self.archive.insert_message(&message, raw.as_deref()) {
             log::warn!("could not store a message: {error}");
             return;
+        }
+        if let Some(server_id) = newsletter_server_id
+            && let Err(error) = self
+                .archive
+                .set_newsletter_id(&chat, &message.id, server_id)
+        {
+            log::warn!("could not map a channel message: {error}");
         }
         // Only a stored message can be moved to the server's time.
         if message.from_me && message.status == Delivery::Pending {
@@ -8589,6 +8650,7 @@ impl Worker {
                     read_at,
                     quoted,
                     reactions,
+                    channel_reactions: None,
                     history_order: message.history_order,
                     edited: message.edited,
                     mentions,
@@ -8596,6 +8658,10 @@ impl Worker {
                     thumbnail: message.thumbnail,
                 };
                 let mut poll_history_received = false;
+                let newsletter_server_id = crate::model::is_channel_id(&id)
+                    .then_some(message.newsletter_server_id)
+                    .flatten()
+                    .filter(|server_id| *server_id != 0);
                 let raw =
                     ensure_message_secret(message.raw, secrets.get(&row.id).map(Vec::as_slice));
                 if matches!(row.content, Content::Poll { .. }) {
@@ -8651,6 +8717,25 @@ impl Worker {
                     failed += 1;
                     log::warn!("could not store a history message: {error}");
                 } else {
+                    if let Some(server_id) = newsletter_server_id
+                        && let Err(error) = self.archive.set_newsletter_id(&id, &row.id, server_id)
+                    {
+                        log::warn!("could not map a channel history message: {error}");
+                    }
+                    if !existed
+                        && crate::model::is_channel_id(&id)
+                        && self.archive.newsletter_backfill(&id).ok().flatten()
+                            == Some(crate::archive::Backfill::Complete)
+                    {
+                        // The complete cursor predates these posts. Start the
+                        // next open at the newest page so it can map them.
+                        let _ = self.archive.set_newsletter_backfill(
+                            &id,
+                            &crate::archive::Backfill::Before {
+                                server_id: u64::MAX,
+                            },
+                        );
+                    }
                     if live_location_changed || status_advanced {
                         self.emit_message(&id, &row.id);
                     }
@@ -9344,6 +9429,26 @@ impl Worker {
                 result,
             } => self.poll_voted(chat, message, choices, at, result),
             Command::PollDecoded { vote, choices } => self.poll_decoded(vote, choices),
+            Command::ChannelSubscribed {
+                chat,
+                generation,
+                attempt,
+                result,
+            } => self.channel_subscribed(chat, generation, attempt, result),
+            Command::ChannelAddonsRead {
+                chat,
+                generation,
+                own_seq,
+                result,
+            } => self.channel_addons_read(chat, generation, own_seq, result),
+            Command::ChannelPageFetched {
+                chat,
+                generation,
+                before,
+                result,
+            } => self.channel_page_fetched(chat, generation, before, result),
+            Command::ChannelReactionSent(result) => self.channel_reaction_sent(*result),
+            Command::ChannelVoteSent(result) => self.channel_vote_sent(*result),
             Command::SendText {
                 chat,
                 text,
@@ -11484,6 +11589,7 @@ impl Worker {
             }
             Command::Relink => {
                 self.stop_bot().await;
+                self.reset_channel_state();
                 self.start_bot().await;
             }
             Command::Shutdown => {}
@@ -11966,6 +12072,9 @@ impl Worker {
 
     /// Marks the chat as one we can no longer post in, once the phone agreed.
     fn finish_leave(&mut self, chat: &str, archive: bool) {
+        if crate::model::is_channel_id(chat) {
+            self.close_channel(chat);
+        }
         // Any metadata already in flight belongs to the state before this.
         *self.leave_generation.entry(chat.to_owned()).or_default() += 1;
         let Ok(Some(row)) = self.archive.chat(chat) else {
@@ -12161,6 +12270,7 @@ impl Worker {
             read_at: None,
             quoted: shown,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions,
@@ -12279,6 +12389,7 @@ impl Worker {
             read_at: None,
             quoted: shown,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),
@@ -12708,7 +12819,13 @@ impl Worker {
 
     /// Refreshes stored quote ids and names with current mappings.
     fn polish(&self, message: &mut Message) {
-        self.polish_poll(message);
+        if crate::model::is_channel_id(&message.chat) {
+            // Channel counters and poll tallies come from the server, never
+            // from phone history or a local aggregate.
+            self.polish_channel(message);
+        } else {
+            self.polish_poll(message);
+        }
         if let Some(quoted) = message.quoted.as_mut() {
             if let Some(chat) = quoted.chat.as_mut() {
                 *chat = self.canonical_str(chat);
@@ -12732,6 +12849,11 @@ impl Worker {
 
     fn load_chat(&mut self, chat: ChatId, before: Option<super::PageKey>) {
         self.send_page(&chat, before.clone());
+        if before.is_none() && crate::model::is_channel_id(&chat) {
+            self.open_channel(chat.clone());
+        } else if before.is_none() {
+            self.channels.close();
+        }
         if before.is_none()
             && let Ok(ids) = self.archive.starred_ids(&chat)
         {
@@ -14577,6 +14699,10 @@ impl Worker {
     }
 
     fn react(&mut self, chat: ChatId, id: String, emoji: String) {
+        if crate::model::is_channel_id(&chat) {
+            self.channel_react(chat, id, emoji);
+            return;
+        }
         let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
             self.emit(Event::Error("Not connected to WhatsApp".to_owned()));
             return;
@@ -15579,6 +15705,20 @@ fn base_message(message: &wa::Message) -> &wa::Message {
 /// The message a future-proof wrapper carries, when it carries one.
 fn wrapped_message(wrapper: Option<&wa::message::FutureProofMessage>) -> Option<&wa::Message> {
     wrapper.and_then(|wrapper| wrapper.message.as_option())
+}
+
+/// Marks a channel poll whose envelope says it is a result snapshot: the
+/// ballot is closed and no vote controls are offered. A shared `PollState`
+/// that was already closed stays closed. Only live envelopes carry this
+/// meta; a history snapshot is a known limitation.
+fn close_channel_result_snapshot(chat: &str, content: &mut Content, poll_type: Option<PollType>) {
+    if !crate::model::is_channel_id(chat) || poll_type != Some(PollType::ResultSnapshot) {
+        return;
+    }
+    if let Content::Poll { state, .. } = content {
+        state.closed = true;
+        state.can_vote = false;
+    }
 }
 
 /// Converts a protocol message to visible content, or `None` for internal
@@ -16899,6 +17039,7 @@ pub(super) async fn file_outbound(
         read_at: None,
         quoted: None,
         reactions: Vec::new(),
+        channel_reactions: None,
         history_order: None,
         edited: false,
         mentions: mentions
@@ -16985,6 +17126,7 @@ fn history_quote(base: &wa::Message) -> Option<Quoted> {
 
 /// Converts supported protocol message content into local display types, retaining quoted source metadata.
 fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
+    let channel = crate::model::is_channel_id(&conversation.id);
     let mut diagnostics = HistoryDiagnostics {
         entries: conversation.messages.len(),
         ..Default::default()
@@ -17034,6 +17176,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                     thumbnail: None,
                     raw: Vec::new(),
                     poll_secret: None,
+                    newsletter_server_id: info.newsletter_server_id.filter(|id| *id != 0),
                     poll_votes: Vec::new(),
                     receipts: Vec::new(),
                     sealed_edit: None,
@@ -17125,18 +17268,25 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                 .and_then(|key| key.id.clone())
                 .filter(|id| !id.is_empty())
             {
-                reactions.push(HistoryReaction {
-                    target,
-                    sender,
-                    from_me,
-                    body: HistoryReactionBody::Plain(
-                        reaction_emoji(reaction.text.as_deref(), reaction.grouping_key.as_deref())
+                // Channel posts count reactions on the server; a per-person
+                // stanza here is not the aggregate and is never shown.
+                if !channel {
+                    reactions.push(HistoryReaction {
+                        target,
+                        sender,
+                        from_me,
+                        body: HistoryReactionBody::Plain(
+                            reaction_emoji(
+                                reaction.text.as_deref(),
+                                reaction.grouping_key.as_deref(),
+                            )
                             .unwrap_or_default(),
-                    ),
-                    sent_at: reaction
-                        .sender_timestamp_ms
-                        .unwrap_or(timestamp.saturating_mul(1000)),
-                });
+                        ),
+                        sent_at: reaction
+                            .sender_timestamp_ms
+                            .unwrap_or(timestamp.saturating_mul(1000)),
+                    });
+                }
             }
             continue;
         }
@@ -17148,6 +17298,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                     .and_then(|key| key.id.clone())
                     .filter(|id| !id.is_empty())
                 && let (Some(payload), Some(iv)) = (enc.enc_payload.clone(), enc.enc_iv.clone())
+                && !channel
             {
                 reactions.push(HistoryReaction {
                     target,
@@ -17180,13 +17331,15 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             continue;
         }
         if let Some(update) = base.poll_update_message.as_option() {
-            poll_updates.push(HistoryPollUpdate {
-                id,
-                sender,
-                from_me,
-                timestamp,
-                update: update.clone(),
-            });
+            if !channel {
+                poll_updates.push(HistoryPollUpdate {
+                    id,
+                    sender,
+                    from_me,
+                    timestamp,
+                    update: update.clone(),
+                });
+            }
             continue;
         }
         if let Some((parent, raw)) = motion_clip(base) {
@@ -17288,18 +17441,21 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             }
         }
         let quoted = history_quote(base);
-        let reactions = info
-            .reactions
-            .iter()
-            .filter_map(|reaction| {
-                let text =
-                    reaction_emoji(reaction.text.as_deref(), reaction.grouping_key.as_deref())?;
-                let key = reaction.key.as_option();
-                let from_me = key.and_then(|key| key.from_me).unwrap_or(false);
-                let who = key.and_then(|key| key.participant.clone());
-                Some((who, from_me, text))
-            })
-            .collect();
+        let reactions = if channel {
+            Vec::new()
+        } else {
+            info.reactions
+                .iter()
+                .filter_map(|reaction| {
+                    let text =
+                        reaction_emoji(reaction.text.as_deref(), reaction.grouping_key.as_deref())?;
+                    let key = reaction.key.as_option();
+                    let from_me = key.and_then(|key| key.from_me).unwrap_or(false);
+                    let who = key.and_then(|key| key.participant.clone());
+                    Some((who, from_me, text))
+                })
+                .collect()
+        };
         let id_changed = id != envelope_id;
         messages.push(ParsedMessage {
             id,
@@ -17342,6 +17498,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                         })
                 })
             },
+            newsletter_server_id: info.newsletter_server_id.filter(|id| *id != 0),
             poll_votes: info.poll_updates.clone(),
             receipts: if from_me {
                 info.user_receipt.clone()
@@ -18104,6 +18261,7 @@ mod tests {
                 mentions: Vec::new(),
             }),
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),
@@ -21909,6 +22067,7 @@ mod tests {
                 from_me: false,
                 emoji: "👍".into(),
             }],
+            channel_reactions: None,
             history_order: None,
             edited: true,
             mentions: Vec::new(),
@@ -23502,6 +23661,8 @@ mod receipt_tests {
             poll_decrypting: 0,
             poll_history: Default::default(),
             poll_sending: HashSet::new(),
+            reaction_sending: HashSet::new(),
+            channels: Default::default(),
             prefetch: prefetch::State::default(),
             chat_export: chat_export::State::default(),
             older_serial: 0,
@@ -23661,6 +23822,7 @@ mod receipt_tests {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),
@@ -29025,6 +29187,7 @@ mod ai_audio_tests {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
@@ -29054,6 +29217,7 @@ mod ai_audio_tests {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
@@ -29545,6 +29709,7 @@ mod ai_persona_tests {
             read_at: None,
             quoted: None,
             reactions: Vec::new(),
+            channel_reactions: None,
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
@@ -30249,6 +30414,7 @@ mod chat_removal_tests {
                         thumbnail: None,
                         raw: Vec::new(),
                         poll_secret: None,
+                        newsletter_server_id: None,
                         poll_votes: Vec::new(),
                         receipts: Vec::new(),
                         sealed_edit: None,

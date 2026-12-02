@@ -276,6 +276,7 @@ impl Worker {
                 summary: source.content.summary(),
             }),
             reactions: Vec::new(),
+            channel_reactions: None,
             history_order: None,
             edited: false,
             mentions: Vec::new(),

@@ -92,6 +92,7 @@ mod tests {
                     read_at: None,
                     quoted: None,
                     reactions: Vec::new(),
+                    channel_reactions: None,
                     history_order: None,
                     edited: false,
                     mentions: Vec::new(),
