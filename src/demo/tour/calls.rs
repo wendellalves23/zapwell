@@ -145,12 +145,14 @@ fn ring_group(app: &mut App) {
         call.group = Some(GroupCall {
             caller: None,
             link: false,
+            stage: None,
             participants: ROSTER
                 .iter()
                 .map(|id| Participant {
                     id: (*id).to_owned(),
                     joined: false,
                     video: false,
+                    screen: false,
                 })
                 .collect(),
         });

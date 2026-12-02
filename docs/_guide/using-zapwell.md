@@ -700,6 +700,14 @@ so and the same button answers. A computer without a camera, or with one another
 program is using, still takes part in a video call: you see the other side, and
 your camera stays off.
 
+When someone shares their screen, ZapWell shows it. In a one-to-one call the
+window says **Sharing their screen** under the caller's name, with the monitor
+sign. In a group call the shared screen takes a wide stage of its own, with the
+sharer named on it, and everyone else stays in a strip of tiles underneath; a
+member who shares while another screen holds the stage wears the monitor sign on
+their tile. Watching a share works today; sharing your own screen from ZapWell
+is not available yet.
+
 Your picture follows the connection. A call starts at a moderate quality and
 rises to 720p at 25 frames a second while the other side reports a clean
 connection; when it reports loss, or receives much less than ZapWell sends, or

@@ -173,7 +173,7 @@ fn live(
     let screen = area.expand(PADDING);
     // The peer's picture fills the window when there is one, and everything
     // else is drawn over it.
-    let remote = (call.video && call.remote_video)
+    let remote = (call.video && (call.remote_video || call.remote_screen))
         .then(|| app.call_remote_frame.clone())
         .flatten();
     if let Some(image) = &remote {
@@ -208,6 +208,10 @@ fn live(
                 theme::medium(15.0),
                 status_color(call, palette),
             );
+            if call.remote_screen {
+                ui.add_space(4.0);
+                sharing_note(ui, locale, palette);
+            }
             if call.video_requested {
                 // The camera button below answers it.
                 ui.add_space(4.0);
@@ -262,6 +266,9 @@ fn live(
             line,
             Color32::WHITE,
         );
+        if call.remote_screen {
+            sharing_plate(ui, locale, plate);
+        }
         let below = Rect::from_min_max(
             egui::pos2(area.left(), plate.bottom() + 6.0),
             egui::pos2(area.right(), plate.bottom() + 60.0),
@@ -280,6 +287,76 @@ fn live(
             devices(ui, app, call, palette)
         });
     }
+}
+
+/// Says the other side is sharing their screen, with the monitor sign, in the
+/// wording a screen reader reads too.
+fn sharing_note(ui: &mut egui::Ui, locale: Locale, palette: &Palette) {
+    let label = gettext(locale, "Sharing their screen").into_owned();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.clone(), theme::medium(12.5), palette.accent);
+    let icon = 15.0;
+    let gap = 6.0;
+    let width = icon + gap + galley.size().x;
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), galley.size().y.max(icon)),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
+    let left = rect.center().x - width / 2.0;
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(left + icon / 2.0, rect.center().y),
+        Vec2::splat(icon),
+    );
+    theme::paint_icon(ui, Icon::Monitor, icon_rect, icon, palette.accent);
+    ui.painter().galley(
+        egui::pos2(left + icon + gap, rect.center().y - galley.size().y / 2.0),
+        galley,
+        palette.accent,
+    );
+}
+
+/// The plate a shared screen wears under the peer's name: the monitor sign and
+/// the words, on the same dark scrim as the rest of the picture's words.
+fn sharing_plate(ui: &mut egui::Ui, locale: Locale, under: Rect) {
+    let label = gettext(locale, "Sharing their screen").into_owned();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.clone(), theme::medium(13.0), Color32::WHITE);
+    let icon = 15.0;
+    let gap = 6.0;
+    let pad = 8.0;
+    let size = vec2(
+        pad * 2.0 + icon + gap + galley.size().x,
+        pad * 2.0 + galley.size().y.max(icon),
+    );
+    let plate = Rect::from_min_size(
+        egui::pos2(under.center().x - size.x / 2.0, under.bottom() + 8.0),
+        size,
+    );
+    ui.painter()
+        .rect_filled(plate, CornerRadius::same(14), VIDEO_SCRIM);
+    let response = ui.interact(
+        plate,
+        ui.scope_id()
+            .with(("zapwell-call-sharing", plate.min.x.to_bits())),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(plate.left() + pad + icon / 2.0, plate.center().y),
+        Vec2::splat(icon),
+    );
+    theme::paint_icon(ui, Icon::Monitor, icon_rect, icon, Color32::WHITE);
+    ui.painter().galley(
+        egui::pos2(
+            icon_rect.right() + gap,
+            plate.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        Color32::WHITE,
+    );
 }
 
 /// Stepping back to the chat and full screen, along the top: neither ends
@@ -932,6 +1009,155 @@ pub(crate) fn tile_grid(count: usize, area: Rect, gap: f32) -> Vec<Rect> {
         .collect()
 }
 
+/// The most of the room's height a shared screen's stage may take, so the strip of the other tiles
+/// keeps a row under it.
+const STAGE_SHARE: f32 = 0.72;
+/// The narrowest a strip of tiles may be under the stage.
+const STAGE_STRIP_MIN: f32 = 64.0;
+/// The stage's shape: a shared screen is a landscape picture, drawn whole.
+const STAGE_ASPECT: f32 = 16.0 / 9.0;
+
+/// Lays out a shared screen's stage and the strip of the other tiles under it.
+///
+/// The stage keeps 16:9 and never leaves `area`; the strip takes the rest, each of its `count`
+/// tiles a cover-cropped 16:9 cell side by side. A pure layout, so the shape can be tested without
+/// a window.
+pub(crate) fn stage_layout(area: Rect, count: usize, gap: f32) -> (Rect, Vec<Rect>) {
+    if area.width() <= 0.0 || area.height() <= 0.0 {
+        return (area, Vec::new());
+    }
+    let reserved = if count > 0 {
+        (STAGE_STRIP_MIN + gap).min(area.height())
+    } else {
+        0.0
+    };
+    let stage_height = (area.width() / STAGE_ASPECT)
+        .min(area.height() * if count > 0 { STAGE_SHARE } else { 1.0 })
+        .min((area.height() - reserved).max(0.0));
+    let stage_width = stage_height * STAGE_ASPECT;
+    let stage = Rect::from_min_size(
+        egui::pos2(area.center().x - stage_width / 2.0, area.top()),
+        vec2(stage_width, stage_height),
+    );
+    if count == 0 {
+        return (stage, Vec::new());
+    }
+    let strip = Rect::from_min_max(egui::pos2(area.left(), stage.bottom() + gap), area.max);
+    if strip.width() <= 0.0 || strip.height() <= 0.0 {
+        return (stage, Vec::new());
+    }
+    let width = ((strip.width() - gap * (count.saturating_sub(1)) as f32) / count as f32).max(0.0);
+    let height = (width / STAGE_ASPECT).min(strip.height());
+    let total = width * count as f32 + gap * (count.saturating_sub(1)) as f32;
+    let left = strip.center().x - total / 2.0;
+    let top = strip.top() + (strip.height() - height) / 2.0;
+    let tiles = (0..count)
+        .map(|index| {
+            Rect::from_min_size(
+                egui::pos2(left + index as f32 * (width + gap), top),
+                vec2(width, height),
+            )
+        })
+        .collect();
+    (stage, tiles)
+}
+
+/// The stage a shared screen fills: the picture whole (letterboxed, never cropped), the sharer's
+/// name and the monitor sign on a plate, and the same words for a screen reader. A share whose
+/// first frame has not arrived yet shows the sharer's photo instead of an empty rectangle.
+fn stage_tile(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    person: &CallPerson,
+    rect: Rect,
+    locale: Locale,
+    palette: &Palette,
+) {
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(14), Color32::BLACK);
+    if let Some(image) = app.call_member_frames.get(&person.id).cloned() {
+        let at = fit_inside(rect, image_size(&image));
+        let mut kept = app.call_member_textures.remove(&person.id);
+        let texture = call_texture(ui, &mut kept, "zapwell-call-stage", &image);
+        if let Some(kept) = kept {
+            app.call_member_textures.insert(person.id.clone(), kept);
+        }
+        egui::Image::new((texture, at.size()))
+            .corner_radius(CornerRadius::same(14))
+            .paint_at(ui, at);
+    } else {
+        let size = (rect.height() * 0.34).clamp(56.0, 112.0);
+        let face = Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.center().y - 12.0),
+            Vec2::splat(size),
+        );
+        widgets::paint_avatar(
+            ui,
+            palette,
+            face,
+            &person.name,
+            &person.id,
+            person.picture.as_deref(),
+        );
+    }
+    let sharing = gettext(locale, "Sharing screen").into_owned();
+    let label = format!("{} · {sharing}", person.name);
+    let accessible = format!("{}: {sharing}", person.name);
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with((
+            "zapwell-call-stage",
+            person.id.as_str(),
+            rect.min.x.to_bits(),
+        )),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &accessible));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label, theme::semibold(13.0), Color32::WHITE);
+    let icon = 15.0;
+    let gap = 6.0;
+    let pad = 8.0;
+    let plate = Rect::from_min_size(
+        egui::pos2(
+            rect.left() + 10.0,
+            rect.bottom() - 10.0 - galley.size().y.max(icon) - pad * 2.0,
+        ),
+        vec2(
+            galley.size().x + icon + gap + pad * 2.0,
+            galley.size().y.max(icon) + pad * 2.0,
+        ),
+    );
+    ui.painter()
+        .rect_filled(plate, CornerRadius::same(8), VIDEO_SCRIM);
+    let icon_rect = Rect::from_center_size(
+        egui::pos2(plate.left() + pad + icon / 2.0, plate.center().y),
+        Vec2::splat(icon),
+    );
+    theme::paint_icon(ui, Icon::Monitor, icon_rect, icon, Color32::WHITE);
+    ui.painter().galley(
+        egui::pos2(
+            icon_rect.right() + gap,
+            plate.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        Color32::WHITE,
+    );
+}
+
+/// The monitor sign on a sharer's tile while someone else's screen holds the stage.
+fn screen_badge(ui: &egui::Ui, palette: &Palette, tile: Rect) {
+    let size = 30.0;
+    let at = Rect::from_min_size(
+        egui::pos2(tile.left() + 10.0, tile.top() + 10.0),
+        Vec2::splat(size),
+    );
+    ui.painter()
+        .circle_filled(at.center(), size / 2.0, palette.accent);
+    theme::paint_icon(ui, Icon::Monitor, at, 16.0, palette.on_accent);
+}
+
 /// A group call that is up, coming up, or just over: the group's name and
 /// the call's length on top, a tile for each person on it, and the controls.
 fn group_live(
@@ -988,10 +1214,22 @@ fn group_live(
     let camera = (call.video && call.camera_on)
         .then(|| app.call_local_frame.clone())
         .flatten();
+    // The member whose shared screen takes the stage; every other sharer keeps a tile with a
+    // monitor, and the stage falls back to the next-oldest share when this one stops.
+    let stage = call
+        .group
+        .as_ref()
+        .and_then(|group| group.stage.as_deref())
+        .and_then(|id| {
+            who.people
+                .iter()
+                .find(|person| person.id == id && person.joined && person.screen)
+        });
     let mut tiles: Vec<Tile<'_>> = who
         .people
         .iter()
         .filter(|person| person.joined)
+        .filter(|person| stage.is_none_or(|stage| stage.id != person.id))
         .map(Tile::Person)
         .collect();
     // Our own tile, in a voice call as in a video one: our camera while it
@@ -1016,15 +1254,21 @@ fn group_live(
         egui::pos2(area.left(), header.bottom() + 12.0),
         egui::pos2(area.right(), bottom.max(header.bottom() + 60.0)),
     );
-    let rects = tile_grid(tiles.len(), grid, TILE_GAP);
+    let rects = match stage {
+        Some(person) => {
+            let (stage_rect, strip) = stage_layout(grid, tiles.len(), TILE_GAP);
+            stage_tile(ui, app, person, stage_rect, locale, palette);
+            strip
+        }
+        None => tile_grid(tiles.len(), grid, TILE_GAP),
+    };
     let you = gettext(locale, "You").into_owned();
     for (tile, rect) in tiles.into_iter().zip(rects) {
         match tile {
             // A member whose camera is on fills their tile with it; anyone
             // else keeps their photo, so nobody leaves the grid by turning it
-            // off.
-            Tile::Person(person) => match person
-                .video
+            // off. A shared screen fills its tile too, marked with a monitor.
+            Tile::Person(person) => match (person.video || person.screen)
                 .then(|| app.call_member_frames.get(&person.id).cloned())
                 .flatten()
             {
@@ -1035,6 +1279,9 @@ fn group_live(
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
                     video_tile(ui, &person.name, texture, image_size(&image), rect);
+                    if person.screen {
+                        screen_badge(ui, palette, rect);
+                    }
                 }
                 None => person_tile(ui, locale, palette, person, rect),
             },
@@ -1210,6 +1457,9 @@ fn person_tile(
             tile_fill(palette).gamma_multiply(0.55),
         );
     }
+    if person.screen {
+        screen_badge(ui, palette, rect);
+    }
     let label = Rect::from_min_size(
         egui::pos2(rect.left() + 10.0, face.bottom() + 8.0),
         vec2(rect.width() - 20.0, label_height),
@@ -1362,5 +1612,46 @@ mod tests {
         assert!((tall.width() - 1.0).abs() < 1e-6);
         assert!((tall.center().y - 0.5).abs() < 1e-6);
         assert!(tall.height() < 1.0);
+    }
+
+    /// A shared screen takes a 16:9 stage, with the other tiles in one strip under it, wide or
+    /// narrow, and none of it leaves the room.
+    #[test]
+    fn a_screen_stage_keeps_sixteen_by_nine_above_the_strip() {
+        for area in [
+            Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1100.0, 600.0)),
+            Rect::from_min_size(egui::pos2(20.0, 40.0), vec2(420.0, 640.0)),
+        ] {
+            for count in 0..=MAX_TILES - 1 {
+                let (stage, strip) = stage_layout(area, count, TILE_GAP);
+                assert!(
+                    area.expand(0.5).contains_rect(stage),
+                    "{count} tiles: the stage leaves the room"
+                );
+                assert!((stage.width() / stage.height() - STAGE_ASPECT).abs() < 1e-4);
+                assert_eq!(strip.len(), count);
+                let mut under = area;
+                under.min.y = stage.bottom();
+                for tile in &strip {
+                    assert!(
+                        under.expand(0.5).contains_rect(*tile),
+                        "{count} tiles: {tile:?} leaves the strip"
+                    );
+                    assert!(
+                        tile.top() >= stage.bottom() - 0.5,
+                        "a tile is drawn over the stage"
+                    );
+                }
+                for (index, tile) in strip.iter().enumerate() {
+                    for other in &strip[index + 1..] {
+                        assert!(!tile.shrink(0.5).intersects(other.shrink(0.5)));
+                    }
+                }
+            }
+        }
+        // No one else to show leaves the whole room to the stage.
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1100.0, 600.0));
+        let (_, strip) = stage_layout(area, 0, TILE_GAP);
+        assert!(strip.is_empty());
     }
 }

@@ -184,11 +184,15 @@ impl Worker {
     fn canonical_call(&self, mut update: CallUpdate) -> CallUpdate {
         if let Some(group) = update.group.as_mut() {
             group.caller = group.caller.as_deref().map(|id| self.canonical_str(id));
+            group.stage = group.stage.as_deref().map(|id| self.canonical_str(id));
             for person in &mut group.participants {
                 person.id = self.canonical_str(&person.id);
             }
             let me = self.me();
             group.participants.retain(|person| person.id != me);
+            if group.stage.as_deref() == Some(me.as_str()) {
+                group.stage = None;
+            }
         }
         update
     }
@@ -216,6 +220,21 @@ impl Worker {
             return true;
         }
         false
+    }
+
+    /// This account's own ids, so a group call can tell its own screen-share signal from another
+    /// member's.
+    fn own_call_ids(&self) -> Vec<Jid> {
+        self.client
+            .as_ref()
+            .map(|client| {
+                [client.lid(), client.pn()]
+                    .into_iter()
+                    .flatten()
+                    .map(|jid| jid.to_non_ad())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Places the call the window is already showing as placing under `generation`.
@@ -820,7 +839,7 @@ impl Worker {
             return;
         }
         let video = calls::offer_is_video(action);
-        let call = Call::ringing(chat, Box::new(incoming.clone()), video);
+        let call = Call::ringing(chat, Box::new(incoming.clone()), video, self.own_call_ids());
         let update = call.update();
         self.call = Some(CallRuntime::new(call, None));
         self.emit_call_devices().await;
@@ -850,7 +869,7 @@ impl Worker {
             return;
         }
         let video = calls::offer_is_video(&incoming.action);
-        let call = Call::ringing(chat, Box::new(incoming.clone()), video);
+        let call = Call::ringing(chat, Box::new(incoming.clone()), video, self.own_call_ids());
         log::info!(
             "[CALL] a group call rings on the phone only, group calls are off call_id={}",
             call.call_id()
@@ -1450,7 +1469,12 @@ mod tests {
     fn a_ring_whose_end_never_came_does_not_refuse_the_next_call() {
         use crate::calls::test_offers::{GROUP, group_offer};
         let (mut worker, events, _, _) = super::super::receipt_tests::worker();
-        let mut call = Call::ringing(GROUP.to_owned(), Box::new(group_offer(Vec::new())), false);
+        let mut call = Call::ringing(
+            GROUP.to_owned(),
+            Box::new(group_offer(Vec::new())),
+            false,
+            Vec::new(),
+        );
         call.rang_ago(calls::RING_LIMIT - std::time::Duration::from_secs(5));
         worker.call = Some(CallRuntime::new(call, None));
 
@@ -1515,7 +1539,7 @@ mod tests {
             member("200000000000002", true),
             member("200000000000009", true),
         ]);
-        let call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false);
+        let call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false, Vec::new());
         let update = call.update();
         worker.call = Some(CallRuntime::new(call, None));
         worker.emit_call(update);
@@ -1569,6 +1593,49 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A group screen stage reaches the window under the same chat id as its sharer, and our own
+    /// id never becomes a stage, since our own share is this device's doing.
+    #[test]
+    fn a_group_screen_stage_is_canonicalized_and_never_ours() {
+        let (mut worker, _events, _, _) = super::super::receipt_tests::worker();
+        worker
+            .lid_to_pn
+            .insert("200000000000001".to_owned(), "15550002222".to_owned());
+        worker.me_lid = Some("200000000000009@lid".to_owned());
+        let update = worker.canonical_call(CallUpdate {
+            group: Some(calls::GroupCall {
+                caller: None,
+                participants: vec![calls::Participant {
+                    id: "200000000000001@lid".to_owned(),
+                    joined: true,
+                    video: false,
+                    screen: true,
+                }],
+                stage: Some("200000000000001@lid".to_owned()),
+                link: false,
+            }),
+            ..CallUpdate::placing(1, crate::calls::test_offers::GROUP.to_owned(), true)
+        });
+        assert_eq!(
+            update
+                .group
+                .as_ref()
+                .and_then(|group| group.stage.as_deref()),
+            Some("15550002222@s.whatsapp.net")
+        );
+
+        let ours = worker.canonical_call(CallUpdate {
+            group: Some(calls::GroupCall {
+                caller: None,
+                participants: Vec::new(),
+                stage: Some("200000000000009@lid".to_owned()),
+                link: false,
+            }),
+            ..CallUpdate::placing(1, crate::calls::test_offers::GROUP.to_owned(), true)
+        });
+        assert_eq!(ours.group.and_then(|group| group.stage), None);
     }
 
     /// With group calls off, a group's offer never becomes this worker's call: the window is told

@@ -3147,6 +3147,38 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // A group's video call: three members' cameras on, Tom's off, and
             // ours in the corner.
             "call-group-video" => group_call_sample(app, false, true),
+            // A group video call with Mira's screen on the stage and the other
+            // tiles in a strip under it.
+            "call-group-screen" => {
+                group_call_sample(app, false, true);
+                let sharer = "491702222222@s.whatsapp.net";
+                if let Some(call) = app.call.as_mut() {
+                    call.remote_video = false;
+                    if let Some(group) = call.group.as_mut() {
+                        group.stage = Some(sharer.to_owned());
+                        for person in &mut group.participants {
+                            person.screen = person.id == sharer;
+                            if person.screen {
+                                person.video = false;
+                            }
+                        }
+                    }
+                }
+                app.call_member_frames.insert(
+                    sharer.to_owned(),
+                    std::sync::Arc::new(stock_frame(stock::VENUE, 720)),
+                );
+            }
+            // A one-to-one video call whose peer is sharing their screen.
+            "call-1to1-screen" => {
+                call_sample(app, false, true);
+                if let Some(call) = app.call.as_mut() {
+                    call.remote_screen = true;
+                    call.remote_video = true;
+                }
+                app.call_remote_frame =
+                    Some(std::sync::Arc::new(stock_frame(stock::SPACEWALK, 720)));
+            }
             // A call we started in the group: nobody has joined yet, so
             // everyone on it reads Invited while it rings.
             "call-group-calling" => {
@@ -4885,7 +4917,9 @@ pub fn call_sample(app: &mut App, incoming: bool, video: bool) {
             .then(|| std::time::Instant::now() - std::time::Duration::from_secs(221)),
         muted: false,
         camera_on: video,
+        screen: crate::calls::LocalScreen::Idle,
         remote_video: video && !incoming,
+        remote_screen: false,
         video_requested: false,
         outcome: None,
         peer_audio: None,
@@ -4926,12 +4960,14 @@ pub fn group_call_sample(app: &mut App, incoming: bool, video: bool) {
         call.group = Some(crate::calls::GroupCall {
             link: false,
             caller: Some(roster[0].0.to_owned()),
+            stage: None,
             participants: roster
                 .iter()
                 .map(|(id, joined)| crate::calls::Participant {
                     id: (*id).to_owned(),
                     joined: *joined,
                     video: sending(id),
+                    screen: false,
                 })
                 .collect(),
         });
@@ -10384,6 +10420,8 @@ mod tests {
             "call-group",
             "call-group-active",
             "call-group-video",
+            "call-group-screen",
+            "call-1to1-screen",
             "call-group-muted",
             "call-group-calling",
             "call-group-on-phone",
@@ -10614,6 +10652,10 @@ mod tests {
             ("call-group-active", narrow),
             ("call-group-video", wide),
             ("call-group-video", narrow),
+            ("call-group-screen", wide),
+            ("call-group-screen", narrow),
+            ("call-1to1-screen", wide),
+            ("call-1to1-screen", narrow),
             ("call-group-muted", wide),
             ("call-group-calling", wide),
             ("call-group-on-phone", wide),
@@ -27031,6 +27073,39 @@ mod call_surface_tests {
                 "missing accessible label: {expected}"
             );
         }
+    }
+
+    /// A shared screen is announced in words, not by a colour alone: the one-to-one note and the
+    /// group stage both reach a screen reader.
+    #[test]
+    fn a_screen_share_is_named_for_a_screen_reader() {
+        let mut call = app();
+        apply_flags(&mut call, Some("call-1to1-screen"));
+        assert!(
+            call.call.as_ref().is_some_and(|call| call.remote_screen),
+            "the fixture shares a screen"
+        );
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        call.attach(&ctx);
+        let one_to_one = labels(&mut call, &ctx);
+        assert!(
+            one_to_one
+                .iter()
+                .any(|label| label == "Sharing their screen"),
+            "the one-to-one share is named: {one_to_one:?}"
+        );
+
+        let mut group = app();
+        apply_flags(&mut group, Some("call-group-screen"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        group.attach(&ctx);
+        let stage = labels(&mut group, &ctx);
+        assert!(
+            stage.iter().any(|label| label.contains("Sharing screen")),
+            "the group stage is named: {stage:?}"
+        );
     }
 }
 

@@ -33,6 +33,8 @@ pub struct CallPerson {
     pub joined: bool,
     /// Whether their camera's picture is arriving.
     pub video: bool,
+    /// Whether they are sharing their screen, which is drawn on the stage or marked on the tile.
+    pub screen: bool,
 }
 
 /// How long a call may stay placing with no word from its worker before the
@@ -141,6 +143,7 @@ impl App {
                 id,
                 joined: true,
                 video: false,
+                screen: false,
             })
         })
     }
@@ -164,6 +167,7 @@ impl App {
                     picture: app.avatar(&person.id),
                     joined: person.joined,
                     video: person.video,
+                    screen: person.screen,
                     id: person.id,
                 })
                 .collect()
@@ -322,19 +326,21 @@ impl App {
         let incoming = update.direction == CallDirection::Incoming;
         let was_live = self.call_live() && !other_account;
         // A peer who stopped sending video leaves no picture: the last frame
-        // is not a live one, so the surface goes back to their photo.
-        if !update.remote_video || other_account {
+        // is not a live one, so the surface goes back to their photo. A
+        // shared screen is a live picture too.
+        if !(update.remote_video || update.remote_screen) || other_account {
             self.call_remote_frame = None;
         }
         if !update.camera_on || other_account {
             self.call_local_frame = None;
         }
-        // Likewise a member whose video stopped, or who left: their tile goes back to their photo.
+        // Likewise a member whose video or screen stopped, or who left: their
+        // tile goes back to their photo.
         let sending: Vec<&str> = update
             .group
             .iter()
             .flat_map(|group| &group.participants)
-            .filter(|person| person.video && !other_account)
+            .filter(|person| (person.video || person.screen) && !other_account)
             .map(|person| person.id.as_str())
             .collect();
         self.call_member_frames
@@ -822,7 +828,9 @@ mod tests {
             started: (phase == CallPhase::Active).then(Instant::now),
             muted: false,
             camera_on: false,
+            screen: crate::calls::LocalScreen::Idle,
             remote_video: false,
+            remote_screen: false,
             video_requested: false,
             outcome: None,
             peer_audio: None,
@@ -989,10 +997,12 @@ mod tests {
             update.group = Some(GroupCall {
                 link: false,
                 caller: None,
+                stage: None,
                 participants: vec![Participant {
                     id: ADA.to_owned(),
                     joined: true,
                     video,
+                    screen: false,
                 }],
             });
             update
@@ -1009,6 +1019,58 @@ mod tests {
             app.call_member_frames.is_empty(),
             "a stopped camera leaves no frozen picture"
         );
+    }
+
+    /// A group member's shared screen keeps its frame while the share runs, and loses it when the
+    /// share or their video stops; a one-to-one peer's screen does the same in the window.
+    #[test]
+    fn a_screen_share_keeps_its_frame_until_it_stops() {
+        use crate::calls::{GroupCall, Participant};
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = app(directory.path());
+        let image = Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::BLACK));
+        let group = |screen: bool| {
+            let mut update = update(1, CallPhase::Active);
+            update.video = true;
+            update.group = Some(GroupCall {
+                link: false,
+                caller: None,
+                stage: screen.then(|| ADA.to_owned()),
+                participants: vec![Participant {
+                    id: ADA.to_owned(),
+                    joined: true,
+                    video: false,
+                    screen,
+                }],
+            });
+            update
+        };
+        app.handle_call_update(group(false));
+        app.handle_call_video(None, Some(Arc::clone(&image)), Some(ADA.to_owned()));
+        app.handle_call_update(group(true));
+        assert!(
+            app.call_member_frames.contains_key(ADA),
+            "a shared screen is a picture too"
+        );
+        assert!(app.call_people()[0].screen);
+        app.handle_call_update(group(false));
+        assert!(
+            app.call_member_frames.is_empty(),
+            "a stopped share leaves no frozen screen"
+        );
+
+        // The one-to-one picture is kept while the share runs and dropped when it stops.
+        let mut remote = update(2, CallPhase::Active);
+        remote.video = true;
+        remote.remote_video = true;
+        remote.remote_screen = true;
+        app.handle_call_update(remote.clone());
+        app.handle_call_video(None, Some(image), None);
+        assert!(app.call_remote_frame.is_some());
+        remote.remote_video = false;
+        remote.remote_screen = false;
+        app.handle_call_update(remote);
+        assert!(app.call_remote_frame.is_none());
     }
 
     /// A call link from a message is joined here rather than opened in the browser, and is

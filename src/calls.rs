@@ -24,7 +24,9 @@ use crate::model::CallDirection;
 use crate::video_rate::{Cadence, Change as RateChange, FrameClock, RateControl, RateShare};
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::types::call::{CallAction, IncomingCall};
-use whatsapp_rust::types::group_call::{GroupCallParticipant, GroupCallUpdate};
+use whatsapp_rust::types::group_call::{
+    GroupCallParticipant, GroupCallUpdate, ScreenShare, ScreenShareState,
+};
 use whatsapp_rust::voip::{
     CallEvent, CallHandle, TimedVideoFrame, VideoFrame, VideoSink, VideoSource,
 };
@@ -124,6 +126,17 @@ impl CallPhase {
     }
 }
 
+/// What this side is doing with its own screen. Phase A only receives shares, so every call reads
+/// [`LocalScreen::Idle`]; the states are here for the sender that follows, so the interface already
+/// knows how to word them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LocalScreen {
+    #[default]
+    Idle,
+    Starting,
+    Sharing,
+}
+
 /// How a call turned out: the status a call entry keeps, as data rather than as a finished
 /// sentence. The words belong to the call screen and the history, which know the reader's
 /// language; each value comes from the peer's signaling or from the media plane, never from the
@@ -172,8 +185,13 @@ pub struct CallUpdate {
     pub started: Option<Instant>,
     pub muted: bool,
     pub camera_on: bool,
+    /// What this side is doing with its own screen. Idle in Phase A, which only receives.
+    pub screen: LocalScreen,
     /// Whether the peer's picture has started arriving.
     pub remote_video: bool,
+    /// Whether the other side is sharing their screen, on a one-to-one call. A group call says so
+    /// per member in [`Participant::screen`] and once for the stage in [`GroupCall::stage`].
+    pub remote_screen: bool,
     /// Whether the peer asked to turn a voice call into a video call and waits for an answer.
     pub video_requested: bool,
     /// How the call ended, once it has. Worded by the call screen, stored by the call history.
@@ -203,6 +221,9 @@ pub struct GroupCall {
     pub caller: Option<String>,
     /// Everyone else on the roster, in the order the call service lists them.
     pub participants: Vec<Participant>,
+    /// The member whose shared screen fills the stage, the newest one still on the call. Every
+    /// other sharer keeps their tile, marked with a monitor.
+    pub stage: Option<String>,
     /// Whether we joined through a call link, which belongs to no chat.
     pub link: bool,
 }
@@ -216,6 +237,8 @@ pub struct Participant {
     /// Whether their camera's picture is arriving: set by their first frame, cleared when they
     /// say their video stopped or leave the call.
     pub video: bool,
+    /// Whether they are sharing their screen.
+    pub screen: bool,
 }
 
 impl GroupCall {
@@ -238,7 +261,9 @@ impl CallUpdate {
             started: None,
             muted: false,
             camera_on: false,
+            screen: LocalScreen::Idle,
             remote_video: false,
+            remote_screen: false,
             video_requested: false,
             outcome: None,
             peer_audio: None,
@@ -541,6 +566,9 @@ const MAX_REMOTE_STREAMS: usize = 16;
 /// The largest a group member's picture is converted at, either way round.
 const TILE_PICTURE: (usize, usize) = (640, 360);
 
+/// The largest a shared screen is converted at: a 16:9 stage either way round, never scaled up.
+const STAGE_PICTURE: (usize, usize) = (1280, 720);
+
 /// The size a group member's picture of `size` is converted at: its own, or smaller to fit
 /// [`TILE_PICTURE`] at its own shape. Never larger than it came.
 fn tile_picture(size: (usize, usize)) -> (usize, usize) {
@@ -549,6 +577,12 @@ fn tile_picture(size: (usize, usize)) -> (usize, usize) {
         return size;
     }
     crate::camera::fit_even(size, TILE_PICTURE)
+}
+
+/// The size a shared screen of `size` is converted at: its own, or smaller to fit
+/// [`STAGE_PICTURE`] at its own shape. A screen is drawn whole, so it is never stretched.
+fn stage_picture(size: (usize, usize)) -> (usize, usize) {
+    crate::camera::fit_even(size, STAGE_PICTURE)
 }
 
 /// One sender's picture being decoded.
@@ -781,6 +815,9 @@ impl VideoSink for RemoteVideoSink {
 pub struct VideoPipeline {
     ticks: async_channel::Sender<VideoTick>,
     remote_tx: async_channel::Sender<VideoFrame>,
+    /// The senders whose pictures are screens, shared with the decoder thread so their frames are
+    /// converted at the stage's size instead of a tile's.
+    screen_senders: Arc<std::sync::Mutex<std::collections::HashSet<Jid>>>,
     camera: Option<CameraCapture>,
     /// Where every camera of this call sends its frames.
     line: FrameLine,
@@ -822,7 +859,15 @@ impl VideoPipeline {
         // Room for a picture from each of several group members between two drains.
         let (ticks, tick_rx) = async_channel::bounded::<VideoTick>(8);
         let (remote_tx, remote_rx) = async_channel::bounded::<VideoFrame>(8);
-        decode_remote(remote_rx, ticks.clone(), Arc::clone(&diag));
+        let screen_senders = Arc::new(std::sync::Mutex::new(
+            std::collections::HashSet::<Jid>::new(),
+        ));
+        decode_remote(
+            remote_rx,
+            ticks.clone(),
+            Arc::clone(&diag),
+            Arc::clone(&screen_senders),
+        );
         let rate_share = Arc::new(RateShare::default());
         let rate = RateControl::new(Arc::clone(&rate_share));
         let line = FrameLine::new();
@@ -846,6 +891,7 @@ impl VideoPipeline {
             Self {
                 ticks,
                 remote_tx,
+                screen_senders,
                 camera,
                 line,
                 device,
@@ -959,6 +1005,17 @@ impl VideoPipeline {
     /// camera, one another program took) reads as off, so the frame channel and the controls agree.
     pub fn camera_running(&self) -> bool {
         self.camera.as_ref().is_some_and(CameraCapture::running)
+    }
+
+    /// Says which group members' pictures are screens, so their frames are converted at the
+    /// stage's size. Called with every change of the roster's sharers; an empty list clears it.
+    pub fn set_screen_senders(&self, senders: Vec<Jid>) {
+        let mut known = self
+            .screen_senders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        known.clear();
+        known.extend(senders);
     }
 
     /// Asks the encoder for a keyframe, which the engine needs whenever the peer's decoder has
@@ -1402,6 +1459,7 @@ fn decode_remote(
     frames: async_channel::Receiver<VideoFrame>,
     ticks: async_channel::Sender<VideoTick>,
     diag: Arc<crate::call_diag::CallVideo>,
+    screen_senders: Arc<std::sync::Mutex<std::collections::HashSet<Jid>>>,
 ) {
     let spawned = std::thread::Builder::new()
         .name("zapwell-remote-video".to_owned())
@@ -1495,11 +1553,20 @@ fn decode_remote(
                         }
                         // A member's picture fills a tile of a grid, never the window, so it is
                         // converted at a tile's size: a dozen full pictures a frame would be more
-                        // than the interface thread can upload.
-                        let out = if key.is_some() {
-                            tile_picture((width, height))
-                        } else {
+                        // than the interface thread can upload. A shared screen is drawn whole on
+                        // the stage, so it keeps a 720p stage's detail instead.
+                        let is_screen = key.as_ref().is_some_and(|sender| {
+                            screen_senders
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .contains(sender)
+                        });
+                        let out = if key.is_none() {
                             (width, height)
+                        } else if is_screen {
+                            stage_picture((width, height))
+                        } else {
+                            tile_picture((width, height))
                         };
                         let image = Arc::new(crate::video::rgb_image(
                             decoded.y(),
@@ -1735,6 +1802,8 @@ pub struct Call {
     speaker: Option<AudioOutput>,
     video_pipe: Option<VideoPipeline>,
     remote_video: bool,
+    /// Whether the other side is sharing their screen on a one-to-one call.
+    remote_screen: bool,
     microphone: Option<String>,
     speaker_device: Option<String>,
     camera: Option<String>,
@@ -1772,6 +1841,9 @@ struct GroupRoster {
     participants: Vec<GroupCallParticipant>,
     /// The members whose pictures are arriving, by their roster JID.
     video: Vec<Jid>,
+    /// The members sharing their screens, oldest first, by their roster JID. The newest one still
+    /// in the call is the stage; those before it come back if the newest stops.
+    screens: Vec<Jid>,
     /// Whether we joined through a call link.
     link: bool,
     /// Us (our privacy id and phone number), on a call we started: the roster lists our own entry
@@ -1825,8 +1897,9 @@ impl GroupRoster {
     /// The roster an offer rang with: `None` unless the offer is a group call's.
     ///
     /// A group offer names its group (`group-jid`), carries the call's roster, or both; a call
-    /// among several people with no group behind it carries the roster alone.
-    fn of_offer(incoming: &IncomingCall) -> Option<Self> {
+    /// among several people with no group behind it carries the roster alone. `own` is this
+    /// account's ids, so its own screen-share signal is never mistaken for another member's.
+    fn of_offer(incoming: &IncomingCall, own: Vec<Jid>) -> Option<Self> {
         let named = matches!(
             &incoming.action,
             CallAction::Offer {
@@ -1839,6 +1912,7 @@ impl GroupRoster {
         }
         let mut roster = Self {
             caller: Some(offer_caller(incoming)),
+            own,
             ..Self::default()
         };
         if let Some(update) = incoming.group.as_deref() {
@@ -1868,7 +1942,118 @@ impl GroupRoster {
                 .iter()
                 .any(|person| &person.jid.to_non_ad() == jid && person.is_connected())
         });
+        // A screen share belongs to the call too: one from someone who left is over.
+        self.screens.retain(|jid| {
+            participants
+                .iter()
+                .any(|person| &person.jid.to_non_ad() == jid && person.is_connected())
+        });
         true
+    }
+
+    /// Whether `source` is one of this account's own ids, whose screen-share signal is this side's
+    /// own doing and not another member's.
+    fn is_own(&self, source: &Jid) -> bool {
+        let source = source.to_non_ad();
+        self.own.iter().any(|own| own.to_non_ad() == source)
+    }
+
+    /// Notes that `source` started sharing their screen. Returns whether that changed the stage or
+    /// the roster's picture of them. Their camera picture stops: a screen share replaces it.
+    fn screen_started(&mut self, source: &Jid) -> bool {
+        let Some(person) = self.member(source) else {
+            return false;
+        };
+        if !person.is_connected() {
+            return false;
+        }
+        let jid = person.jid.to_non_ad();
+        if self.is_own(&jid) {
+            return false;
+        }
+        let was_latest = self.screens.last() == Some(&jid);
+        self.screens.retain(|known| known != &jid);
+        self.screens.push(jid.clone());
+        let before = self.video.len();
+        self.video.retain(|known| known != &jid);
+        !was_latest || self.video.len() != before
+    }
+
+    /// Notes that `source` stopped sharing their screen. Returns whether that changed anything.
+    fn screen_stopped(&mut self, source: &Jid) -> bool {
+        let Some(jid) = self.member(source).map(|person| person.jid.to_non_ad()) else {
+            return false;
+        };
+        let before = self.screens.len();
+        self.screens.retain(|known| known != &jid);
+        let changed = self.screens.len() != before;
+        if changed {
+            // The last picture was the screen, not a camera: nothing is left to freeze on a tile.
+            self.video.retain(|known| known != &jid);
+        }
+        changed
+    }
+
+    /// Replaces the set of sharers from the call service's own state, in the order they are drawn:
+    /// the ones already known keep their place, and a sharer new to this roster is appended. The
+    /// newest stays last, so it is the stage and the one before it comes back when it stops.
+    fn set_screens(&mut self, screens: impl IntoIterator<Item = Jid>) -> bool {
+        // The call service may name a member by either id; the roster's own is the one screen
+        // order and the stage are kept in.
+        let sources: Vec<Jid> = screens
+            .into_iter()
+            .filter_map(|source| self.member(&source).map(|person| person.jid.to_non_ad()))
+            .collect();
+        let mut next: Vec<Jid> = Vec::new();
+        for known in &self.screens {
+            if sources.contains(known) && !self.is_own(known) {
+                next.push(known.clone());
+            }
+        }
+        for jid in sources {
+            if !self.is_own(&jid) && !next.contains(&jid) {
+                next.push(jid);
+            }
+        }
+        // A sharer the roster has not named yet has no tile and no stage.
+        next.retain(|jid| {
+            self.participants
+                .iter()
+                .any(|person| &person.jid.to_non_ad() == jid && person.is_connected())
+        });
+        if next == self.screens {
+            return false;
+        }
+        self.screens = next;
+        true
+    }
+
+    /// Forgets every share, as the call ending does.
+    fn clear(&mut self) {
+        self.screens.clear();
+    }
+
+    /// Every id a sharer's media may arrive under, capped to the newest three shares so a group
+    /// whose members all share does not decode a stage each. A member has a privacy id and often a
+    /// phone number, and either can name the sender of a frame.
+    fn screen_media_ids(&self) -> Vec<Jid> {
+        const MAX_SCREEN_SHARES: usize = 3;
+        self.screens
+            .iter()
+            .rev()
+            .take(MAX_SCREEN_SHARES)
+            .flat_map(|jid| {
+                let person = self
+                    .participants
+                    .iter()
+                    .find(|person| &person.jid.to_non_ad() == jid);
+                std::iter::once(jid.clone()).chain(
+                    person
+                        .and_then(|person| person.pn.as_ref())
+                        .map(|pn| pn.to_non_ad()),
+                )
+            })
+            .collect()
     }
 
     /// The roster entry a media sender or a signaling source belongs to: the same user, whatever
@@ -1885,6 +2070,11 @@ impl GroupRoster {
     fn picture_from(&mut self, sender: &Jid) -> Option<(String, bool)> {
         let person = self.member(sender)?;
         let (jid, id) = (person.jid.to_non_ad(), participant_id(person));
+        // A screen share's frames are a stage or a monitor-marked tile, not a camera; the screen
+        // state is what says they are arriving, so no camera state is invented for them.
+        if self.screens.contains(&jid) {
+            return Some((id, false));
+        }
         let first = !self.video.contains(&jid);
         if first {
             self.video.push(jid);
@@ -1903,9 +2093,20 @@ impl GroupRoster {
     }
 
     fn view(&self) -> GroupCall {
+        let stage = self
+            .screens
+            .iter()
+            .rev()
+            .find_map(|jid| {
+                self.participants
+                    .iter()
+                    .find(|person| &person.jid.to_non_ad() == jid && person.is_connected())
+            })
+            .map(participant_id);
         GroupCall {
             link: self.link,
             caller: self.caller.as_ref().map(Jid::to_non_ad_string),
+            stage,
             participants: self
                 .participants
                 .iter()
@@ -1913,6 +2114,7 @@ impl GroupRoster {
                     id: participant_id(person),
                     joined: person.is_connected(),
                     video: self.video.contains(&person.jid.to_non_ad()),
+                    screen: self.screens.contains(&person.jid.to_non_ad()),
                 })
                 .collect(),
         }
@@ -1954,9 +2156,19 @@ pub fn offer_group(incoming: &IncomingCall) -> Option<Jid> {
     }
 }
 
+/// The ids this account is named by on a group call: its privacy id and its phone number, so its
+/// own screen-share signal is told from another member's whichever one the library uses.
+fn own_group_ids(client: &Client) -> Vec<Jid> {
+    [client.lid(), client.pn()]
+        .into_iter()
+        .flatten()
+        .map(|jid| jid.to_non_ad())
+        .collect()
+}
+
 /// Whether an offer is a group call's, which rings under its group rather than its sender.
 pub fn offer_is_group(incoming: &IncomingCall) -> bool {
-    GroupRoster::of_offer(incoming).is_some()
+    GroupRoster::of_offer(incoming, Vec::new()).is_some()
 }
 
 impl Call {
@@ -2055,6 +2267,7 @@ impl Call {
                 rang: std::time::Instant::now(),
                 video_pipe,
                 remote_video: false,
+                remote_screen: false,
                 microphone,
                 speaker_device: speaker,
                 camera,
@@ -2067,10 +2280,11 @@ impl Call {
     }
 
     /// Records an incoming offer so the UI can ask the user. No media exists until they answer,
-    /// and answering opens the system's default devices unless others are picked meanwhile.
-    pub fn ringing(chat: String, incoming: Box<IncomingCall>, video: bool) -> Self {
+    /// and answering opens the system's default devices unless others are picked meanwhile. `own`
+    /// is this account's ids, kept so its own group screen-share signal is ignored.
+    pub fn ringing(chat: String, incoming: Box<IncomingCall>, video: bool, own: Vec<Jid>) -> Self {
         let call_id = incoming.action.call_id().to_owned();
-        let group = GroupRoster::of_offer(&incoming);
+        let group = GroupRoster::of_offer(&incoming, own);
         log::info!(
             "[CALL] incoming offer call_id={call_id} video={video} group={} participants={}",
             group.is_some(),
@@ -2093,6 +2307,7 @@ impl Call {
             speaker: None,
             video_pipe: None,
             remote_video: false,
+            remote_screen: false,
             microphone: None,
             speaker_device: None,
             camera: None,
@@ -2142,6 +2357,7 @@ impl Call {
         let endpoints = pipe
             .as_ref()
             .map(|(pipeline, _)| (pipeline.source(), pipeline.sink()));
+        let own = own_group_ids(client);
         let client = Arc::clone(client);
         let task = tokio::spawn(async move {
             let media = if video {
@@ -2186,11 +2402,13 @@ impl Call {
                 rang: std::time::Instant::now(),
                 video_pipe,
                 remote_video: false,
+                remote_screen: false,
                 microphone: None,
                 speaker_device: None,
                 camera,
                 lost_devices: Vec::new(),
                 group: Some(GroupRoster {
+                    own,
                     link: true,
                     ..GroupRoster::default()
                 }),
@@ -2239,11 +2457,7 @@ impl Call {
         let endpoints = pipe
             .as_ref()
             .map(|(pipeline, _)| (pipeline.source(), pipeline.sink()));
-        let own = [client.lid(), client.pn()]
-            .into_iter()
-            .flatten()
-            .map(|jid| jid.to_non_ad())
-            .collect();
+        let own = own_group_ids(client);
         let client = Arc::clone(client);
         let task = tokio::spawn(async move {
             // Whether WhatsApp lets this account start group calls from a linked device. The
@@ -2300,6 +2514,7 @@ impl Call {
                 rang: std::time::Instant::now(),
                 video_pipe,
                 remote_video: false,
+                remote_screen: false,
                 microphone: None,
                 speaker_device: None,
                 camera,
@@ -2327,11 +2542,13 @@ impl Call {
         match started {
             Ok(handle) => {
                 self.call_id = handle.call_id().to_owned();
-                if let Some(state) = handle.group_state()
-                    && let Some(update) = state.snapshot()
-                    && let Some(roster) = self.group.as_mut()
-                {
-                    roster.apply(update);
+                if let Some(state) = handle.group_state() {
+                    if let Some(update) = state.snapshot()
+                        && let Some(roster) = self.group.as_mut()
+                    {
+                        roster.apply(update);
+                    }
+                    self.seed_screens(state.screen_shares());
                 }
                 self.handle = Some(Arc::new(handle));
                 log::info!(
@@ -2344,6 +2561,35 @@ impl Call {
                 self.someone_answered().or_else(|| Some(self.update()))
             }
             Err(refusal) => self.fail(format!("the group call was refused: {}", refusal.detail)),
+        }
+    }
+
+    /// Seeds the sharers a group call already had when this side got its handle: joining a call
+    /// link, or starting a group call, must show screens already being shared.
+    fn seed_screens(&mut self, shares: &std::collections::HashMap<Jid, ScreenShare>) {
+        let mut jids: Vec<Jid> = shares
+            .iter()
+            .filter(|(_, share)| share.state == ScreenShareState::Started)
+            .map(|(jid, _)| jid.clone())
+            .collect();
+        // The library keeps this map unordered; a stable seed keeps a screenshot repeatable.
+        jids.sort_by_key(Jid::to_string);
+        if let Some(roster) = self.group.as_mut() {
+            roster.set_screens(jids);
+        }
+        self.sync_screen_senders();
+    }
+
+    /// Moves the members sharing their screens to the video pipeline, so their frames are decoded
+    /// at the stage's size rather than a tile's.
+    fn sync_screen_senders(&self) {
+        let senders = self
+            .group
+            .as_ref()
+            .map(GroupRoster::screen_media_ids)
+            .unwrap_or_default();
+        if let Some(pipe) = &self.video_pipe {
+            pipe.set_screen_senders(senders);
         }
     }
 
@@ -2380,11 +2626,13 @@ impl Call {
             Ok(handle) => {
                 self.call_id = handle.call_id().to_owned();
                 // The roster the call service admitted us with, until its next update.
-                if let Some(state) = handle.group_state()
-                    && let Some(update) = state.snapshot()
-                    && let Some(roster) = self.group.as_mut()
-                {
-                    roster.apply(update);
+                if let Some(state) = handle.group_state() {
+                    if let Some(update) = state.snapshot()
+                        && let Some(roster) = self.group.as_mut()
+                    {
+                        roster.apply(update);
+                    }
+                    self.seed_screens(state.screen_shares());
                 }
                 self.handle = Some(Arc::new(handle));
                 log::info!("[CALL] joined a call link call_id={}", self.call_id);
@@ -2416,6 +2664,7 @@ impl Call {
             speaker: None,
             video_pipe: None,
             remote_video: false,
+            remote_screen: false,
             microphone: None,
             speaker_device: None,
             camera: None,
@@ -2482,7 +2731,9 @@ impl Call {
                 .video_pipe
                 .as_ref()
                 .is_some_and(VideoPipeline::camera_running),
+            screen: LocalScreen::Idle,
             remote_video: self.remote_video,
+            remote_screen: self.remote_screen,
             video_requested: self.peer_video_request.is_some(),
             outcome: self.outcome,
             peer_audio: self.peer_audio,
@@ -2738,6 +2989,7 @@ impl Call {
         self.incoming = None;
         self.phase = CallPhase::Ended;
         self.outcome = Some(CallOutcome::Declined);
+        self.cleanup();
         Ok(())
     }
 
@@ -2784,6 +3036,13 @@ impl Call {
             // had begun with the call service.
             task.abort();
         }
+        if let Some(roster) = self.group.as_mut() {
+            roster.clear();
+        }
+        self.remote_screen = false;
+        if let Some(pipe) = &self.video_pipe {
+            pipe.set_screen_senders(Vec::new());
+        }
         if let Some(mut pipe) = self.video_pipe.take() {
             pipe.shutdown();
         }
@@ -2821,6 +3080,7 @@ impl Call {
                     if !roster.apply(update) {
                         return None;
                     }
+                    self.sync_screen_senders();
                     return self.someone_answered().or_else(|| Some(self.update()));
                 }
                 // One invited member's answer speaks for that member alone; the call goes on for
@@ -2893,6 +3153,7 @@ impl Call {
             CallEvent::GroupUpdated(update) => {
                 let changed = self.group.as_mut()?.apply(update);
                 if changed {
+                    self.sync_screen_senders();
                     log::info!(
                         "[CALL] group roster call_id={} transaction={} joined={} listed={}",
                         self.call_id,
@@ -2909,6 +3170,63 @@ impl Call {
                     return None;
                 }
                 self.someone_answered().or_else(|| Some(self.update()))
+            }
+            // A member started or stopped sharing their screen. Our own transition is not another
+            // member's to draw, and every other one is also read back from the call service's own
+            // state so a missed event cannot leave a share on screen after it ended.
+            CallEvent::ScreenShareChanged {
+                participant,
+                screen_share,
+            } => {
+                if let Some(roster) = self.group.as_mut() {
+                    if roster.is_own(participant) {
+                        return None;
+                    }
+                    let changed = match screen_share.state {
+                        ScreenShareState::Started => roster.screen_started(participant),
+                        ScreenShareState::Stopped => roster.screen_stopped(participant),
+                    };
+                    let mut synced = false;
+                    if let Some(state) =
+                        self.handle.as_ref().and_then(|handle| handle.group_state())
+                    {
+                        let screens: Vec<Jid> = state
+                            .screen_shares()
+                            .iter()
+                            .filter(|(_, share)| share.state == ScreenShareState::Started)
+                            .map(|(jid, _)| jid.clone())
+                            .collect();
+                        synced = roster.set_screens(screens);
+                    }
+                    self.sync_screen_senders();
+                    if changed || synced {
+                        return Some(self.update());
+                    }
+                    return None;
+                }
+                // A one-to-one peer shares as their ordinary video plane, announcing it with the
+                // same stanza a group member sends.
+                let sharing = screen_share.state == ScreenShareState::Started;
+                let changed = if sharing {
+                    !self.remote_screen || !self.remote_video
+                } else {
+                    self.remote_screen || self.remote_video
+                };
+                self.remote_screen = sharing;
+                if sharing {
+                    self.remote_video = true;
+                    log::info!(
+                        "[CALL] the peer is sharing their screen call_id={}",
+                        self.call_id
+                    );
+                } else {
+                    self.remote_video = false;
+                    log::info!(
+                        "[CALL] the peer stopped sharing their screen call_id={}",
+                        self.call_id
+                    );
+                }
+                changed.then(|| self.update())
             }
             CallEvent::RelayAllocated => {
                 self.media_ready = true;
@@ -3011,8 +3329,13 @@ impl Call {
                 if let Some(roster) = self.group.as_mut() {
                     // One member's camera: their tile goes back to their picture when it stops.
                     // A group's call never turns into a video call, so a request is not asked.
-                    if state.is_inactive_for_call_mode() && roster.video_stopped(source) {
-                        return Some(self.update());
+                    if state.is_inactive_for_call_mode() {
+                        let video = roster.video_stopped(source);
+                        let screen = roster.screen_stopped(source);
+                        if video || screen {
+                            self.sync_screen_senders();
+                            return Some(self.update());
+                        }
                     }
                     return None;
                 }
@@ -3028,7 +3351,8 @@ impl Call {
                 }
                 if state.is_inactive_for_call_mode() {
                     let withdrawn = self.peer_video_request.take().is_some();
-                    if self.remote_video_stopped() || withdrawn {
+                    let screen = std::mem::take(&mut self.remote_screen);
+                    if self.remote_video_stopped() || withdrawn || screen {
                         return Some(self.update());
                     }
                 }
@@ -3831,6 +4155,7 @@ mod tests {
         VideoPipeline {
             ticks,
             remote_tx,
+            screen_senders: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             camera: Some(CameraCapture {
                 running: Arc::new(AtomicBool::new(true)),
                 keyframe: Arc::new(AtomicBool::new(false)),
@@ -4202,7 +4527,9 @@ mod tests {
             started: None,
             muted: false,
             camera_on,
+            screen: LocalScreen::Idle,
             remote_video: false,
+            remote_screen: false,
             video_requested: false,
             outcome: None,
             peer_audio: None,
@@ -4922,6 +5249,7 @@ mod tests {
             speaker: None,
             video_pipe: None,
             remote_video: false,
+            remote_screen: false,
             microphone: None,
             speaker_device: None,
             camera: None,
@@ -4965,6 +5293,47 @@ mod tests {
         }
     }
 
+    /// One member starting or stopping a screen share, as the call plane reports it.
+    fn sharing(participant: &str, started: bool) -> CallEvent {
+        CallEvent::ScreenShareChanged {
+            participant: participant.parse().expect("a roster id"),
+            screen_share: ScreenShare::new(
+                if started {
+                    ScreenShareState::Started
+                } else {
+                    ScreenShareState::Stopped
+                },
+                Some(7),
+            ),
+        }
+    }
+
+    /// A group video call with two joined members and no engine behind it.
+    fn group_video() -> Call {
+        let incoming = group_offer(vec![
+            member("200000000000001", true),
+            member("200000000000002", true),
+        ]);
+        let mut call = Call::ringing(GROUP.to_owned(), Box::new(incoming), true, Vec::new());
+        call.phase = CallPhase::Active;
+        call.started = Some(Instant::now());
+        call
+    }
+
+    fn stage_of(call: &Call) -> Option<String> {
+        call.update().group.and_then(|group| group.stage)
+    }
+
+    fn screens_of(call: &Call) -> Vec<bool> {
+        call.update()
+            .group
+            .expect("a group call")
+            .participants
+            .iter()
+            .map(|person| person.screen)
+            .collect()
+    }
+
     use test_offers::{GROUP, group_offer, member, roster};
 
     #[test]
@@ -4978,7 +5347,7 @@ mod tests {
             offer_group(&incoming).map(|jid| jid.to_string()),
             Some(GROUP.to_owned())
         );
-        let call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false);
+        let call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false, Vec::new());
         assert!(call.is_group());
         let group = call.update().group.expect("a group call");
         assert_eq!(
@@ -4993,11 +5362,13 @@ mod tests {
                     id: "200000000000001@lid".to_owned(),
                     joined: true,
                     video: false,
+                    screen: false,
                 },
                 Participant {
                     id: "200000000000002@lid".to_owned(),
                     joined: false,
                     video: false,
+                    screen: false,
                 },
             ]
         );
@@ -5012,7 +5383,7 @@ mod tests {
             member("200000000000001", true),
             member("200000000000002", true),
         ]);
-        let mut call = Call::ringing(GROUP.to_owned(), Box::new(incoming), true);
+        let mut call = Call::ringing(GROUP.to_owned(), Box::new(incoming), true, Vec::new());
         call.phase = CallPhase::Active;
         let sender: Jid = "200000000000002:4@lid".parse().unwrap();
         let sending = |call: &Call| -> Vec<bool> {
@@ -5068,6 +5439,131 @@ mod tests {
             [false, false],
             "someone who left and came back has not sent a picture yet"
         );
+    }
+
+    /// A one-to-one peer's screen share is announced with its own word, and stopping it clears
+    /// both the share and the picture that had been filling the window.
+    #[test]
+    fn a_one_to_one_screen_share_starts_and_stops() {
+        let mut call = dialing();
+        call.video = true;
+        call.phase = CallPhase::Active;
+        call.started = Some(Instant::now());
+        let started = call
+            .media(&sharing(PEER, true))
+            .expect("the screen share is drawn");
+        assert!(started.remote_screen);
+        assert!(started.remote_video, "the screen is a picture too");
+        assert_eq!(started.screen, LocalScreen::Idle, "we share nothing here");
+        assert!(call.peer_video_visible());
+
+        let stopped = call
+            .media(&sharing(PEER, false))
+            .expect("the screen share ended");
+        assert!(!stopped.remote_screen);
+        assert!(!stopped.remote_video);
+        assert!(!call.peer_video_visible(), "no frozen screen is left");
+        assert!(
+            call.media(&sharing(PEER, false)).is_none(),
+            "stopping what already stopped changes nothing"
+        );
+    }
+
+    /// A group's stage follows the newest joined sharer and falls back to the one before when the
+    /// newest stops. Our own share is not another member's, so it never takes the stage here.
+    #[test]
+    fn a_group_screen_stage_follows_the_newest_sharer_and_restores_the_previous() {
+        let mut call = group_video();
+        let first = "200000000000001@lid";
+        let second = "200000000000002@lid";
+
+        let update = call
+            .media(&sharing(first, true))
+            .expect("the first share is drawn");
+        assert_eq!(
+            update.group.as_ref().and_then(|g| g.stage.as_deref()),
+            Some(first)
+        );
+        assert_eq!(screens_of(&call), [true, false]);
+
+        let update = call
+            .media(&sharing(second, true))
+            .expect("the second share is drawn");
+        assert_eq!(
+            update.group.as_ref().and_then(|g| g.stage.as_deref()),
+            Some(second),
+            "the newest sharer takes the stage"
+        );
+        assert_eq!(screens_of(&call), [true, true]);
+
+        let update = call
+            .media(&sharing(second, false))
+            .expect("the second share ended");
+        assert_eq!(
+            update.group.as_ref().and_then(|g| g.stage.as_deref()),
+            Some(first),
+            "the previous sharer comes back"
+        );
+        assert_eq!(screens_of(&call), [true, false]);
+
+        // Our own start is this side's own doing, whichever id the library names us by.
+        call.group.as_mut().expect("a group call").own = vec![second.parse().unwrap()];
+        assert!(call.media(&sharing(second, true)).is_none());
+        assert_eq!(
+            stage_of(&call),
+            Some(first.to_owned()),
+            "our own share never takes the stage"
+        );
+        assert!(
+            call.media(&sharing(second, false)).is_none(),
+            "our own stop is ignored too"
+        );
+        assert_eq!(stage_of(&call), Some(first.to_owned()));
+    }
+
+    /// A sharer leaving, or stopping their video, takes their screen off the stage at once.
+    #[test]
+    fn a_group_screen_ends_with_its_sharer_or_their_video() {
+        use whatsapp_rust::voip::VideoState;
+        let mut call = group_video();
+        let second = "200000000000002@lid";
+
+        call.media(&sharing(second, true));
+        assert_eq!(stage_of(&call), Some(second.to_owned()));
+
+        let stopped = CallEvent::PeerVideoStateChanged {
+            source: "200000000000002:4@lid".parse().unwrap(),
+            call_creator: test_offers::CREATOR.parse().unwrap(),
+            state: VideoState::Stopped,
+            orientation: None,
+            upgrade_token: None,
+        };
+        let update = call.media(&stopped).expect("their screen stopped");
+        assert_eq!(update.group.as_ref().and_then(|g| g.stage.as_deref()), None);
+        assert_eq!(screens_of(&call), [false, false]);
+
+        // A member who leaves is pruned from the sharers with the rest of their row.
+        call.media(&sharing(second, true));
+        let left = roster(2, vec![member("200000000000001", true)]);
+        let update = call
+            .media(&CallEvent::GroupUpdated(Box::new(left)))
+            .expect("the roster changed");
+        assert_eq!(update.group.as_ref().and_then(|g| g.stage.as_deref()), None);
+        assert_eq!(screens_of(&call), [false]);
+    }
+
+    /// Ending a call clears its shares and its stage, so nothing frozen survives on the surface.
+    #[tokio::test]
+    async fn ending_a_call_clears_its_screen_shares() {
+        let mut call = group_video();
+        call.media(&sharing("200000000000002@lid", true));
+        assert!(stage_of(&call).is_some());
+        let ended = call.hangup(None).await;
+        assert_eq!(ended.phase, CallPhase::Ended);
+        assert_eq!(ended.screen, LocalScreen::Idle);
+        assert!(!ended.remote_screen);
+        assert_eq!(stage_of(&call), None);
+        assert_eq!(screens_of(&call), [false, false]);
     }
 
     /// A call link the call service will not let us into fails as a call that never came up,
@@ -5284,7 +5780,12 @@ mod tests {
 
     #[test]
     fn only_a_call_still_ringing_can_be_answered() {
-        let call = Call::ringing(GROUP.to_owned(), Box::new(group_offer(Vec::new())), false);
+        let call = Call::ringing(
+            GROUP.to_owned(),
+            Box::new(group_offer(Vec::new())),
+            false,
+            Vec::new(),
+        );
         assert!(call.answerable(), "an offer nobody picked up yet");
         // Answering spends the offer, so a second Accept finds nothing to answer.
         assert!(!Call::test_answered(PEER).answerable());
@@ -5309,7 +5810,7 @@ mod tests {
             })
             .build();
         assert!(!offer_is_group(&incoming));
-        let call = Call::ringing(PEER.to_owned(), Box::new(incoming), false);
+        let call = Call::ringing(PEER.to_owned(), Box::new(incoming), false, Vec::new());
         assert!(call.update().group.is_none());
     }
 
@@ -5318,7 +5819,7 @@ mod tests {
         let mut incoming = group_offer(vec![member("200000000000003", true)]);
         incoming.from = format!("{CALL_ID}@call").parse().unwrap();
         incoming.participant = Some("200000000000003:7@lid".parse().unwrap());
-        let call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false);
+        let call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false, Vec::new());
         assert_eq!(
             call.update()
                 .group
@@ -5333,7 +5834,7 @@ mod tests {
     #[test]
     fn a_group_calls_roster_follows_the_newest_snapshot() {
         let incoming = group_offer(vec![member("200000000000001", true)]);
-        let mut call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false);
+        let mut call = Call::ringing(GROUP.to_owned(), Box::new(incoming), false, Vec::new());
         call.phase = CallPhase::Active;
         call.started = Some(Instant::now());
 
