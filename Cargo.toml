@@ -134,6 +134,15 @@ openh264 = "0.9"
 # The encoder option a call's camera uses to change its bitrate mid-stream,
 # which openh264 does not wrap. Already included through openh264.
 openh264-sys2 = { version = "0.9", default-features = false }
+# Screen sharing for group calls: one crate covering the PipeWire desktop
+# portal on Linux, WGC on Windows and ScreenCaptureKit on macOS. This pinned
+# fork moves the Windows backend to cpal 0.18, which fastframe-audio already
+# uses, and the Linux backend to PipeWire 0.10, which builds against PipeWire
+# 1.6; the released beta's libspa 0.8 bindings are opaque against those headers.
+# Its public API is unchanged. It builds against libdbus-1; the portal call is
+# wrapped in catch_unwind and mapped to a call error. Back to crates.io once
+# these fixes reach a release.
+scap = { git = "https://github.com/wendellalves23/scap", rev = "b9c5dcd5f83b2a6f84fc8a9556ed5034b4515c54" }
 # crmne/mp4-rust is upstream's master, which reads a sample entry whose
 # avcC follows another box (pasp first, as some encoders write it); 0.14.0,
 # the last release, refuses such a video. Back to crates.io once a release

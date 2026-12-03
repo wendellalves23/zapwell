@@ -61,6 +61,13 @@ librespot-core = { git = "https://github.com/crmne/librespot", rev = "23fc42c" }
         found = sources.problems({"Cargo.toml": manifest, "Cargo.lock": LOCK.format(source=OWN_LOCK_SOURCE)})
         self.assertEqual(found, [])
 
+    def test_the_maintainers_own_fork_passes(self):
+        manifest = '[dependencies]\nscap = { git = "https://github.com/wendellalves23/scap", rev = "62eefab" }\n'
+        lock = LOCK.format(
+            source="git+https://github.com/wendellalves23/scap?rev=62eefab#62eefab"
+        ).replace("librespot-core", "scap")
+        self.assertEqual(sources.problems({"Cargo.toml": manifest, "Cargo.lock": lock}), [])
+
     def test_a_contributor_fork_fails_in_the_manifest_and_the_lockfile(self):
         manifest = '[patch.crates-io]\nlibrespot-core = { git = "https://github.com/dennisgr7/librespot", rev = "abc" }\n'
         lock = LOCK.format(source="git+https://github.com/dennisgr7/librespot?rev=abc#abc")

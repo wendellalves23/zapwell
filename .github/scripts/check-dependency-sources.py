@@ -2,7 +2,7 @@
 """Fails when a dependency comes from a source the maintainer has not approved.
 
 Crates come from crates.io. A git dependency or a [patch] entry may only name
-a repository under https://github.com/crmne/ or the explicitly approved upstream
+a repository under https://github.com/crmne/ or https://github.com/wendellalves23/, or the explicitly approved upstream
 https://github.com/oxidezap/whatsapp-rust. Adding or changing one still needs the
 maintainer's approval (CONTRIBUTING.md, "Design principles"). This reads every
 tracked Cargo.toml, Cargo.lock and .cargo/config.toml.
@@ -30,7 +30,7 @@ def allowed_git_source(url):
         parts.scheme == "https"
         and parts.netloc == "github.com"
         and len(segments) == 2
-        and (segments[0] == "crmne" or segments == ["oxidezap", "whatsapp-rust"])
+        and (segments[0] in ("crmne", "wendellalves23") or segments == ["oxidezap", "whatsapp-rust"])
         and segments[1] not in ("", ".", "..")
         and "%" not in parts.path
     )
@@ -93,7 +93,7 @@ def main():
         print(f"::error file={path}::{message}" if os.environ.get("GITHUB_ACTIONS") else f"{path}: {message}")
     if found:
         print(
-            "Dependencies come from crates.io, repositories under https://github.com/crmne/, "
+            "Dependencies come from crates.io, repositories under https://github.com/crmne/ or https://github.com/wendellalves23/, "
             "or the approved upstream https://github.com/oxidezap/whatsapp-rust. "
             "Send a dependency fix upstream and ask the maintainer to carry it; see CONTRIBUTING.md, Design principles."
         )

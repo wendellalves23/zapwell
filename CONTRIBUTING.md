@@ -55,10 +55,11 @@ release status stated. Reopen the issue if it persists after updating.
 5. **Small dependency surface.** Reuse the standard library and existing
    crates where practical. A new dependency needs a concrete benefit worth its
    build time, binary size, maintenance, and security cost. Crates come from
-   crates.io or from repositories under `github.com/crmne/`; never vendor
+   crates.io or from repositories under `github.com/crmne/` or
+   `github.com/wendellalves23/`; never vendor
    dependency source or point a dependency at another fork. To fix a
    dependency, send the fix upstream and ask the maintainer to carry it in a
-   crmne fork until a release includes it. The maintainer has explicitly
+   crmne or wendellalves23 fork until a release includes it. The maintainer has explicitly
    approved pinned commits from the official `github.com/oxidezap/whatsapp-rust`
    repository once our carried fixes have merged upstream. The local CI checks
    fail on any other source.

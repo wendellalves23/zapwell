@@ -24,9 +24,9 @@ protocol. These notes are for coding agents and new contributors.
   chat from a link or `zapwell <number>`, which only shows the chat to the
   person, is not automation.
 - Do not copy dependency source into this repository. For a dependency fix,
-  use a fork under `github.com/crmne/` pinned to a commit and contribute the
-  fix upstream; egui, winit and rodio already come from such
-  forks. Only the maintainer creates those forks; in a contributor's pull
+  use a fork under `github.com/crmne/` or `github.com/wendellalves23/` pinned to
+  a commit and contribute the fix upstream; egui, winit and rodio already come
+  from such forks. Only the maintainer creates those forks; in a contributor's pull
   request, send the fix upstream and ask for it to be carried. Use the fork
   until a release includes the fix. The maintainer has explicitly approved
   pinned commits from `github.com/oxidezap/whatsapp-rust` once our carried
@@ -331,6 +331,21 @@ protocol. These notes are for coding agents and new contributors.
   and the phone's own message, filed later, retires it
   (`retire_local_call_twins`); local entries are never sent, read-receipted, reacted to or forwarded. The
   Calls page reads `archive::call_log` per account.
+- Screen sharing is group video only on the sending side: a 1:1 peer's share
+  arrives as ordinary video and is labelled, but `start_screen_share` is
+  available only on an active group video call, so the call screen offers no
+  Share control in a 1:1 or a group voice call. `src/screen.rs` captures
+  through the pinned `wendellalves23/scap` fork (PipeWire portal on Linux, WGC
+  on Windows, ScreenCaptureKit on macOS; a PipeWire 0.10 line and cpal 0.18).
+  The capture is built with its encoder off the worker, but no frame reaches
+  the video plane until `start_screen_share` is accepted; stopping signals
+  first, then stops capture, and restores the camera only if it was wanted
+  before. The share replaces the camera on the one video plane, there is no
+  audio capture, and a received screen frame never enters the video dump.
+  Linux needs the ScreenCast portal and PipeWire; the Flatpak grants the
+  portal name and the PipeWire socket. macOS needs Screen Recording permission
+  and Windows shares the primary display. The fork is pinned until its fixes
+  reach a release; no local share was verified live yet.
 - Poll creation, voting, and decryption use whatsapp-rust's `Client::polls()`.
   `backend/worker/polls.rs` retains the original creator identity and key in the
   encrypted archive; `archive/polls.rs` keeps each voter's latest timestamp and
@@ -566,9 +581,10 @@ protocol. These notes are for coding agents and new contributors.
   so the system can lower other sound during a call. `Player` plays one clip at a time (OGG/Opus through
   `voice`, MP3/M4A/WAV through rodio's decoders, decoded on a thread) and
   `Recorder` reads the default microphone on a thread, keeping a loudness
-  per 50 ms for the live bars. Linux needs ALSA's and libpipewire's headers
-  and clang to build (`libasound2-dev libpipewire-0.3-dev clang
-  libclang-dev` on Debian, `alsa-lib pipewire clang` on Arch). `Action::PlayVoice/SeekVoice` drive the player from
+  per 50 ms for the live bars. Linux needs ALSA's, libpipewire's and libdbus's
+  development packages and clang to build (`libasound2-dev libpipewire-0.3-dev
+  libdbus-1-dev clang libclang-dev` on Debian, `alsa-lib pipewire dbus clang`
+  on Arch). `Action::PlayVoice/SeekVoice` drive the player from
   the bubble, and a clip that ends hands its message back
   (`Player::take_finished`) so the app plays the next unheard voice message
   of the same run (`App::next_voice_after`), keeping other apps' media paused
