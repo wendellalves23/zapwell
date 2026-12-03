@@ -1890,7 +1890,19 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
 ///
 /// "Lock ZapWell" is always in the menu, hidden without a password;
 /// `App::sync_tray` shows or hides it as the password is set or removed.
+#[cfg(test)]
 fn tray_config(lockable: bool, locale: Locale) -> fastframe_tray::Config {
+    tray_config_named("zapwell", "ZapWell", lockable, locale)
+}
+
+/// The same menu under a different id and title, so a demo's tray item sits
+/// beside the real app's instead of replacing it.
+fn tray_config_named(
+    id: &'static str,
+    title: &str,
+    lockable: bool,
+    locale: Locale,
+) -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
     let mut menu = Vec::with_capacity(TRAY_UNREAD_SLOTS + 5);
     menu.push(
@@ -1912,8 +1924,8 @@ fn tray_config(lockable: bool, locale: Locale) -> fastframe_tray::Config {
         MenuItem::action(TRAY_QUIT, "Quit"),
     ]);
     fastframe_tray::Config {
-        id: "zapwell",
-        title: "ZapWell".into(),
+        id,
+        title: title.to_owned(),
         icon: crate::util::app_icon_rgba,
         template_icon: Some(crate::util::tray_template_rgba),
         // The icon changes with the unread count, which a host that has the
@@ -3142,9 +3154,22 @@ impl App {
         self.has_focus = focused;
     }
 
+    /// Registers the tray item for a demo run, so its sample unread chats can
+    /// be seen in a panel menu. A demo normally has no tray item, and its own
+    /// id keeps it beside a running ZapWell instead of replacing it.
+    #[cfg(feature = "demo")]
+    pub fn enable_demo_tray(&mut self) {
+        self.tray_allowed = true;
+        self.spawn_tray_if_wanted_named("zapwell-demo", "ZapWell Demo");
+    }
+
     /// Makes the tray item once "Keep running when the window closes" asks
     /// for it: only then does it have a window to bring back (#457).
     fn spawn_tray_if_wanted(&mut self) {
+        self.spawn_tray_if_wanted_named("zapwell", "ZapWell");
+    }
+
+    fn spawn_tray_if_wanted_named(&mut self, id: &'static str, title: &str) {
         if !self.settings.keep_running_in_background {
             self.tray_failed = false;
         }
@@ -3158,10 +3183,10 @@ impl App {
             return;
         }
         let waker = self.waker.clone();
-        self.tray =
-            fastframe_tray::Tray::spawn(tray_config(self.tray_lockable, self.locale), move || {
-                waker.wake()
-            });
+        self.tray = fastframe_tray::Tray::spawn(
+            tray_config_named(id, title, self.tray_lockable, self.locale),
+            move || waker.wake(),
+        );
         // No session bus, say: asked again only if the setting is turned
         // back on, not on every frame.
         self.tray_failed = self.tray.is_none();

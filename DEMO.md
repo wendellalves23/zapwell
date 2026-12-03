@@ -10,6 +10,7 @@ cargo run --features demo -- --demo-page login # or settings, pair, info, light,
 cargo run --features demo -- --demo-shot shot.png --demo-page chat,light
 cargo run --features demo -- --demo-tour      # Space starts/replays a 41-second tour
 cargo run --features demo -- --demo-tour --demo-tour-script whats-new # what 0.16 added
+cargo run --features demo -- --demo --demo-tray # sample unread chats in the panel
 cargo run --features demo -- --demo-hover 900,400 # holds a fake pointer there
 cargo run --features demo -- --demo --demo-titlebar # Windows/Linux: the drawn title bar
 cargo test --all-features                      # includes a headless layout of every screen
@@ -31,8 +32,10 @@ Candidate-specific manual checks and results are tracked in the release PR.
 ## Recording a demo
 
 The `demo` feature uses offline sample chats in a fresh temporary directory.
-It does not open your linked account, read your message archive, connect to
-WhatsApp, or register a tray icon. You can run it alongside your regular app.
+It does not open your linked account, read your message archive, or connect to
+WhatsApp. It registers no tray icon unless `--demo-tray` asks for one, for
+screenshots of a panel menu with the sample unread chats. You can run it
+alongside your regular app.
 
 ```sh
 cargo build --locked --features demo
@@ -61,13 +64,19 @@ the Favorites and label chips and a chat's menu, recording a voice message and
 choosing a playback speed, the chat list folded to avatars, hover controls,
 Ctrl-click and Shift-click selection with Forward, and Settings (languages,
 search, and the light theme). `--demo-tour-script launch` is the default.
+`--demo-tour-script whats-new-24` plays an 11-second tour of scheduling: it
+types a line, opens the clock's Schedule message dialog, picks In 15 minutes,
+and opens the queue from the chat menu.
 Demo runs never open the microphone: recording plays back a synthetic tone.
 Use `--demo-page rtl-self` for a self-chat of mixed Hebrew, Arabic, and
 English lines.
 Use `--demo-page composer-tools` to preview the WhatsApp-style composer pill
 and its attachment and poll menu, or `--demo-page location` for the location
-dialog with a spot pasted in. `typing`, `mention`, and
-`emoji-complete` preview the multiline field and inline suggestions.
+dialog with a spot pasted in. `--demo-page schedule` opens the clock's Schedule
+message dialog with a typed line and attachment, while `scheduled` and
+`scheduled-waiting` open the queue with and without a failed item. `typing`,
+`mention`, and `emoji-complete` preview the multiline field and inline
+suggestions.
 `mention-everyone` shows the group's synthetic `@all` message with the
 everyone suggestion at the top of the composer list.
 Use `--demo-page blocked` to preview a blocked conversation, `blocked-contacts`

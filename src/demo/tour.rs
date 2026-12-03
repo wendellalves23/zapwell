@@ -7,6 +7,7 @@ pub(super) mod media;
 mod session;
 mod whats_new;
 mod whats_new_21;
+mod whats_new_24;
 
 pub use capture::Capture;
 pub use session::respond;
@@ -43,11 +44,20 @@ pub enum Script {
     Calls,
     /// What ZapWell 0.21 added, about 45 seconds.
     WhatsNew21,
+    /// What ZapWell 0.24 added: scheduling from the composer, about
+    /// 11 seconds.
+    WhatsNew24,
 }
 
 impl Script {
     /// Names accepted by `--demo-tour-script`.
-    pub const NAMES: [&str; 4] = ["launch", "whats-new", "calls", "whats-new-21"];
+    pub const NAMES: [&str; 5] = [
+        "launch",
+        "whats-new",
+        "calls",
+        "whats-new-21",
+        "whats-new-24",
+    ];
 
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -55,6 +65,7 @@ impl Script {
             "whats-new" => Some(Self::WhatsNew),
             "calls" => Some(Self::Calls),
             "whats-new-21" => Some(Self::WhatsNew21),
+            "whats-new-24" => Some(Self::WhatsNew24),
             _ => None,
         }
     }
@@ -66,6 +77,7 @@ impl Script {
             Self::WhatsNew => whats_new::DURATION,
             Self::Calls => calls::DURATION,
             Self::WhatsNew21 => whats_new_21::DURATION,
+            Self::WhatsNew24 => whats_new_24::DURATION,
         }
     }
 
@@ -76,6 +88,7 @@ impl Script {
             Self::WhatsNew => whats_new::prepare(app),
             Self::Calls => calls::prepare(app),
             Self::WhatsNew21 => whats_new_21::prepare(app),
+            Self::WhatsNew24 => whats_new_24::prepare(app),
         }
     }
 
@@ -85,6 +98,7 @@ impl Script {
             Self::WhatsNew => whats_new::script(),
             Self::Calls => calls::script(),
             Self::WhatsNew21 => whats_new_21::script(),
+            Self::WhatsNew24 => whats_new_24::script(),
         }
     }
 
@@ -92,7 +106,7 @@ impl Script {
     fn scrolls(self) -> &'static [(f32, f32, f32)] {
         match self {
             Self::Launch => &[(3.6, 4.6, 340.0)],
-            Self::WhatsNew | Self::Calls | Self::WhatsNew21 => &[],
+            Self::WhatsNew | Self::Calls | Self::WhatsNew21 | Self::WhatsNew24 => &[],
         }
     }
 }
@@ -861,7 +875,7 @@ fn press(input: &mut egui::RawInput, key: Key, modifiers: Modifiers) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Dialog, Page, PickerTab};
+    use crate::model::{Dialog, Page, PickerTab, ScheduledStatus};
 
     fn frame(app: &mut App, tour: &mut Tour, ctx: &egui::Context, events: Vec<Event>) {
         let input = egui::RawInput {
@@ -2280,6 +2294,23 @@ mod tests {
         assert_eq!(app.open_chat.as_deref(), Some(katherine));
         assert!(app.dialog.is_none());
         assert!(app.uploads.is_empty());
+        assert!(app.backend.is_offline());
+    }
+
+    #[test]
+    fn the_whats_new_24_tour_schedules_from_the_composer_and_opens_the_queue() {
+        let mut scheduled = false;
+        let mut queue_open = false;
+        let app = play(Script::WhatsNew24, |app, _, _| {
+            scheduled |= app.account().scheduled.iter().any(|row| {
+                row.display.as_deref() == Some(whats_new_24::BODY)
+                    && row.status == ScheduledStatus::Queued
+            });
+            queue_open |= matches!(app.dialog, Some(Dialog::ScheduledQueue(_)));
+        });
+        assert!(scheduled, "Schedule stored the typed line");
+        assert!(queue_open, "the chat menu opened the queue");
+        assert_eq!(app.open_chat.as_deref(), Some(super::super::SAMPLES[0].id));
         assert!(app.backend.is_offline());
     }
 

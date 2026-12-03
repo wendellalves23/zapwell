@@ -29,8 +29,8 @@ abre em menos de um segundo e usa cerca de 200 MB de memória, contra 1,13 GB
 do WhatsApp Web com os processos do Chromium.
 [Veja as medições](/benchmarks/) (em inglês).
 
-<img class="VPImage dark" src="{{ '/screenshot.png' | relative_url }}" alt="O ZapWell mostrando uma conversa com um anexo, mensagens de voz, reações, uma resposta citada e uma prévia de link" width="1800" height="1360">
-<img class="VPImage light" src="{{ '/screenshot-light.png' | relative_url }}" alt="O ZapWell mostrando uma conversa com um anexo, mensagens de voz, reações, uma resposta citada e uma prévia de link" width="1800" height="1360">
+<img class="VPImage dark" src="{{ '/screenshot.png' | relative_url }}" alt="O ZapWell mostrando a fila de mensagens agendadas sobre uma conversa com uma foto, uma mensagem de voz e uma prévia de link" width="1280" height="800">
+<img class="VPImage light" src="{{ '/screenshot-light.png' | relative_url }}" alt="O ZapWell mostrando a fila de mensagens agendadas sobre uma conversa com uma foto, uma mensagem de voz e uma prévia de link" width="1280" height="800">
 
 A maior parte do app já está em português do Brasil, e ele segue o idioma
 do seu sistema.

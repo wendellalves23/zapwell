@@ -43,13 +43,13 @@ Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
-  <img src="docs/screenshot.png" alt="ZapWell showing a conversation with an attachment, voice messages, reactions, a quoted reply, and a link preview">
+  <img src="docs/screenshot.png" alt="ZapWell showing the scheduled messages queue over a conversation with a photo, a voice message, and a link preview">
 </picture>
 
 <details>
 <summary><strong>Watch ZapWell in action</strong></summary>
 
-https://github.com/user-attachments/assets/2bf86b54-45fc-4add-8de7-c426c3cdad9b
+https://github.com/user-attachments/assets/a70bc969-b686-43a4-b1ca-3516138c7a66
 
 </details>
 
@@ -60,10 +60,11 @@ https://github.com/user-attachments/assets/2bf86b54-45fc-4add-8de7-c426c3cdad9b
 | Feature | What you can do |
 |---|---|
 | **Messages** | Send formatted text, replies, edits, reactions, forwards, pictures, files, stickers, GIFs, polls, and voice messages. |
+| **Scheduled messages** | Write text or stage attachments and choose when they go out, from 10 minutes to 14 days ahead. The queue stays in the encrypted archive on this computer. |
 | **Media in the chat** | Play voice messages, videos, round video messages, GIFs, and animated stickers in place. |
 | **Your history** | Keep your chats in an encrypted archive on this computer, fetch older messages from your phone as you scroll, and export locally saved chat history as text or a ZIP with downloaded attachments. |
 | **Several numbers** | Link more than one WhatsApp number and switch between them in one window. |
-| **Desktop controls** | Use keyboard shortcuts, select and copy text across messages, and stay linked in the tray with notifications. |
+| **Desktop controls** | Use keyboard shortcuts, select and copy text across messages, and stay linked in the tray with notifications. The tray menu shows each unread chat's picture and a short last-message preview. |
 | **Themes** | Choose light, dark, system appearance, or custom colours. On Omarchy, follow your desktop theme. |
 | **Privacy** | Hide locked chats behind a code, or the whole window behind an app lock. Nothing goes to a server of ours. |
 

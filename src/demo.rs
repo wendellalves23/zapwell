@@ -1226,7 +1226,7 @@ fn animated_sticker_sample(app: &mut App) {
 }
 
 /// A few scheduled rows for the queue's layout: a two-part submission still
-/// waiting, and one that failed after its quote went away.
+/// waiting, one that failed after its quote went away, and one for tomorrow.
 fn scheduled_sample(chat: &str) -> Vec<ScheduledMessage> {
     let now = crate::util::now();
     let later = now + 3 * 60 * 60;
@@ -1294,6 +1294,16 @@ fn scheduled_sample(chat: &str) -> Vec<ScheduledMessage> {
             Some("Here are the notes from the meeting."),
             Vec::new(),
             Some(ScheduledError::QuoteUnavailable),
+        ),
+        row(
+            4,
+            "demo-scheduled-c",
+            0,
+            now + 24 * 60 * 60,
+            ScheduledStatus::Queued,
+            Some("Send the slides before Monday."),
+            Vec::new(),
+            None,
         ),
     ]
 }
@@ -3530,6 +3540,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .unwrap_or_else(|| SAMPLES[0].id.to_owned());
                 app.open_chat = Some(chat.clone());
                 app.account_mut().scheduled = scheduled_sample(&chat);
+                app.dialog = Some(Dialog::ScheduledQueue(chat));
+            }
+            // The same queue without the failure, for the README and guides.
+            "scheduled-waiting" => {
+                let chat = app
+                    .open_chat
+                    .clone()
+                    .unwrap_or_else(|| SAMPLES[0].id.to_owned());
+                app.open_chat = Some(chat.clone());
+                app.account_mut().scheduled = scheduled_sample(&chat)
+                    .into_iter()
+                    .filter(|row| row.status == ScheduledStatus::Queued)
+                    .collect();
                 app.dialog = Some(Dialog::ScheduledQueue(chat));
             }
             // The location dialog, with a spot pasted in.
@@ -10396,6 +10419,7 @@ mod tests {
             "poll-create",
             "schedule",
             "scheduled",
+            "scheduled-waiting",
             "theme=Catppuccin.json",
             "theme=Catppuccin Latte.json",
             "theme=Nord.json",
@@ -24660,6 +24684,7 @@ mod tests {
             "location",
             "schedule",
             "scheduled",
+            "scheduled-waiting",
         ] {
             let mut app = app();
             apply_flags(&mut app, Some(page));

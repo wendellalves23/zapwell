@@ -42,9 +42,9 @@ struct Cli {
 
     /// Which tour to play: `launch` (41 seconds), `whats-new` (what 0.16
     /// added, 86 seconds), `calls` (39 seconds; `ZAPWELL_DEMO_CALL_FEEDS`
-    /// puts video clips in its call tiles) or `whats-new-21` (what 0.21
-    /// added, 49 seconds). `ZAPWELL_DEMO_FONT=inter` draws any tour in the
-    /// bundled Inter.
+    /// puts video clips in its call tiles), `whats-new-21` (what 0.21 added,
+    /// 49 seconds) or `whats-new-24` (scheduling a message, 11 seconds).
+    /// `ZAPWELL_DEMO_FONT=inter` draws any tour in the bundled Inter.
     #[cfg(feature = "demo")]
     #[arg(
         long,
@@ -70,6 +70,11 @@ struct Cli {
     #[cfg(feature = "demo")]
     #[arg(long, requires = "demo_tour_frames", value_name = "FPS", value_parser = clap::value_parser!(u32).range(1..=120))]
     demo_fps: Option<u32>,
+
+    /// Register the system tray item in a demo run, with the sample chats.
+    #[cfg(feature = "demo")]
+    #[arg(long, requires = "demo")]
+    demo_tray: bool,
 
     /// Preview macOS content layout on another platform (demo only).
     #[cfg(feature = "demo")]
@@ -400,6 +405,9 @@ fn run() -> eframe::Result<()> {
     if demo {
         zapwell::demo::populate(&mut app);
         zapwell::demo::apply_flags(&mut app, cli.demo_page.as_deref());
+        if cli.demo_tray {
+            app.enable_demo_tray();
+        }
         if cli.demo_tour {
             tour_script(&cli.demo_tour_script).prepare(&mut app);
         }
@@ -1037,6 +1045,13 @@ mod tests {
         assert_eq!(cli.demo_tour_delay, Some(5000));
         assert!(Cli::try_parse_from(["zapwell", "--demo-tour-delay", "5000"]).is_err());
         assert!(Cli::try_parse_from(["zapwell", "--demo-tour", "--demo-page", "login",]).is_err());
+    }
+
+    #[test]
+    fn the_demo_tray_needs_a_demo_run() {
+        let cli = Cli::try_parse_from(["zapwell", "--demo", "--demo-tray"]).unwrap();
+        assert!(cli.demo_tray);
+        assert!(Cli::try_parse_from(["zapwell", "--demo-tray"]).is_err());
     }
 
     #[test]

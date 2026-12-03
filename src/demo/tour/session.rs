@@ -9,6 +9,50 @@ use crate::{
 pub fn respond(app: &mut App) {
     for command in app.backend.take_demo_commands() {
         match command {
+            // The offline tour keeps the queue in memory, in the same shape
+            // the worker would store it.
+            Command::ScheduleMessages {
+                request,
+                chat,
+                due_at,
+                parts,
+            } => {
+                let batch = format!("demo-schedule-{request}");
+                let now = crate::util::now();
+                let mut scheduled = app.account().scheduled.clone();
+                for (position, part) in parts.into_iter().enumerate() {
+                    scheduled.push(crate::model::ScheduledMessage {
+                        id: request as i64 * 10 + position as i64,
+                        batch: batch.clone(),
+                        position: position as u32,
+                        chat: chat.clone(),
+                        created_at: now,
+                        due_at,
+                        status: crate::model::ScheduledStatus::Queued,
+                        body: part.body,
+                        display: part.display,
+                        mentions: part.mentions,
+                        quoting: part.quoting,
+                        view_once: part.view_once,
+                        attachments: Vec::new(),
+                        error: None,
+                        attempts: 0,
+                        next_attempt_at: 0,
+                        dir: None,
+                    });
+                }
+                app.account_mut().scheduled = scheduled;
+                let rows = app.account().scheduled.clone();
+                app.backend
+                    .deliver_demo_event(crate::backend::Event::ScheduleStored {
+                        request,
+                        chat: chat.clone(),
+                        due_at,
+                        batch,
+                    });
+                app.backend
+                    .deliver_demo_event(crate::backend::Event::Scheduled(rows));
+            }
             Command::SetArchived(chat, archived) => {
                 if let Some(shown) = app.chats.iter_mut().find(|shown| shown.id == chat) {
                     shown.archived = archived;

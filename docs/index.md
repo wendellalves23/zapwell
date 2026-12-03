@@ -22,9 +22,9 @@ hero:
   image:
     dark: /screenshot.png
     light: /screenshot-light.png
-    alt: "ZapWell showing a conversation with an attachment, voice messages, reactions, a quoted reply, and a link preview"
-    width: 1800
-    height: 1360
+    alt: "ZapWell showing the scheduled messages queue over a conversation with a photo, a voice message, and a link preview"
+    width: 1280
+    height: 800
 
 features:
   - icon: ⚡
