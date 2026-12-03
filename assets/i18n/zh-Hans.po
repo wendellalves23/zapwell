@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: ZapWell\n"
 "Report-Msgid-Bugs-To: https://github.com/wendellalves23/zapwell/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-01 23:58-0300\n"
+"POT-Creation-Date: 2026-12-02 21:19-0300\n"
 "PO-Revision-Date: 2026-09-25 23:00-0300\n"
 "Last-Translator: ZapWell contributors\n"
 "Language-Team: Chinese (Simplified)\n"
@@ -22,191 +22,191 @@ msgctxt "mention"
 msgid "all"
 msgstr "所有人"
 
-#: src/new_group.rs:190 src/ui/new_group.rs:337
+#: src/new_group.rs:276 src/ui/new_group.rs:608
 msgid "Enter a name for the group."
 msgstr "请输入群组名称。"
 
-#: src/new_group.rs:192
+#: src/new_group.rs:278
 #, rust-format
 msgid "A group name can have at most {count} characters."
 msgstr "群组名称最多 {count} 个字符。"
 
-#: src/new_group.rs:196
+#: src/new_group.rs:282
 msgid "Choose at least one person for the group."
 msgstr "请为群组至少选择一个人。"
 
-#: src/new_group.rs:198
+#: src/new_group.rs:284
 msgid "Connect to WhatsApp to create a group."
 msgstr "请连接 WhatsApp 以创建群组。"
 
-#: src/new_group.rs:201
+#: src/new_group.rs:287
 msgid ""
 "WhatsApp did not answer in time. If the group does not appear shortly, try "
 "again."
 msgstr "WhatsApp 未及时响应。如果群组没有很快出现，请重试。"
 
-#: src/new_group.rs:206
+#: src/new_group.rs:292
 msgid "WhatsApp does not allow this account to create groups right now."
 msgstr "WhatsApp 目前不允许此账号创建群组。"
 
-#: src/new_group.rs:211
+#: src/new_group.rs:297
 msgid "You have created too many groups recently. Try again later."
 msgstr "你最近创建的群组过多，请稍后再试。"
 
-#: src/new_group.rs:216
+#: src/new_group.rs:302
 msgid "WhatsApp did not accept this group's name or members."
 msgstr "WhatsApp 未接受此群组的名称或成员。"
 
-#: src/new_group.rs:219
+#: src/new_group.rs:305
 msgid "Could not create the group. Try again."
 msgstr "无法创建群组，请重试。"
 
-#: src/new_group.rs:258
+#: src/new_group.rs:344
 #, rust-format
 msgid ""
 "{names} could not be added to the group. Their privacy settings may not "
 "allow it."
 msgstr "无法将 {names} 添加到群组。对方的隐私设置可能不允许。"
 
-#: src/model.rs:203 src/model.rs:240
+#: src/model.rs:263 src/model.rs:300
 msgid "All"
 msgstr "全部"
 
-#: src/model.rs:204 src/a11y.rs:112 src/a11y.rs:697
+#: src/model.rs:264 src/a11y.rs:112 src/a11y.rs:697
 msgid "Unread"
 msgstr "未读"
 
-#: src/model.rs:205
+#: src/model.rs:265
 msgid "Private"
 msgstr "私聊"
 
-#: src/model.rs:206 src/ui/picker.rs:1292
+#: src/model.rs:266 src/ui/picker.rs:1292
 msgid "Favorites"
 msgstr "收藏"
 
-#: src/model.rs:207 src/settings.rs:383
+#: src/model.rs:267 src/settings.rs:383
 msgid "Groups"
 msgstr "群组"
 
-#: src/model.rs:208
+#: src/model.rs:268
 msgid "Channels"
 msgstr "频道"
 
-#: src/model.rs:241
+#: src/model.rs:301
 msgid "Missed"
 msgstr "未接"
 
-#: src/model.rs:1757 src/ui/conversation.rs:3097 src/ui/image_preview.rs:1062
+#: src/model.rs:1850 src/ui/conversation.rs:3104 src/ui/image_preview.rs:1062
 #: src/ui/info.rs:1540 src/a11y.rs:199
 msgid "Photo"
 msgstr "照片"
 
-#: src/model.rs:1758 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
+#: src/model.rs:1851 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
 #: src/a11y.rs:211
 msgid "Video"
 msgstr "视频"
 
-#: src/model.rs:1759 src/ui/picker.rs:142 src/a11y.rs:207
+#: src/model.rs:1852 src/ui/picker.rs:142 src/a11y.rs:207
 msgid "GIF"
 msgstr "GIF"
 
-#: src/model.rs:1760 src/a11y.rs:209
+#: src/model.rs:1853 src/a11y.rs:209
 msgid "Video message"
 msgstr "视频消息"
 
-#: src/model.rs:1761 src/app.rs:12181 src/a11y.rs:221
+#: src/model.rs:1854 src/app.rs:12531 src/a11y.rs:221
 msgid "Voice message"
 msgstr "语音消息"
 
-#: src/model.rs:1762 src/ui/conversation.rs:12536 src/a11y.rs:223
+#: src/model.rs:1855 src/ui/conversation.rs:12748 src/a11y.rs:223
 msgid "Audio"
 msgstr "音频"
 
-#: src/model.rs:1763 src/a11y.rs:228
+#: src/model.rs:1856 src/a11y.rs:228
 msgid "Document"
 msgstr "文档"
 
-#: src/model.rs:1764 src/a11y.rs:232
+#: src/model.rs:1857 src/a11y.rs:232
 msgid "Sticker"
 msgstr "贴纸"
 
-#: src/model.rs:1765 src/ui/dialogs.rs:1306 src/a11y.rs:234
+#: src/model.rs:1858 src/ui/dialogs.rs:1312 src/a11y.rs:234
 msgid "Sticker pack"
 msgstr "贴图包"
 
-#: src/model.rs:1766 src/ui/conversation.rs:9322 src/a11y.rs:239
+#: src/model.rs:1859 src/ui/conversation.rs:9532 src/a11y.rs:239
 msgid "Location"
 msgstr "位置"
 
-#: src/model.rs:1767 src/ui/conversation.rs:9369 src/ui/conversation.rs:9591
+#: src/model.rs:1860 src/ui/conversation.rs:9579 src/ui/conversation.rs:9802
 #: src/a11y.rs:243 src/a11y.rs:275
 msgid "Live location"
 msgstr "实时位置"
 
-#: src/model.rs:1768 src/ui/conversation.rs:9367 src/a11y.rs:262
+#: src/model.rs:1861 src/ui/conversation.rs:9577 src/a11y.rs:262
 msgid "Live location ended"
 msgstr "实时位置已结束"
 
-#: src/model.rs:1769 src/a11y.rs:245
+#: src/model.rs:1862 src/a11y.rs:245
 msgid "Contact"
 msgstr "联系人"
 
-#: src/model.rs:1770
+#: src/model.rs:1863
 msgid "Poll"
 msgstr "投票"
 
-#: src/model.rs:1771 src/ui/conversation.rs:8844 src/a11y.rs:267
+#: src/model.rs:1864 src/ui/conversation.rs:9054 src/a11y.rs:267
 #: src/a11y.rs:695
 msgid "This message was deleted"
 msgstr "此消息已删除"
 
-#: src/model.rs:1772
+#: src/model.rs:1865
 msgid "Unsupported message"
 msgstr "不支持的消息"
 
-#: src/model.rs:1773 src/a11y.rs:279
+#: src/model.rs:1866 src/a11y.rs:279
 msgid "View once photo"
 msgstr "一次性照片"
 
-#: src/model.rs:1774 src/a11y.rs:280
+#: src/model.rs:1867 src/a11y.rs:280
 msgid "View once video"
 msgstr "一次性视频"
 
-#: src/model.rs:1775 src/a11y.rs:281
+#: src/model.rs:1868 src/a11y.rs:281
 msgid "View once voice message"
 msgstr "一次性语音消息"
 
-#: src/model.rs:1776 src/a11y.rs:282
+#: src/model.rs:1869 src/a11y.rs:282
 msgid "View once audio"
 msgstr "一次性音频"
 
-#: src/model.rs:1777 src/a11y.rs:287
+#: src/model.rs:1870 src/a11y.rs:287
 msgid "View once message"
 msgstr "一次性消息"
 
-#: src/model.rs:1778 src/a11y.rs:288
+#: src/model.rs:1871 src/a11y.rs:288
 msgid "Message on your phone"
 msgstr "手机上的消息"
 
-#: src/model.rs:1779 src/ui/calls.rs:100
+#: src/model.rs:1872 src/ui/calls.rs:100
 msgid "Missed voice call"
 msgstr "未接语音通话"
 
-#: src/model.rs:1780 src/ui/calls.rs:101
+#: src/model.rs:1873 src/ui/calls.rs:101
 msgid "Missed video call"
 msgstr "未接视频通话"
 
-#: src/model.rs:1781 src/ui/conversation.rs:856 src/ui/conversation.rs:1056
-#: src/ui/conversation.rs:6196 src/ui/calls.rs:104 src/ui/calls.rs:390
+#: src/model.rs:1874 src/ui/conversation.rs:856 src/ui/conversation.rs:1056
+#: src/ui/conversation.rs:6219 src/ui/calls.rs:104 src/ui/calls.rs:390
 msgid "Voice call"
 msgstr "语音通话"
 
-#: src/model.rs:1782 src/ui/conversation.rs:857 src/ui/conversation.rs:1084
-#: src/ui/conversation.rs:6213 src/ui/calls.rs:105 src/ui/calls.rs:388
+#: src/model.rs:1875 src/ui/conversation.rs:857 src/ui/conversation.rs:1084
+#: src/ui/conversation.rs:6236 src/ui/calls.rs:105 src/ui/calls.rs:388
 msgid "Video call"
 msgstr "视频通话"
 
-#: src/model.rs:1792 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
+#: src/model.rs:1885 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
 msgid "Disappearing messages"
 msgstr "限时消息"
 
@@ -440,7 +440,7 @@ msgstr "{hours} 小时"
 msgid "{hours} h {minutes} min"
 msgstr "{hours} 小时 {minutes} 分钟"
 
-#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:4827
+#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:4845
 msgid "Starred"
 msgstr "已加星标"
 
@@ -472,11 +472,11 @@ msgstr "右键点击消息并选择“加星标”，即可保留在这里。"
 msgid "No favorites yet"
 msgstr "还没有收藏"
 
-#: src/ui/chats.rs:1107 src/ui/chats.rs:2028 src/ui/dialogs.rs:360
+#: src/ui/chats.rs:1107 src/ui/chats.rs:2028 src/ui/dialogs.rs:366
 msgid "Locked chats"
 msgstr "已锁定的聊天"
 
-#: src/ui/chats.rs:1415 src/app.rs:3833
+#: src/ui/chats.rs:1415 src/app.rs:3850
 msgid "Message yourself"
 msgstr "给自己发消息"
 
@@ -497,8 +497,8 @@ msgstr "草稿："
 msgid "Remove from favorites"
 msgstr "取消收藏"
 
-#: src/ui/chats.rs:1774 src/ui/chats.rs:2184 src/ui/conversation.rs:7981
-#: src/ui/conversation.rs:8521 src/ui/dialogs.rs:1480 src/ui/picker.rs:1724
+#: src/ui/chats.rs:1774 src/ui/chats.rs:2184 src/ui/conversation.rs:8137
+#: src/ui/conversation.rs:8729 src/ui/dialogs.rs:1486 src/ui/picker.rs:1724
 msgid "Add to favorites"
 msgstr "添加到收藏"
 
@@ -527,21 +527,21 @@ msgid "Unarchive"
 msgstr "取消归档"
 
 #: src/ui/chats.rs:1786 src/ui/chats.rs:2204 src/ui/conversation.rs:783
-#: src/ui/dialogs.rs:1856 src/ui/info.rs:788
+#: src/ui/dialogs.rs:1903 src/ui/info.rs:788
 msgid "Leave group"
 msgstr "退出群组"
 
 #: src/ui/chats.rs:1787 src/ui/chats.rs:2202 src/ui/conversation.rs:781
-#: src/ui/dialogs.rs:1854 src/ui/info.rs:786
+#: src/ui/dialogs.rs:1901 src/ui/info.rs:786
 msgid "Leave channel"
 msgstr "退出频道"
 
-#: src/ui/chats.rs:1788 src/ui/chats.rs:2220 src/ui/conversation.rs:11904
-#: src/ui/call.rs:522
+#: src/ui/chats.rs:1788 src/ui/chats.rs:2220 src/ui/conversation.rs:12116
+#: src/ui/call.rs:681
 msgid "Unmute"
 msgstr "取消静音"
 
-#: src/ui/chats.rs:1789 src/ui/chats.rs:2233 src/ui/dialogs.rs:466
+#: src/ui/chats.rs:1789 src/ui/chats.rs:2233 src/ui/dialogs.rs:472
 msgid "Lock chat"
 msgstr "锁定聊天"
 
@@ -550,7 +550,7 @@ msgid "Unlock chat"
 msgstr "解锁聊天"
 
 #: src/ui/chats.rs:1791 src/ui/chats.rs:2257 src/ui/conversation.rs:853
-#: src/ui/conversation.rs:10803
+#: src/ui/conversation.rs:11015
 msgid "Copy number"
 msgstr "复制号码"
 
@@ -559,7 +559,7 @@ msgid "Info"
 msgstr "信息"
 
 #: src/ui/chats.rs:1793 src/ui/chats.rs:2279 src/ui/chats.rs:2546
-#: src/ui/conversation.rs:852 src/ui/dialogs.rs:1190
+#: src/ui/conversation.rs:852 src/ui/dialogs.rs:1196
 msgid "Clear chat"
 msgstr "清空聊天"
 
@@ -567,8 +567,8 @@ msgstr "清空聊天"
 msgid "Delete chat"
 msgstr "删除聊天"
 
-#: src/ui/chats.rs:1804 src/ui/chats.rs:2379 src/ui/conversation.rs:11906
-#: src/ui/call.rs:529
+#: src/ui/chats.rs:1804 src/ui/chats.rs:2379 src/ui/conversation.rs:12118
+#: src/ui/call.rs:688
 msgid "Mute"
 msgstr "静音"
 
@@ -580,7 +580,7 @@ msgstr "通知声音"
 msgid "Voice message speed"
 msgstr "语音消息速度"
 
-#: src/ui/chats.rs:1807 src/ui/labels.rs:178 src/ui/labels.rs:223
+#: src/ui/chats.rs:1807 src/ui/labels.rs:286 src/ui/labels.rs:350
 msgid "Labels"
 msgstr "标签"
 
@@ -686,7 +686,7 @@ msgstr "搜索消息"
 msgid "Auto-resposta"
 msgstr "自动回复"
 
-#: src/ui/conversation.rs:1049 src/ui/call.rs:129 src/ui/call.rs:577
+#: src/ui/conversation.rs:1049 src/ui/call.rs:129 src/ui/call.rs:765
 msgid "Hang up"
 msgstr "挂断"
 
@@ -711,7 +711,7 @@ msgstr "网页搜索已关闭"
 msgid "You blocked this contact"
 msgstr "你已拉黑此联系人"
 
-#: src/ui/conversation.rs:2077
+#: src/ui/conversation.rs:2077 src/ui/polls.rs:372
 msgid "You left this channel"
 msgstr "你已退出此频道"
 
@@ -743,635 +743,642 @@ msgstr "输入消息"
 msgid "Add a caption"
 msgstr "添加说明文字"
 
-#: src/ui/conversation.rs:2628
+#: src/ui/conversation.rs:2635
 msgid "Bold"
 msgstr "粗体"
 
-#: src/ui/conversation.rs:2629
+#: src/ui/conversation.rs:2636
 msgid "Italic"
 msgstr "斜体"
 
-#: src/ui/conversation.rs:2630
+#: src/ui/conversation.rs:2637
 msgid "Strikethrough"
 msgstr "删除线"
 
-#: src/ui/conversation.rs:2631
+#: src/ui/conversation.rs:2638
 msgid "Monospace"
 msgstr "等宽"
 
-#: src/ui/conversation.rs:2821
+#: src/ui/conversation.rs:2828
 msgid ""
 "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V "
 "pastes a picture"
 msgstr "回车发送 · Shift+回车换行 · *粗体* _斜体_ ~删除线~ · Ctrl+V 粘贴图片"
 
-#: src/ui/conversation.rs:2823
+#: src/ui/conversation.rs:2830
 msgid "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"
 msgstr "Ctrl+回车发送 · *粗体* _斜体_ ~删除线~ · Ctrl+V 粘贴图片"
 
-#: src/ui/conversation.rs:2834
+#: src/ui/conversation.rs:2841
 msgid "Hide shortcut hints (bring them back from Keyboard shortcuts)"
 msgstr "隐藏快捷键提示（可从“键盘快捷键”恢复）"
 
-#: src/ui/conversation.rs:2849
+#: src/ui/conversation.rs:2856
 #, rust-format
 msgid "All shortcuts ({})"
 msgstr "全部快捷键（{}）"
 
-#: src/ui/conversation.rs:2982
+#: src/ui/conversation.rs:2989
 msgid "Send files"
 msgstr "发送文件"
 
-#: src/ui/conversation.rs:2988
+#: src/ui/conversation.rs:2995
 msgid "Send as document"
 msgstr "作为文档发送"
 
-#: src/ui/conversation.rs:2992 src/ui/locations.rs:16
+#: src/ui/conversation.rs:2999 src/ui/locations.rs:16
 msgid "Send location"
 msgstr "发送位置"
 
-#: src/ui/conversation.rs:2997 src/ui/polls.rs:16
+#: src/ui/conversation.rs:3004 src/ui/polls.rs:16
 msgid "Create poll"
 msgstr "创建投票"
 
-#: src/ui/conversation.rs:3059
+#: src/ui/conversation.rs:3066
 #, rust-format
 msgid "Voice message ({duration}) not sent"
 msgstr "语音消息（{duration}）未发送"
 
-#: src/ui/conversation.rs:3061
+#: src/ui/conversation.rs:3068
 msgid "Discard voice message"
 msgstr "放弃语音消息"
 
-#: src/ui/conversation.rs:3093
+#: src/ui/conversation.rs:3100
 #, rust-format
 msgid "Cancel sending {name}"
 msgstr "取消发送 {name}"
 
-#: src/ui/conversation.rs:3101
+#: src/ui/conversation.rs:3108
 #, rust-format
 msgid "Sending {name}"
 msgstr "正在发送 {name}"
 
-#: src/ui/conversation.rs:3107
+#: src/ui/conversation.rs:3114
 #, rust-format
 msgid "{time} left"
 msgstr "剩余 {time}"
 
-#: src/ui/conversation.rs:3246
+#: src/ui/conversation.rs:3253
 msgid "Loading preview…"
 msgstr "正在加载预览…"
 
-#: src/ui/conversation.rs:3257
+#: src/ui/conversation.rs:3264
 msgid "Remove link preview"
 msgstr "移除链接预览"
 
-#: src/ui/conversation.rs:3582
+#: src/ui/conversation.rs:3589
 msgid "You pinned a message"
 msgstr "你置顶了一条消息"
 
-#: src/ui/conversation.rs:3585
+#: src/ui/conversation.rs:3592
 msgid "A message was pinned"
 msgstr "一条消息已被置顶"
 
-#: src/ui/conversation.rs:3587
+#: src/ui/conversation.rs:3594
 #, rust-format
 msgid "{} pinned a message"
 msgstr "{} 置顶了一条消息"
 
-#: src/ui/conversation.rs:4371 src/notify.rs:19
+#: src/ui/conversation.rs:4378 src/notify.rs:19
 #, rust-format
 msgid "{} unread message"
 msgid_plural "{} unread messages"
 msgstr[0] "{} 条未读消息"
 
-#: src/ui/conversation.rs:4613 src/ui/conversation.rs:4750
-#: src/ui/conversation.rs:4807 src/ui/conversation.rs:5716
-#: src/ui/conversation.rs:7833 src/ui/call.rs:1020 src/app/calls.rs:135
-#: src/app.rs:3815 src/app.rs:3834
+#: src/ui/conversation.rs:4620 src/ui/conversation.rs:4757
+#: src/ui/conversation.rs:4814 src/ui/conversation.rs:5739
+#: src/ui/conversation.rs:7986 src/ui/call.rs:1395 src/app/calls.rs:137
+#: src/app.rs:3832 src/app.rs:3851
 msgid "You"
 msgstr "你"
 
-#: src/ui/conversation.rs:4629
+#: src/ui/conversation.rs:4636
 #, rust-format
 msgid "Select message from {sender}, {time}: {summary}"
 msgstr "选择{sender}在{time}发送的消息：{summary}"
 
-#: src/ui/conversation.rs:5617 src/ui/image_preview.rs:399
+#: src/ui/conversation.rs:5640 src/ui/image_preview.rs:399
 msgid "React"
 msgstr "回应"
 
-#: src/ui/conversation.rs:5644 src/ui/conversation.rs:7967
-#: src/ui/conversation.rs:8299 src/ui/image_preview.rs:386
+#: src/ui/conversation.rs:5667 src/ui/conversation.rs:8123
+#: src/ui/conversation.rs:8506 src/ui/image_preview.rs:386
 msgid "Reply"
 msgstr "回复"
 
-#: src/ui/conversation.rs:5668 src/ui/conversation.rs:7973
-#: src/ui/conversation.rs:8355 src/ui/dialogs.rs:837 src/ui/dialogs.rs:856
+#: src/ui/conversation.rs:5691 src/ui/conversation.rs:8129
+#: src/ui/conversation.rs:8563 src/ui/dialogs.rs:843 src/ui/dialogs.rs:862
 #: src/ui/image_preview.rs:419
 msgid "Forward"
 msgstr "转发"
 
-#: src/ui/conversation.rs:6163
+#: src/ui/conversation.rs:6186
 msgid "Group calls happen on the phone"
 msgstr "群组通话请在手机上进行"
 
-#: src/ui/conversation.rs:7630 src/ui/conversation.rs:7989
-#: src/ui/conversation.rs:8605 src/ui/message_info.rs:17
+#: src/ui/conversation.rs:7659 src/ui/conversation.rs:8145
+#: src/ui/conversation.rs:8813 src/ui/message_info.rs:17
 msgid "Message info"
 msgstr "消息信息"
 
-#: src/ui/conversation.rs:7903
+#: src/ui/conversation.rs:7880
+#, rust-format
+msgid "{} reaction"
+msgid_plural "{} reactions"
+msgstr[0] "{} 个回应"
+
+#: src/ui/conversation.rs:8056
 msgid "Remove reaction"
 msgstr "移除回应"
 
-#: src/ui/conversation.rs:7968 src/ui/conversation.rs:8316
+#: src/ui/conversation.rs:8124 src/ui/conversation.rs:8524
 msgid "Reply privately"
 msgstr "私下回复"
 
-#: src/ui/conversation.rs:7969 src/ui/conversation.rs:8328
+#: src/ui/conversation.rs:8125 src/ui/conversation.rs:8536
 msgid "Star"
 msgstr "加星标"
 
-#: src/ui/conversation.rs:7970 src/ui/conversation.rs:8326
+#: src/ui/conversation.rs:8126 src/ui/conversation.rs:8534
 msgid "Unstar"
 msgstr "取消星标"
 
-#: src/ui/conversation.rs:7971 src/ui/conversation.rs:8342
+#: src/ui/conversation.rs:8127 src/ui/conversation.rs:8550
 msgid "Pin message"
 msgstr "置顶消息"
 
-#: src/ui/conversation.rs:7972 src/ui/conversation.rs:8340
+#: src/ui/conversation.rs:8128 src/ui/conversation.rs:8548
 msgid "Unpin message"
 msgstr "取消置顶"
 
-#: src/ui/conversation.rs:7974 src/ui/conversation.rs:8367
+#: src/ui/conversation.rs:8130 src/ui/conversation.rs:8575
 msgid "Open in the viewer"
 msgstr "在预览中打开"
 
-#: src/ui/conversation.rs:7975 src/ui/conversation.rs:8381
+#: src/ui/conversation.rs:8131 src/ui/conversation.rs:8589
 msgid "Select"
 msgstr "选择"
 
-#: src/ui/conversation.rs:7976 src/ui/conversation.rs:8450 src/ui/info.rs:1910
+#: src/ui/conversation.rs:8132 src/ui/conversation.rs:8658 src/ui/info.rs:1910
 msgid "Copy link"
 msgstr "复制链接"
 
-#: src/ui/conversation.rs:7977 src/ui/conversation.rs:8460
+#: src/ui/conversation.rs:8133 src/ui/conversation.rs:8668
 msgid "Copy text"
 msgstr "复制文本"
 
-#: src/ui/conversation.rs:7978 src/ui/conversation.rs:8476
+#: src/ui/conversation.rs:8134 src/ui/conversation.rs:8684
 msgid "Edit"
 msgstr "编辑"
 
-#: src/ui/conversation.rs:7979 src/ui/conversation.rs:8171
-#: src/ui/conversation.rs:8492 src/ui/conversation.rs:8874
-#: src/ui/conversation.rs:12928
+#: src/ui/conversation.rs:8135 src/ui/conversation.rs:8341
+#: src/ui/conversation.rs:8700 src/ui/conversation.rs:9084
+#: src/ui/conversation.rs:13140
 msgid "Delete for everyone"
 msgstr "为所有人删除"
 
-#: src/ui/conversation.rs:7980 src/ui/conversation.rs:8176
-#: src/ui/conversation.rs:8501 src/ui/conversation.rs:12929
+#: src/ui/conversation.rs:8136 src/ui/conversation.rs:8346
+#: src/ui/conversation.rs:8709 src/ui/conversation.rs:13141
 msgid "Delete for me"
 msgstr "为我删除"
 
-#: src/ui/conversation.rs:7982 src/ui/conversation.rs:8530
+#: src/ui/conversation.rs:8138 src/ui/conversation.rs:8738
 msgid "Open in system player"
 msgstr "用系统播放器打开"
 
-#: src/ui/conversation.rs:7983 src/ui/conversation.rs:8532
+#: src/ui/conversation.rs:8139 src/ui/conversation.rs:8740
 #: src/ui/picker.rs:1617
 msgid "Open file"
 msgstr "打开文件"
 
-#: src/ui/conversation.rs:7984 src/ui/conversation.rs:8542
+#: src/ui/conversation.rs:8140 src/ui/conversation.rs:8750
 #: src/ui/image_preview.rs:302 src/ui/image_preview.rs:633
 msgid "Copy image"
 msgstr "复制图片"
 
-#: src/ui/conversation.rs:7985 src/ui/conversation.rs:8551
+#: src/ui/conversation.rs:8141 src/ui/conversation.rs:8759
 #: src/ui/image_preview.rs:444 src/ui/image_preview.rs:634
 msgid "Save as…"
 msgstr "另存为…"
 
-#: src/ui/conversation.rs:7986 src/ui/conversation.rs:8563
+#: src/ui/conversation.rs:8142 src/ui/conversation.rs:8771
 msgid "Show in folder"
 msgstr "在文件夹中显示"
 
-#: src/ui/conversation.rs:7987 src/ui/conversation.rs:8576
+#: src/ui/conversation.rs:8143 src/ui/conversation.rs:8784
 msgid "Downloading…"
 msgstr "正在下载…"
 
-#: src/ui/conversation.rs:7988 src/ui/conversation.rs:8578
+#: src/ui/conversation.rs:8144 src/ui/conversation.rs:8786
 #: src/ui/image_preview.rs:460 src/ui/image_preview.rs:816
 #: src/ui/image_preview.rs:824 src/ui/image_preview.rs:906
 msgid "Download"
 msgstr "下载"
 
-#: src/ui/conversation.rs:7990 src/ui/conversation.rs:8617
+#: src/ui/conversation.rs:8146 src/ui/conversation.rs:8825
 msgid "Reload earlier messages"
 msgstr "重新加载更早的消息"
 
-#: src/ui/conversation.rs:7991 src/ui/conversation.rs:8630
+#: src/ui/conversation.rs:8147 src/ui/conversation.rs:8838
 msgid "Copy message ID"
 msgstr "复制消息 ID"
 
-#: src/ui/conversation.rs:8236
-msgid "Remove your reaction"
-msgstr "移除你的回应"
-
-#: src/ui/conversation.rs:8253
-msgid "React with any emoji"
-msgstr "用任意表情回应"
-
-#: src/ui/conversation.rs:8412 src/ui/conversation.rs:8870
+#: src/ui/conversation.rs:8399 src/ui/conversation.rs:8455
+#: src/ui/conversation.rs:8620 src/ui/conversation.rs:9080
 #, rust-format
 msgid "{option}, unavailable: {reason}"
 msgstr "{option}，不可用：{reason}"
 
-#: src/ui/conversation.rs:8673
+#: src/ui/conversation.rs:8426
+msgid "Remove your reaction"
+msgstr "移除你的回应"
+
+#: src/ui/conversation.rs:8450
+msgid "React with any emoji"
+msgstr "用任意表情回应"
+
+#: src/ui/conversation.rs:8881
 #, rust-format
 msgid "Card {number}: {button}"
 msgstr "卡片 {number}：{button}"
 
-#: src/ui/conversation.rs:8715
+#: src/ui/conversation.rs:8923
 msgid "Go to replied message"
 msgstr "转到被回复的消息"
 
-#: src/ui/conversation.rs:8726
+#: src/ui/conversation.rs:8934
 #, rust-format
 msgid "Info about {name}"
 msgstr "关于 {name} 的信息"
 
-#: src/ui/conversation.rs:8843
+#: src/ui/conversation.rs:9053
 msgid "Only messages you sent"
 msgstr "只能撤回你发送的消息"
 
-#: src/ui/conversation.rs:8845
+#: src/ui/conversation.rs:9055
 msgid "The time limit has passed"
 msgstr "已超过时间限制"
 
-#: src/ui/conversation.rs:9379
+#: src/ui/conversation.rs:9589
 #, rust-format
 msgid "Updated {time}"
 msgstr "更新于 {time}"
 
-#: src/ui/conversation.rs:9394 src/ui/conversation.rs:9599
+#: src/ui/conversation.rs:9604 src/ui/conversation.rs:9810
 msgid "Open WhatsApp on your phone to follow it."
 msgstr "在手机上打开 WhatsApp 即可查看。"
 
-#: src/ui/conversation.rs:9446 src/app.rs:3020
+#: src/ui/conversation.rs:9656 src/app.rs:3037
 msgid "Chat"
 msgstr "聊天"
 
-#: src/ui/conversation.rs:9461
+#: src/ui/conversation.rs:9671
 msgid "Add"
 msgstr "添加"
 
-#: src/ui/conversation.rs:9497
+#: src/ui/conversation.rs:9707
 #, rust-format
 msgid "{} sticker"
 msgid_plural "{} stickers"
 msgstr[0] "{} 个贴图"
 
-#: src/ui/conversation.rs:9510
+#: src/ui/conversation.rs:9720
 msgid "View stickers"
 msgstr "查看贴图"
 
-#: src/ui/conversation.rs:9617
+#: src/ui/conversation.rs:9828
 msgid "View once photo. For your privacy, it opens only on your phone."
 msgstr "一次性照片。为保护你的隐私，它只能在手机上打开。"
 
-#: src/ui/conversation.rs:9621
+#: src/ui/conversation.rs:9832
 msgid "View once video. For your privacy, it opens only on your phone."
 msgstr "一次性视频。为保护你的隐私，它只能在手机上打开。"
 
-#: src/ui/conversation.rs:9625
+#: src/ui/conversation.rs:9836
 msgid "View once voice message. For your privacy, it opens only on your phone."
 msgstr "一次性语音消息。为保护你的隐私，它只能在手机上打开。"
 
-#: src/ui/conversation.rs:9629
+#: src/ui/conversation.rs:9840
 msgid "View once audio. For your privacy, it opens only on your phone."
 msgstr "一次性音频。为保护你的隐私，它只能在手机上打开。"
 
-#: src/ui/conversation.rs:9633
+#: src/ui/conversation.rs:9844
 msgid "View once message. For your privacy, it opens only on your phone."
 msgstr "一次性消息。为保护你的隐私，它只能在手机上打开。"
 
-#: src/ui/conversation.rs:9635
+#: src/ui/conversation.rs:9846
 msgid "This message can only be seen on your phone."
 msgstr "此消息只能在手机上查看。"
 
-#: src/ui/conversation.rs:9977
+#: src/ui/conversation.rs:10189
 msgid "Save all…"
 msgstr "全部保存…"
 
-#: src/ui/conversation.rs:10287 src/ui/conversation.rs:11375
+#: src/ui/conversation.rs:10499 src/ui/conversation.rs:11587
 msgid "Download failed. Click to retry."
 msgstr "下载失败。点击重试。"
 
-#: src/ui/conversation.rs:10430 src/ui/dialogs.rs:233
+#: src/ui/conversation.rs:10642 src/ui/dialogs.rs:239
 msgid "Sending reply…"
 msgstr "正在发送回复…"
 
-#: src/ui/conversation.rs:10431 src/ui/dialogs.rs:235
+#: src/ui/conversation.rs:10643 src/ui/dialogs.rs:241
 msgid "Connect to WhatsApp to reply"
 msgstr "连接 WhatsApp 后才能回复"
 
-#: src/ui/conversation.rs:10432
+#: src/ui/conversation.rs:10644
 msgid "This conversation is read-only"
 msgstr "此对话为只读"
 
-#: src/ui/conversation.rs:10433
+#: src/ui/conversation.rs:10645
 msgid "Reply options are for the recipient"
 msgstr "回复选项仅供接收者使用"
 
-#: src/ui/conversation.rs:10434
+#: src/ui/conversation.rs:10646
 msgid "Open this option in WhatsApp Web or on your phone"
 msgstr "请在 WhatsApp 网页版或手机上打开此选项"
 
-#: src/ui/conversation.rs:10612
+#: src/ui/conversation.rs:10824
 #, rust-format
 msgid "Send reply: {label}"
 msgstr "发送回复：{label}"
 
-#: src/ui/conversation.rs:10616 src/ui/login.rs:307
+#: src/ui/conversation.rs:10828 src/ui/login.rs:307
 msgid "Copy code"
 msgstr "复制代码"
 
-#: src/ui/conversation.rs:10802 src/ui/dialogs.rs:2149
+#: src/ui/conversation.rs:11014 src/ui/dialogs.rs:2196
 msgid "Message"
 msgstr "发送消息"
 
-#: src/ui/conversation.rs:10907
+#: src/ui/conversation.rs:11119
 #, rust-format
 msgid "{} page"
 msgid_plural "{} pages"
 msgstr[0] "{} 页"
 
-#: src/ui/conversation.rs:11079 src/ui/locations.rs:52
+#: src/ui/conversation.rs:11291 src/ui/locations.rs:52
 msgid "Open in a map"
 msgstr "在地图中打开"
 
-#: src/ui/conversation.rs:11844
+#: src/ui/conversation.rs:12056
 msgid "Pause"
 msgstr "暂停"
 
-#: src/ui/conversation.rs:11846 src/ui/settings.rs:2197
+#: src/ui/conversation.rs:12058 src/ui/settings.rs:2197
 msgid "Play"
 msgstr "播放"
 
-#: src/ui/conversation.rs:11875
+#: src/ui/conversation.rs:12087
 msgid "Back to the message (Esc)"
 msgstr "返回消息 (Esc)"
 
-#: src/ui/conversation.rs:11877
+#: src/ui/conversation.rs:12089
 msgid "Fill the window"
 msgstr "填满窗口"
 
-#: src/ui/conversation.rs:12667
+#: src/ui/conversation.rs:12879
 msgid "Transcrever de novo"
 msgstr "重新转录"
 
-#: src/ui/conversation.rs:12684
+#: src/ui/conversation.rs:12896
 msgid "Transcrevendo áudio…"
 msgstr "正在转录音频…"
 
-#: src/ui/conversation.rs:12695
+#: src/ui/conversation.rs:12907
 msgid "Transcrição em andamento…"
 msgstr "转录进行中…"
 
-#: src/ui/conversation.rs:12702
+#: src/ui/conversation.rs:12914
 msgid "Atualizar"
 msgstr "刷新"
 
-#: src/ui/conversation.rs:12720
+#: src/ui/conversation.rs:12932
 msgid "Não foi possível transcrever: "
 msgstr "无法转录："
 
-#: src/ui/conversation.rs:12729
+#: src/ui/conversation.rs:12941
 msgid "Tentar novamente"
 msgstr "重试"
 
-#: src/ui/conversation.rs:12742
+#: src/ui/conversation.rs:12954
 msgid "Transcrever"
 msgstr "转录"
 
-#: src/ui/conversation.rs:12875
+#: src/ui/conversation.rs:13087
 msgid "Cancel selection"
 msgstr "取消选择"
 
-#: src/ui/conversation.rs:12884 src/ui/new_group.rs:101
+#: src/ui/conversation.rs:13096 src/ui/new_group.rs:114
 #, rust-format
 msgid "{count} selected"
 msgid_plural "{count} selected"
 msgstr[0] "已选择 {count} 人"
 
-#: src/ui/conversation.rs:12898
+#: src/ui/conversation.rs:13110
 msgid "Forward…"
 msgstr "转发…"
 
-#: src/ui/conversation.rs:12914
+#: src/ui/conversation.rs:13126
 msgid "Delete…"
 msgstr "删除…"
 
-#: src/ui/conversation.rs:15618
+#: src/ui/conversation.rs:15975
 msgid "View once"
 msgstr "查看一次"
 
-#: src/ui/conversation.rs:15647
+#: src/ui/conversation.rs:16004
 msgid "The recipient can open this photo only once, on their phone."
 msgstr "接收者只能在手机上打开这张照片一次。"
 
-#: src/ui/dialogs.rs:187
+#: src/ui/dialogs.rs:193
 msgid "Choose an option"
 msgstr "选择一个选项"
 
-#: src/ui/dialogs.rs:206 src/ui/dialogs.rs:953 src/ui/dialogs.rs:1290
-#: src/ui/dialogs.rs:1342 src/ui/locations.rs:27 src/ui/message_info.rs:28
-#: src/ui/labels.rs:234 src/ui/info.rs:311 src/ui/mod.rs:1006
-#: src/ui/new_group.rs:59 src/ui/polls.rs:27 src/ui/polls.rs:467
+#: src/ui/dialogs.rs:212 src/ui/dialogs.rs:959 src/ui/dialogs.rs:1296
+#: src/ui/dialogs.rs:1348 src/ui/locations.rs:27 src/ui/message_info.rs:28
+#: src/ui/labels.rs:361 src/ui/info.rs:311 src/ui/mod.rs:1006
+#: src/ui/new_group.rs:74 src/ui/polls.rs:27 src/ui/polls.rs:506
 msgid "Close"
 msgstr "关闭"
 
-#: src/ui/dialogs.rs:217
+#: src/ui/dialogs.rs:223
 msgid "This list is no longer available."
 msgstr "此列表已不可用。"
 
-#: src/ui/dialogs.rs:231
+#: src/ui/dialogs.rs:237
 msgid "This list can no longer receive replies."
 msgstr "此列表已无法接收回复。"
 
-#: src/ui/dialogs.rs:358
+#: src/ui/dialogs.rs:364
 msgid "Set up locked chats"
 msgstr "设置锁定聊天"
 
-#: src/ui/dialogs.rs:366
+#: src/ui/dialogs.rs:372
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
 "code. This hides chats in ZapWell, it does not add another encryption layer."
 msgstr ""
-"选择本地密码以打开“已锁定”标签页。它与手机密码相互独立。"
-"此功能只是在 ZapWell 中隐藏聊天，不会增加额外的加密层。"
+"选择本地密码以打开“已锁定”标签页。它与手机密码相互独立。此功能只是在 ZapWell "
+"中隐藏聊天，不会增加额外的加密层。"
 
-#: src/ui/dialogs.rs:371
+#: src/ui/dialogs.rs:377
 msgid ""
 "Enter your local ZapWell code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr "输入你的 ZapWell 本地密码。离开“已锁定”标签页或关闭窗口后会再次锁定。"
 
-#: src/ui/dialogs.rs:382
+#: src/ui/dialogs.rs:388
 msgid "Local code"
 msgstr "本地密码"
 
-#: src/ui/dialogs.rs:394
+#: src/ui/dialogs.rs:400
 msgid "Confirm code"
 msgstr "确认密码"
 
-#: src/ui/dialogs.rs:406
+#: src/ui/dialogs.rs:412
 msgid "That code did not match. Try again."
 msgstr "密码不匹配，请重试。"
 
-#: src/ui/dialogs.rs:415
+#: src/ui/dialogs.rs:421
 msgid "Set code and open"
 msgstr "设置密码并打开"
 
-#: src/ui/dialogs.rs:417
+#: src/ui/dialogs.rs:423
 msgid "Open locked chats"
 msgstr "打开已锁定聊天"
 
-#: src/ui/dialogs.rs:428 src/ui/dialogs.rs:480 src/ui/dialogs.rs:1271
-#: src/ui/dialogs.rs:1487 src/ui/dialogs.rs:1698 src/ui/dialogs.rs:1818
-#: src/ui/dialogs.rs:1884 src/ui/dialogs.rs:1975 src/ui/dialogs.rs:2160
-#: src/ui/locations.rs:82 src/ui/settings.rs:1259 src/ui/settings.rs:1962
-#: src/ui/lock.rs:142 src/ui/accounts.rs:377 src/ui/info.rs:2324
-#: src/ui/polls.rs:153
+#: src/ui/dialogs.rs:434 src/ui/dialogs.rs:486 src/ui/dialogs.rs:1277
+#: src/ui/dialogs.rs:1493 src/ui/dialogs.rs:1704 src/ui/dialogs.rs:1775
+#: src/ui/dialogs.rs:1865 src/ui/dialogs.rs:1931 src/ui/dialogs.rs:2022
+#: src/ui/dialogs.rs:2207 src/ui/locations.rs:82 src/ui/settings.rs:1259
+#: src/ui/settings.rs:1962 src/ui/lock.rs:142 src/ui/accounts.rs:377
+#: src/ui/info.rs:2324 src/ui/polls.rs:153
 msgid "Cancel"
 msgstr "取消"
 
-#: src/ui/dialogs.rs:451
+#: src/ui/dialogs.rs:457
 msgid "Lock this chat?"
 msgstr "锁定此聊天？"
 
-#: src/ui/dialogs.rs:457
+#: src/ui/dialogs.rs:463
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
 "phone. Open Locked with a separate local ZapWell code to read it."
 msgstr ""
-"此操作会将聊天移至“已锁定”标签页，并从普通聊天列表、搜索、未读标记"
-"和通知中隐藏。锁定状态也会同步到手机。请使用单独的 ZapWell 本地密码"
-"打开“已锁定”来阅读。"
+"此操作会将聊天移至“已锁定”标签页，并从普通聊天列表、搜索、未读标记和通知中隐"
+"藏。锁定状态也会同步到手机。请使用单独的 ZapWell 本地密码打开“已锁定”来阅读。"
 
-#: src/ui/dialogs.rs:497
+#: src/ui/dialogs.rs:503
 msgid "New chat"
 msgstr "新建聊天"
 
-#: src/ui/dialogs.rs:499 src/ui/new_group.rs:164
+#: src/ui/dialogs.rs:505 src/ui/new_group.rs:174
 msgid "Search contacts"
 msgstr "搜索联系人"
 
-#: src/ui/dialogs.rs:553 src/ui/new_group.rs:364
+#: src/ui/dialogs.rs:559 src/ui/new_group.rs:635
 msgid "New group"
 msgstr "新建群组"
 
-#: src/ui/dialogs.rs:557
+#: src/ui/dialogs.rs:563
 msgid "Add contact"
 msgstr "添加联系人"
 
-#: src/ui/dialogs.rs:570 src/ui/calls.rs:618 src/ui/new_group.rs:203
+#: src/ui/dialogs.rs:576 src/ui/calls.rs:618 src/ui/new_group.rs:213
 msgid "No matching contacts"
 msgstr "没有匹配的联系人"
 
 #
-#: src/ui/dialogs.rs:631
+#: src/ui/dialogs.rs:637
 msgid "Forward message"
 msgstr "转发消息"
 
-#: src/ui/dialogs.rs:635
+#: src/ui/dialogs.rs:641
 #, rust-format
 msgid "Forward {count} message"
 msgid_plural "Forward {count} messages"
 msgstr[0] "转发 {count} 条消息"
 
-#: src/ui/dialogs.rs:660
+#: src/ui/dialogs.rs:666
 msgid "Forward to these chats?"
 msgstr "转发到这些聊天？"
 
-#: src/ui/dialogs.rs:827 src/ui/info.rs:309 src/ui/info.rs:1372
-#: src/ui/info.rs:2007 src/ui/new_group.rs:37 src/ui/new_group.rs:348
+#: src/ui/dialogs.rs:833 src/ui/info.rs:309 src/ui/info.rs:1372
+#: src/ui/info.rs:2007 src/ui/new_group.rs:47 src/ui/new_group.rs:370
+#: src/ui/new_group.rs:619
 msgid "Back"
 msgstr "返回"
 
 #
-#: src/ui/dialogs.rs:851
+#: src/ui/dialogs.rs:857
 msgid "Review recipients"
 msgstr "查看收件人"
 
-#: src/ui/dialogs.rs:874
+#: src/ui/dialogs.rs:880
 #, rust-format
 msgid "{count} recipient selected"
 msgid_plural "{count} recipients selected"
 msgstr[0] "{count} 位收件人已选择"
 
-#: src/ui/dialogs.rs:898
+#: src/ui/dialogs.rs:904
 msgid "Messages forwarded many times can be sent to one chat at a time"
 msgstr "多次转发的消息每次只能发送到一个聊天"
 
-#: src/ui/dialogs.rs:906
+#: src/ui/dialogs.rs:912
 #, rust-format
 msgid "You can forward to up to {count} chat"
 msgid_plural "You can forward to up to {count} chats"
 msgstr[0] "最多可转发到 {count} 个聊天"
 
-#: src/ui/dialogs.rs:1018 src/ui/settings.rs:1080 src/ui/settings.rs:2040
+#: src/ui/dialogs.rs:1024 src/ui/settings.rs:1080 src/ui/settings.rs:2040
 msgid "Keyboard shortcuts"
 msgstr "键盘快捷键"
 
-#: src/ui/dialogs.rs:1070
+#: src/ui/dialogs.rs:1076
 msgid "Show shortcut hints under the message box"
 msgstr "在消息输入框下显示快捷键提示"
 
-#: src/ui/dialogs.rs:1080 src/ui/settings.rs:1076 src/ui/settings.rs:2051
+#: src/ui/dialogs.rs:1086 src/ui/settings.rs:1076 src/ui/settings.rs:2051
 msgid "About"
 msgstr "关于"
 
-#: src/ui/dialogs.rs:1086
+#: src/ui/dialogs.rs:1092
 #, rust-format
 msgid "Version {version}"
 msgstr "版本 {version}"
 
-#: src/ui/dialogs.rs:1096
+#: src/ui/dialogs.rs:1102
 msgid ""
 "A native WhatsApp client written in Rust with egui. It connects through "
 "whatsapp-rust. Messages are end-to-end encrypted on this device."
 msgstr ""
-"使用 Rust 和 egui 编写的原生 WhatsApp 客户端，通过 whatsapp-rust 连接。"
-"消息在此设备上端到端加密。"
+"使用 Rust 和 egui 编写的原生 WhatsApp 客户端，通过 whatsapp-rust 连接。消息在"
+"此设备上端到端加密。"
 
-#: src/ui/dialogs.rs:1105
+#: src/ui/dialogs.rs:1111
 msgid ""
 "This is an unofficial client. Using it may be against WhatsApp's terms of "
 "service and could get an account suspended."
 msgstr ""
 "这是非官方客户端。使用它可能违反 WhatsApp 的服务条款，并可能导致账号被封禁。"
 
-#: src/ui/dialogs.rs:1114 src/ui/settings.rs:1081 src/ui/settings.rs:2062
+#: src/ui/dialogs.rs:1120 src/ui/settings.rs:1081 src/ui/settings.rs:2062
 msgid "Source code"
 msgstr "源代码"
 
-#: src/ui/dialogs.rs:1146
+#: src/ui/dialogs.rs:1152
 #, rust-format
 msgid "{count} selected message"
 msgid_plural "{count} selected messages"
 msgstr[0] "{count} 条消息已选择"
 
-#: src/ui/dialogs.rs:1156 src/ui/dialogs.rs:1177
+#: src/ui/dialogs.rs:1162 src/ui/dialogs.rs:1183
 msgid "this chat"
 msgstr "对方"
 
-#: src/ui/dialogs.rs:1161
+#: src/ui/dialogs.rs:1167
 #, rust-format
 msgid ""
 "This deletes your chat with {name}, including all messages, on this computer "
@@ -1379,15 +1386,15 @@ msgid ""
 msgstr ""
 "这会在此电脑和你的手机上删除你与 {name} 的聊天及其所有消息。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1167
+#: src/ui/dialogs.rs:1173
 msgid "Delete chat?"
 msgstr "要删除聊天吗？"
 
-#: src/ui/dialogs.rs:1169 src/ui/dialogs.rs:1581
+#: src/ui/dialogs.rs:1175 src/ui/dialogs.rs:1587
 msgid "Delete"
 msgstr "删除"
 
-#: src/ui/dialogs.rs:1182
+#: src/ui/dialogs.rs:1188
 #, rust-format
 msgid ""
 "This clears every message in your chat with {name}, including downloaded "
@@ -1397,77 +1404,77 @@ msgstr ""
 "这会在此电脑和你的手机上清空你与 {name} 的聊天中的所有消息，包括已下载的媒"
 "体。聊天本身会保留。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1188
+#: src/ui/dialogs.rs:1194
 msgid "Clear chat?"
 msgstr "要清空聊天吗？"
 
-#: src/ui/dialogs.rs:1204 src/ui/dialogs.rs:1216
+#: src/ui/dialogs.rs:1210 src/ui/dialogs.rs:1222
 msgid "Group invite"
 msgstr "群组邀请"
 
-#: src/ui/dialogs.rs:1208
+#: src/ui/dialogs.rs:1214
 msgid "Looking up the group…"
 msgstr "正在查找群组…"
 
-#: src/ui/dialogs.rs:1225 src/ui/info.rs:529
+#: src/ui/dialogs.rs:1231 src/ui/info.rs:529
 #, rust-format
 msgid "{} member"
 msgid_plural "{} members"
 msgstr[0] "{} 位成员"
 
-#: src/ui/dialogs.rs:1243
+#: src/ui/dialogs.rs:1249
 msgid "An admin must approve your request before you join."
 msgstr "管理员批准你的请求后你才能加入。"
 
-#: src/ui/dialogs.rs:1253
+#: src/ui/dialogs.rs:1259
 msgid "Open chat"
 msgstr "打开聊天"
 
-#: src/ui/dialogs.rs:1254
+#: src/ui/dialogs.rs:1260
 msgid "Request to join"
 msgstr "申请加入"
 
-#: src/ui/dialogs.rs:1255
+#: src/ui/dialogs.rs:1261
 msgid "Join group"
 msgstr "加入群组"
 
-#: src/ui/dialogs.rs:1258
+#: src/ui/dialogs.rs:1264
 msgid "Joining…"
 msgstr "正在加入…"
 
-#: src/ui/dialogs.rs:1311
+#: src/ui/dialogs.rs:1317
 msgid "Downloading the pack…"
 msgstr "正在下载贴图包…"
 
-#: src/ui/dialogs.rs:1335
+#: src/ui/dialogs.rs:1341
 msgid "Add to my stickers"
 msgstr "添加到我的贴图"
 
-#: src/ui/dialogs.rs:1359
+#: src/ui/dialogs.rs:1365
 msgid "Make a sticker"
 msgstr "制作贴图"
 
-#: src/ui/dialogs.rs:1423
+#: src/ui/dialogs.rs:1429
 msgid "Size"
 msgstr "大小"
 
-#: src/ui/dialogs.rs:1438
+#: src/ui/dialogs.rs:1444
 msgid "Keep the transparent background"
 msgstr "保留透明背景"
 
-#: src/ui/dialogs.rs:1455
+#: src/ui/dialogs.rs:1461
 msgid "Emojis that describe it, like 😂 or ❤️"
 msgstr "描述它的表情，例如 😂 或 ❤️"
 
-#: src/ui/dialogs.rs:1472 src/ui/locations.rs:87
+#: src/ui/dialogs.rs:1478 src/ui/locations.rs:87
 msgid "Send"
 msgstr "发送"
 
-#: src/ui/dialogs.rs:1501
+#: src/ui/dialogs.rs:1507
 msgid "Start over?"
 msgstr "要重新开始吗？"
 
-#: src/ui/dialogs.rs:1505
+#: src/ui/dialogs.rs:1511
 msgid ""
 "ZapWell keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
@@ -1478,7 +1485,7 @@ msgstr ""
 "新关联后，最近的历史记录会从手机恢复。之后，请在手机的“已关联的设备”中移除旧"
 "的 ZapWell 条目。"
 
-#: src/ui/dialogs.rs:1509
+#: src/ui/dialogs.rs:1515
 msgid ""
 "If you can restore the original keyring instead, choose Cancel and Try "
 "again: nothing is lost that way."
@@ -1486,11 +1493,11 @@ msgstr ""
 "如果你能恢复原来的密钥环，请选择“取消”，然后选择“Try again”：这样不会丢失任何"
 "内容。"
 
-#: src/ui/dialogs.rs:1512
+#: src/ui/dialogs.rs:1518
 msgid "Start over"
 msgstr "重新开始"
 
-#: src/ui/dialogs.rs:1520
+#: src/ui/dialogs.rs:1526
 msgid ""
 "This removes the message from your phone and linked devices. Other people "
 "keep their copy. Connect to WhatsApp to delete it. This cannot be undone."
@@ -1498,13 +1505,13 @@ msgstr ""
 "这会从你的手机和关联设备中删除此消息。其他人仍保留自己的副本。连接 WhatsApp "
 "后才能删除。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1521
+#: src/ui/dialogs.rs:1527
 msgid ""
 "Everyone in this chat will see \"This message was deleted\" instead. It "
 "cannot be undone."
 msgstr "此聊天中的所有人将看到\"此消息已删除\"。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1522
+#: src/ui/dialogs.rs:1528
 msgid ""
 "This removes these messages from your phone and linked devices. Other people "
 "keep their copy. Connect to WhatsApp to delete them. This cannot be undone."
@@ -1512,7 +1519,7 @@ msgstr ""
 "这会从你的手机和关联设备中删除所选消息。其他人仍保留自己的副本。连接 "
 "WhatsApp 后才能删除。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1523
+#: src/ui/dialogs.rs:1529
 #, rust-format
 msgid ""
 "Everyone in this chat will see \"This message was deleted\" in place of the "
@@ -1523,34 +1530,34 @@ msgid_plural ""
 msgstr[0] ""
 "此聊天中的所有人将看到“此消息已删除”，替代所选消息。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1551
+#: src/ui/dialogs.rs:1557
 msgid "Delete for everyone?"
 msgstr "为所有人删除？"
 
-#: src/ui/dialogs.rs:1553
+#: src/ui/dialogs.rs:1559
 msgid "Delete for me?"
 msgstr "为我删除？"
 
-#: src/ui/dialogs.rs:1595
+#: src/ui/dialogs.rs:1601
 #, rust-format
 msgid ""
 "This deletes \"{name}\" and its stickers from this computer. To use it "
 "again, import it again."
 msgstr "这会从此电脑删除“{name}”及其贴图。如需再次使用，请重新导入。"
 
-#: src/ui/dialogs.rs:1601
+#: src/ui/dialogs.rs:1607
 msgid "Remove sticker pack?"
 msgstr "要移除贴图包吗？"
 
-#: src/ui/dialogs.rs:1603 src/ui/dialogs.rs:1669 src/ui/dialogs.rs:1806
+#: src/ui/dialogs.rs:1609 src/ui/dialogs.rs:1675 src/ui/dialogs.rs:1853
 msgid "Remove"
 msgstr "移除"
 
-#: src/ui/dialogs.rs:1613 src/ui/lock.rs:123
+#: src/ui/dialogs.rs:1619 src/ui/lock.rs:123
 msgid "Unlink this computer?"
 msgstr "要取消关联此电脑吗？"
 
-#: src/ui/dialogs.rs:1616 src/ui/dialogs.rs:1656
+#: src/ui/dialogs.rs:1622 src/ui/dialogs.rs:1662
 msgid ""
 "This removes the device from WhatsApp and deletes the chats stored here. You "
 "can link again with a new code."
@@ -1558,15 +1565,15 @@ msgstr ""
 "这会从 WhatsApp 移除此设备，并删除保存在这里的聊天。你可以用新的代码重新关"
 "联。"
 
-#: src/ui/dialogs.rs:1618 src/ui/lock.rs:139
+#: src/ui/dialogs.rs:1624 src/ui/lock.rs:139
 msgid "Unlink"
 msgstr "取消关联"
 
-#: src/ui/dialogs.rs:1634
+#: src/ui/dialogs.rs:1640
 msgid "Clear the media cache?"
 msgstr "清除媒体缓存？"
 
-#: src/ui/dialogs.rs:1638
+#: src/ui/dialogs.rs:1644
 #, rust-format
 msgid ""
 "This deletes the photos, videos, stickers and files {account} downloaded to "
@@ -1576,143 +1583,160 @@ msgstr ""
 "这将删除 {account} 下载到这台电脑上的照片、视频、贴纸和文件。消息会保留；只"
 "要 WhatsApp 仍保存着附件，打开时会重新下载。"
 
-#: src/ui/dialogs.rs:1643
+#: src/ui/dialogs.rs:1649
 msgid "Files in a download folder you chose are kept."
 msgstr "你选择的下载文件夹中的文件会保留。"
 
-#: src/ui/dialogs.rs:1646 src/ui/settings.rs:608
+#: src/ui/dialogs.rs:1652 src/ui/settings.rs:608
 msgid "Clear"
 msgstr "清除"
 
-#: src/ui/dialogs.rs:1661
+#: src/ui/dialogs.rs:1667
 msgid ""
 "This unlinks the number on this computer and deletes its local chats. Other "
 "accounts stay."
 msgstr "这会解除此电脑上的号码关联并删除本地聊天。其他账号不受影响。"
 
-#: src/ui/dialogs.rs:1667
+#: src/ui/dialogs.rs:1673
 msgid "Remove this account?"
 msgstr "移除此账号？"
 
-#: src/ui/dialogs.rs:1726
+#: src/ui/dialogs.rs:1732
 msgid "Reset the invite link?"
 msgstr "重置邀请链接？"
 
-#: src/ui/dialogs.rs:1732
+#: src/ui/dialogs.rs:1738
 msgid ""
 "The current link will stop working, and nobody can join with it any more. A "
 "new link replaces it."
 msgstr "当前链接将失效，任何人都无法再用它加入。新链接会取而代之。"
 
-#: src/ui/dialogs.rs:1741 src/ui/info.rs:1925
+#: src/ui/dialogs.rs:1747 src/ui/info.rs:1925
 msgid "Reset link"
 msgstr "重置链接"
 
-#: src/ui/dialogs.rs:1754
+#: src/ui/dialogs.rs:1761
+msgid "Share your screen?"
+msgstr "分享你的屏幕？"
+
+#: src/ui/dialogs.rs:1767
+msgid ""
+"Everyone in the call will see this computer's screen. On Linux the system's "
+"screen picker asks what to share; on Windows and macOS the main display is "
+"shared. Your camera stops while the screen is shared."
+msgstr ""
+"通话中的所有人都会看到这台电脑的屏幕。在 Linux 上，系统屏幕选择器会询问要分享"
+"什么；在 Windows 和 macOS 上，将分享主显示屏。分享屏幕时，你的摄像头会停止。"
+
+#: src/ui/dialogs.rs:1781
+msgid "Share"
+msgstr "分享"
+
+#: src/ui/dialogs.rs:1801
 msgid "Join the call?"
 msgstr "加入通话？"
 
-#: src/ui/dialogs.rs:1759
+#: src/ui/dialogs.rs:1806
 msgid ""
 "This link joins a video call. Your microphone and camera turn on as you join."
 msgstr "此链接用于加入视频通话。加入时麦克风和摄像头会开启。"
 
-#: src/ui/dialogs.rs:1764
+#: src/ui/dialogs.rs:1811
 msgid "This link joins a voice call. Your microphone turns on as you join."
 msgstr "此链接用于加入语音通话。加入时麦克风会开启。"
 
-#: src/ui/dialogs.rs:1772
+#: src/ui/dialogs.rs:1819
 msgid "Join"
 msgstr "加入"
 
-#: src/ui/dialogs.rs:1789
+#: src/ui/dialogs.rs:1836
 msgid "Remove from the group?"
 msgstr "移出群组？"
 
-#: src/ui/dialogs.rs:1795
+#: src/ui/dialogs.rs:1842
 #, rust-format
 msgid ""
 "{name} will no longer receive messages from {group}. You can add them again "
 "later."
 msgstr "{name} 将不再收到 {group} 的消息。你稍后可以重新添加对方。"
 
-#: src/ui/dialogs.rs:1838
+#: src/ui/dialogs.rs:1885
 msgid "Leave this channel?"
 msgstr "退出此频道？"
 
-#: src/ui/dialogs.rs:1840
+#: src/ui/dialogs.rs:1887
 msgid "Leave this group?"
 msgstr "退出此群组？"
 
-#: src/ui/dialogs.rs:1847
+#: src/ui/dialogs.rs:1894
 msgid ""
 "You will not receive new messages. The local history stays on this computer."
 msgstr "你将不再收到新消息。本机上的历史记录会保留。"
 
-#: src/ui/dialogs.rs:1867
+#: src/ui/dialogs.rs:1914
 msgid "Leave channel and archive"
 msgstr "退出频道并归档"
 
-#: src/ui/dialogs.rs:1869
+#: src/ui/dialogs.rs:1916
 msgid "Leave group and archive"
 msgstr "退出群组并归档"
 
-#: src/ui/dialogs.rs:1900
+#: src/ui/dialogs.rs:1947
 msgid "Link with a phone number"
 msgstr "使用手机号码关联"
 
-#: src/ui/dialogs.rs:1906
+#: src/ui/dialogs.rs:1953
 msgid ""
 "Enter the WhatsApp phone number with its country code. Do not include a plus "
 "sign or leading zero. You will get a code to enter on the phone."
 msgstr ""
-"输入带国家代码的 WhatsApp 手机号码。不要包含加号或开头的零。"
-"你将收到一个验证码，在手机上输入。"
+"输入带国家代码的 WhatsApp 手机号码。不要包含加号或开头的零。你将收到一个验证"
+"码，在手机上输入。"
 
-#: src/ui/dialogs.rs:1955
+#: src/ui/dialogs.rs:2002
 msgid "Enter the whole number, starting with the country code"
 msgstr "输入完整号码，以国家代码开头"
 
-#: src/ui/dialogs.rs:1962
+#: src/ui/dialogs.rs:2009
 msgid "Get a code"
 msgstr "获取验证码"
 
-#: src/ui/dialogs.rs:1988
+#: src/ui/dialogs.rs:2035
 msgid "New contact"
 msgstr "新建联系人"
 
-#: src/ui/dialogs.rs:1993
+#: src/ui/dialogs.rs:2040
 msgid ""
 "Enter a phone number with its country code. Add a name to save the contact, "
 "or leave it blank to message the number without saving it. WhatsApp uses the "
 "first name as the display name."
 msgstr ""
-"输入带国家代码的手机号码。填写姓名可保存联系人，留空则仅向该号码发消息"
-"而不保存。WhatsApp 会将名字用作显示名称。"
+"输入带国家代码的手机号码。填写姓名可保存联系人，留空则仅向该号码发消息而不保"
+"存。WhatsApp 会将名字用作显示名称。"
 
-#: src/ui/dialogs.rs:2052
+#: src/ui/dialogs.rs:2099
 msgid "First name"
 msgstr "名字"
 
-#: src/ui/dialogs.rs:2053
+#: src/ui/dialogs.rs:2100
 msgid "Surname"
 msgstr "姓氏"
 
-#: src/ui/dialogs.rs:2112
+#: src/ui/dialogs.rs:2159
 msgid "Also save to your phone's contacts"
 msgstr "同时保存到手机联系人"
 
-#: src/ui/dialogs.rs:2122 src/ui/dialogs.rs:2131
+#: src/ui/dialogs.rs:2169 src/ui/dialogs.rs:2178
 msgid "Checking the number…"
 msgstr "正在检查号码…"
 
-#: src/ui/dialogs.rs:2135
+#: src/ui/dialogs.rs:2182
 msgid ""
 "Enter a phone number with its country code, using only digits, spaces, "
 "hyphens and brackets"
 msgstr "输入带国家代码的手机号码，只能使用数字、空格、连字符和括号"
 
-#: src/ui/dialogs.rs:2141
+#: src/ui/dialogs.rs:2188
 msgid "Save contact"
 msgstr "保存联系人"
 
@@ -1768,7 +1792,7 @@ msgstr "“系统”使用桌面的界面字体。Inter 在每台电脑上都一
 msgid "Wallpaper"
 msgstr "壁纸"
 
-#: src/ui/settings.rs:460 src/app.rs:4362 src/ui/image_preview.rs:248
+#: src/ui/settings.rs:460 src/app.rs:4379 src/ui/image_preview.rs:248
 msgid "Image"
 msgstr "图片"
 
@@ -1822,8 +1846,8 @@ msgid ""
 "Fixes missing accents and a few common typos when you finish a word. "
 "Everything stays on this computer."
 msgstr ""
-"在完成一个词时补上缺失的重音符号并修正一些常见拼写错误。"
-"所有处理都在本机进行。"
+"在完成一个词时补上缺失的重音符号并修正一些常见拼写错误。所有处理都在本机进"
+"行。"
 
 #: src/ui/settings.rs:536
 msgid "Download files automatically"
@@ -2444,7 +2468,7 @@ msgstr "消息提示音"
 msgid "Pidgin alert"
 msgstr "Pidgin 提示音"
 
-#: src/ui/settings.rs:2175 src/ui/call.rs:597
+#: src/ui/settings.rs:2175 src/ui/call.rs:785
 msgid "System default"
 msgstr "系统默认"
 
@@ -2458,168 +2482,204 @@ msgstr "无"
 msgid "Return to the call"
 msgstr "返回通话"
 
-#: src/ui/call.rs:218
+#: src/ui/call.rs:222
 msgid "Wants to switch to video: turn on your camera to answer"
 msgstr "想切换到视频：打开你的摄像头来接听"
 
-#: src/ui/call.rs:228
+#: src/ui/call.rs:232
 msgid "Their camera is off"
 msgstr "对方的摄像头已关闭"
 
-#: src/ui/call.rs:311
+#: src/ui/call.rs:295 src/ui/call.rs:346
+msgid "Sharing their screen"
+msgstr "正在分享屏幕"
+
+#: src/ui/call.rs:311 src/ui/call.rs:616
+msgid "Starting screen share…"
+msgstr "正在开始屏幕分享…"
+
+#: src/ui/call.rs:312
+msgid "Sharing your screen"
+msgstr "你正在分享屏幕"
+
+#: src/ui/call.rs:411
 msgid "Hide the call screen"
 msgstr "隐藏通话界面"
 
-#: src/ui/call.rs:320
+#: src/ui/call.rs:420
 msgid "Exit full screen"
 msgstr "退出全屏"
 
-#: src/ui/call.rs:322
+#: src/ui/call.rs:422
 msgid "Full screen"
 msgstr "全屏"
 
-#: src/ui/call.rs:377 src/ui/call.rs:383 src/ui/call.rs:388
+#: src/ui/call.rs:477 src/ui/call.rs:483 src/ui/call.rs:488
 msgid "Connecting…"
 msgstr "正在连接…"
 
-#: src/ui/call.rs:379
+#: src/ui/call.rs:479
 msgid "Calling…"
 msgstr "正在呼叫…"
 
-#: src/ui/call.rs:381
+#: src/ui/call.rs:481
 msgid "Ringing…"
 msgstr "正在响铃…"
 
-#: src/ui/call.rs:392 src/ui/call.rs:400
+#: src/ui/call.rs:492 src/ui/call.rs:500
 msgid "Call ended"
 msgstr "通话已结束"
 
-#: src/ui/call.rs:401
+#: src/ui/call.rs:501
 msgid "Missed call"
 msgstr "未接来电"
 
-#: src/ui/call.rs:402 src/ui/calls.rs:121
+#: src/ui/call.rs:502 src/ui/calls.rs:121
 msgid "Declined"
 msgstr "已拒绝"
 
-#: src/ui/call.rs:403 src/ui/calls.rs:123
+#: src/ui/call.rs:503 src/ui/calls.rs:123
 msgid "Busy"
 msgstr "忙线"
 
-#: src/ui/call.rs:404 src/ui/call.rs:409 src/ui/calls.rs:124
+#: src/ui/call.rs:504 src/ui/call.rs:509 src/ui/calls.rs:124
 msgid "Could not connect"
 msgstr "无法连接"
 
-#: src/ui/call.rs:405 src/ui/calls.rs:125
+#: src/ui/call.rs:505 src/ui/calls.rs:125
 msgid "No answer"
 msgstr "无人接听"
 
-#: src/ui/call.rs:407 src/ui/calls.rs:126 src/app.rs:6088
+#: src/ui/call.rs:507 src/ui/calls.rs:126 src/app.rs:6124
 msgid "Connection lost"
 msgstr "连接已断开"
 
-#: src/ui/call.rs:411 src/ui/calls.rs:120
+#: src/ui/call.rs:511 src/ui/calls.rs:120
 msgid "Answered on another device"
 msgstr "已在其他设备上接听"
 
-#: src/ui/call.rs:414 src/ui/calls.rs:122
+#: src/ui/call.rs:514 src/ui/calls.rs:122
 msgid "Declined on another device"
 msgstr "已在其他设备上拒绝"
 
-#: src/ui/call.rs:435
+#: src/ui/call.rs:539
 #, rust-format
 msgid "Microphone “{name}” is not available; using the system default"
 msgstr "麦克风“{name}”不可用；正在使用系统默认设备"
 
-#: src/ui/call.rs:439
+#: src/ui/call.rs:543
 #, rust-format
 msgid "Speaker “{name}” is not available; using the system default"
 msgstr "扬声器“{name}”不可用；正在使用系统默认设备"
 
-#: src/ui/call.rs:441
+#: src/ui/call.rs:545
 #, rust-format
 msgid "Camera “{name}” is not available"
 msgstr "摄像头“{name}”不可用"
 
-#: src/ui/call.rs:464
+#: src/ui/call.rs:568
 msgid "No audio is arriving from this call"
 msgstr "此通话没有传来任何声音"
 
-#: src/ui/call.rs:466
+#: src/ui/call.rs:570
 msgid "This call's audio cannot be decoded"
 msgstr "无法解码此通话的音频"
 
-#: src/ui/call.rs:474
+#: src/ui/call.rs:578
 msgid "The other side's audio is not getting through"
 msgstr "对方的声音传不过来"
 
-#: src/ui/call.rs:543
+#: src/ui/call.rs:615
+msgid "Share your screen"
+msgstr "分享你的屏幕"
+
+#: src/ui/call.rs:617
+msgid "Stop sharing"
+msgstr "停止分享"
+
+#: src/ui/call.rs:704
 msgid "Start video"
 msgstr "开启视频"
 
-#: src/ui/call.rs:550
+#: src/ui/call.rs:711
 msgid "Turn the camera off"
 msgstr "关闭摄像头"
 
-#: src/ui/call.rs:557
+#: src/ui/call.rs:718
 msgid "Turn the camera on"
 msgstr "打开摄像头"
 
-#: src/ui/call.rs:567
+#: src/ui/call.rs:724
+msgid "Camera unavailable while sharing your screen"
+msgstr "分享屏幕时摄像头不可用"
+
+#: src/ui/call.rs:755
 msgid "Devices"
 msgstr "设备"
 
-#: src/ui/call.rs:624
+#: src/ui/call.rs:812
 msgid "Microphone"
 msgstr "麦克风"
 
-#: src/ui/call.rs:635
+#: src/ui/call.rs:823
 msgid "Speaker"
 msgstr "扬声器"
 
-#: src/ui/call.rs:647
+#: src/ui/call.rs:835
 msgid "Camera"
 msgstr "摄像头"
 
-#: src/ui/call.rs:648
+#: src/ui/call.rs:837
+msgid "Camera (unavailable while sharing)"
+msgstr "摄像头（分享期间不可用）"
+
+#: src/ui/call.rs:844
 msgid "First camera"
 msgstr "第一个摄像头"
 
-#: src/ui/call.rs:737
+#: src/ui/call.rs:940
 msgid "Incoming voice call"
 msgstr "语音来电"
 
-#: src/ui/call.rs:738
+#: src/ui/call.rs:941
 msgid "Incoming video call"
 msgstr "视频来电"
 
-#: src/ui/call.rs:740
+#: src/ui/call.rs:943
 #, rust-format
 msgid "Group voice call from {name}"
 msgstr "来自 {name} 的群组语音通话"
 
-#: src/ui/call.rs:743
+#: src/ui/call.rs:946
 #, rust-format
 msgid "Group video call from {name}"
 msgstr "来自 {name} 的群组视频通话"
 
-#: src/ui/call.rs:745
+#: src/ui/call.rs:948
 msgid "Incoming group voice call"
 msgstr "群组语音来电"
 
-#: src/ui/call.rs:746
+#: src/ui/call.rs:949
 msgid "Incoming group video call"
 msgstr "群组视频来电"
 
-#: src/ui/call.rs:785
+#: src/ui/call.rs:988
 msgid "Decline"
 msgstr "拒绝"
 
-#: src/ui/call.rs:799
+#: src/ui/call.rs:1002
 msgid "Accept"
 msgstr "接听"
 
 #: src/ui/call.rs:1229
+msgid "Sharing screen"
+msgstr "正在分享屏幕"
+
+#: src/ui/call.rs:1429
+msgid "Your screen"
+msgstr "你的屏幕"
+
+#: src/ui/call.rs:1630
 msgid "Invited"
 msgstr "已邀请"
 
@@ -2639,7 +2699,7 @@ msgstr "群组语音通话"
 msgid "Group video call"
 msgstr "群组视频通话"
 
-#: src/ui/calls.rs:175 src/app/calls.rs:112
+#: src/ui/calls.rs:175 src/app/calls.rs:114
 msgid "Call link"
 msgstr "通话链接"
 
@@ -2705,23 +2765,23 @@ msgid ""
 "Call one person by voice or video, or choose a call in the list to see it."
 msgstr "通过语音或视频呼叫一个人，或在列表中选择一个通话来查看。"
 
-#: src/app/calls.rs:116 src/app.rs:12178
+#: src/app/calls.rs:118 src/app.rs:12528
 msgid "Locked chat"
 msgstr "已锁定的聊天"
 
-#: src/app/calls.rs:385
+#: src/app/calls.rs:405
 msgid "Unblock this contact to call them."
 msgstr "取消拉黑此联系人后才能呼叫对方。"
 
-#: src/app/calls.rs:413 src/app/calls.rs:694
+#: src/app/calls.rs:433 src/app/calls.rs:726
 msgid "Hang up the current call first"
 msgstr "请先挂断当前通话"
 
-#: src/app/calls.rs:518 src/app/calls.rs:587
+#: src/app/calls.rs:550 src/app/calls.rs:619
 msgid "Incoming call"
 msgstr "来电"
 
-#: src/app/calls.rs:628
+#: src/app/calls.rs:660
 #, rust-format
 msgid ""
 "{caller} is calling {group}. ZapWell can't join group calls yet: answer on "
@@ -2729,7 +2789,7 @@ msgid ""
 msgstr ""
 "{caller} 正在呼叫 {group}。ZapWell 暂时无法加入群组通话：请在手机上接听。"
 
-#: src/app/calls.rs:636
+#: src/app/calls.rs:668
 #, rust-format
 msgid ""
 "{caller} is calling you and others. ZapWell can't join group calls yet: "
@@ -2797,94 +2857,94 @@ msgstr[0] "剩余 {}"
 msgid "No one yet"
 msgstr "还没有人"
 
-#: src/app.rs:1300
+#: src/app.rs:1302
 msgid "Could not check the number. Please try again."
 msgstr "无法验证号码。请重试。"
 
-#: src/app.rs:1304
+#: src/app.rs:1306
 msgid "This number is not on WhatsApp"
 msgstr "此号码未注册 WhatsApp"
 
-#: src/app.rs:1307
+#: src/app.rs:1309
 msgid "Not connected to WhatsApp"
 msgstr "未连接到 WhatsApp"
 
-#: src/app.rs:1310 src/app.rs:10292
+#: src/app.rs:1312 src/app.rs:10410
 msgid "Enter a valid international phone number"
 msgstr "请输入有效的国际电话号码"
 
-#: src/app.rs:1726
+#: src/app.rs:1728
 msgid "More unread chats"
 msgstr "更多未读聊天"
 
-#: src/app.rs:3725
+#: src/app.rs:3742
 #, rust-format
 msgid "A label named “{name}” already exists."
 msgstr "已存在名为“{name}”的标签。"
 
-#: src/app.rs:3814
+#: src/app.rs:3831
 #, rust-format
 msgid "{name} (You)"
 msgstr "{name}（你）"
 
-#: src/app.rs:4431
+#: src/app.rs:4448
 msgid "Media cache cleared"
 msgstr "媒体缓存已清除"
 
-#: src/app.rs:4507
+#: src/app.rs:4524
 #, rust-format
 msgid "Teste do modelo: {model} respondeu em {latency} ms."
 msgstr "模型测试：{model} 在 {latency} 毫秒内响应。"
 
-#: src/app.rs:4513
+#: src/app.rs:4530
 msgid "O modelo não respondeu. Confira o painel."
 msgstr "模型没有响应。请检查面板。"
 
-#: src/app.rs:4542
+#: src/app.rs:4559
 msgid "O texto mudou enquanto o assistente respondia. Tente de novo."
 msgstr "助手回复时文本已更改。请重试。"
 
-#: src/app.rs:4636
+#: src/app.rs:4653
 msgid ""
 "Não há mensagens suas de texto nesta conversa para gerar a personalidade."
 msgstr "此对话中没有你发送的文本消息，无法生成个性文件。"
 
-#: src/app.rs:4829
+#: src/app.rs:4847
 msgid "Star removed"
 msgstr "已取消星标"
 
-#: src/app.rs:4865
+#: src/app.rs:4883
 msgid "Pinned for 7 days"
 msgstr "已置顶 7 天"
 
-#: src/app.rs:4867
+#: src/app.rs:4885
 msgid "Pin removed"
 msgstr "已取消置顶"
 
-#: src/app.rs:5156
+#: src/app.rs:5174
 #, rust-format
 msgid ""
 "Saved {path}. Messages: {messages}; attachments: {files}; unavailable: "
 "{missing}."
 msgstr "已保存到 {path}。消息：{messages}；附件：{files}；不可用：{missing}。"
 
-#: src/app.rs:5525
+#: src/app.rs:5543
 msgid "Loading chat history"
 msgstr "正在加载聊天记录"
 
-#: src/app.rs:5619
+#: src/app.rs:5637
 msgid "Could not use this image"
 msgstr "无法使用此图片"
 
-#: src/app.rs:5677
+#: src/app.rs:5695
 msgid "Could not use this picture."
 msgstr "无法使用此图片。"
 
-#: src/app.rs:5927 src/app.rs:10162
+#: src/app.rs:5952 src/app.rs:10248
 msgid "This chat already has three pinned messages"
 msgstr "此聊天已有三条置顶消息"
 
-#: src/app.rs:5932
+#: src/app.rs:5957
 msgid ""
 "WhatsApp hasn't turned on group calls from a computer for your account yet. "
 "Ask someone in the group to call it, and answer here."
@@ -2892,435 +2952,616 @@ msgstr ""
 "WhatsApp 尚未为你的账号开启电脑端群组通话。请让群组中的其他人发起通话，然后在"
 "这里接听。"
 
-#: src/app.rs:5937 src/app.rs:9129
+#: src/app.rs:5962 src/app.rs:9204
 msgid "ZapWell can't join group calls yet: open the link on your phone."
 msgstr "ZapWell 暂时无法加入群组通话：请在手机上打开此链接。"
 
-#: src/app.rs:5943
+#: src/app.rs:5968
 msgid "Connect to WhatsApp to change disappearing messages."
 msgstr "连接 WhatsApp 后才能更改限时消息。"
 
-#: src/app.rs:5949
+#: src/app.rs:5974
 msgid "Could not change disappearing messages."
 msgstr "无法更改限时消息。"
 
-#: src/app.rs:5954
+#: src/app.rs:5979
 msgid "Only admins can change disappearing messages."
 msgstr "只有管理员可以更改限时消息。"
 
-#: src/app.rs:5991
+#: src/app.rs:5985 src/app.rs:10559 src/app.rs:10599 src/app.rs:10635
+#: src/ui/labels.rs:495
+msgid "WhatsApp labels are not ready yet. Try again once they finish syncing."
+msgstr "WhatsApp 标签尚未准备好。同步完成后请重试。"
+
+#: src/app.rs:5990
+msgid "Could not change a WhatsApp label."
+msgstr "无法更改 WhatsApp 标签。"
+
+#: src/app.rs:6027
 msgid "Connect to WhatsApp to archive this chat"
 msgstr "连接 WhatsApp 后才能归档此聊天"
 
-#: src/app.rs:5995
+#: src/app.rs:6031
 msgid "Connect to WhatsApp to unarchive this chat"
 msgstr "连接 WhatsApp 后才能取消归档此聊天"
 
-#: src/app.rs:5998
+#: src/app.rs:6034
 msgid "Could not read this chat. Try again"
 msgstr "无法读取此聊天，请重试"
 
-#: src/app.rs:6002
+#: src/app.rs:6038
 msgid "Could not confirm archiving on WhatsApp. Try again"
 msgstr "无法在 WhatsApp 上确认归档，请重试"
 
-#: src/app.rs:6006
+#: src/app.rs:6042
 msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "无法在 WhatsApp 上确认取消归档，请重试"
 
-#: src/app.rs:6010
+#: src/app.rs:6046
 msgid "WhatsApp updated this chat, but ZapWell could not save the change"
 msgstr "WhatsApp 已更新此聊天，但 ZapWell 无法保存更改"
 
-#: src/app.rs:6098
+#: src/app.rs:6134
 msgid "Connecting"
 msgstr "正在连接"
 
-#: src/app.rs:6808 src/app.rs:8460
+#: src/app.rs:6846 src/app.rs:8532
 msgid "Unblock this contact to send messages."
 msgstr "取消拉黑此联系人后才能发送消息。"
 
-#: src/app.rs:6812
+#: src/app.rs:6850
 msgid "Not sent: ZapWell is not connected to WhatsApp."
 msgstr "未发送：ZapWell 未连接到 WhatsApp。"
 
-#: src/app.rs:6816
+#: src/app.rs:6854
 msgid ""
 "Not sent: the message you’re replying to isn’t available on this computer. "
 "Cancel the reply to send without a quote."
 msgstr "未发送：你要回复的消息不在这台电脑上。取消回复即可不带引用发送。"
 
-#: src/app.rs:6820 src/app.rs:7893
+#: src/app.rs:6858 src/app.rs:7931
 msgid "Not sent: view-once mode is available for one photo at a time."
 msgstr "未发送：一次性查看模式一次只能用于一张照片。"
 
 #
-#: src/app.rs:9319
+#: src/app.rs:9405
 msgid "A selected chat is no longer writable"
 msgstr "无法再向某个所选聊天发送消息"
 
-#: src/app.rs:9910
+#: src/app.rs:9996
 msgid "Added to favorites"
 msgstr "已添加到收藏"
 
-#: src/app.rs:9987
+#: src/app.rs:10073
 msgid "Sending the sticker pack…"
 msgstr "正在发送贴图包…"
 
-#: src/app.rs:10412 src/ui/labels.rs:257
+#: src/app.rs:10544 src/ui/labels.rs:478
 #, rust-format
-msgid "You have {limit} labels, the most ZapWell keeps."
-msgstr "你已有 {limit} 个标签，这是 ZapWell 的上限。"
+msgid "You have {limit} WhatsApp labels, the most WhatsApp keeps."
+msgstr "你有 {limit} 个 WhatsApp 标签，这是 WhatsApp 保留的上限。"
 
-#: src/app.rs:10578
+#: src/app.rs:10549 src/ui/labels.rs:483
+#, rust-format
+msgid "You have {limit} labels on this computer, the most ZapWell keeps."
+msgstr "这台电脑上有 {limit} 个标签，这是 ZapWell 保留的上限。"
+
+#: src/app.rs:10611 src/app.rs:10650
+msgid "This WhatsApp label cannot be changed here."
+msgstr "无法在此处更改此 WhatsApp 标签。"
+
+#: src/app.rs:10789
 msgid "No chat open"
 msgstr "没有打开的聊天"
 
-#: src/app.rs:10606
+#: src/app.rs:10817
 msgid "Loading the replied message"
 msgstr "正在加载被回复的消息"
 
-#: src/app.rs:10916
+#: src/app.rs:11143
 msgid "Invite link copied"
 msgstr "邀请链接已复制"
 
 #. Translators: an announcement from an account that is not on screen:
 #. the account's name, then what it announced.
-#: src/app.rs:11196
+#: src/app.rs:11463
 #, rust-format
 msgid "{}: {}"
 msgstr "{}：{}"
 
-#: src/app.rs:11306
+#: src/app.rs:11585
 msgid "The old link no longer works. Here is a new one."
 msgstr "旧链接已失效。这是新链接。"
 
-#: src/app.rs:11348
+#: src/app.rs:11646 src/ui/new_group.rs:507
 #, rust-format
 msgid "{count} person added to the group"
 msgid_plural "{count} people added to the group"
 msgstr[0] "已将 {count} 人添加到群组"
 
-#: src/app.rs:11408
+#: src/app.rs:11758
 msgid "This file is no longer on this computer. Download it again."
 msgstr "此文件已不在本机。请重新下载。"
 
-#: src/app.rs:11877
+#: src/app.rs:12227
 msgid "App lock password saved"
 msgstr "应用锁密码已保存"
 
-#: src/app.rs:11885
+#: src/app.rs:12235
 msgid "App lock turned off"
 msgstr "应用锁已关闭"
 
-#: src/app.rs:12019
+#: src/app.rs:12369
 msgid "This video opens in your system player"
 msgstr "此视频将用系统播放器打开"
 
-#: src/app.rs:12371 src/app.rs:12431
+#: src/app.rs:12721 src/app.rs:12781
 msgid "Replied message not found"
 msgstr "找不到被回复的消息"
 
-#: src/app.rs:13161
+#: src/app.rs:13511
 msgid "Adicione o token e a conta do painel em Configurações > IA."
 msgstr "请在设置 > AI 中添加面板令牌和账号。"
 
-#: src/app.rs:13169 src/app.rs:13181
+#: src/app.rs:13519 src/app.rs:13531
 msgid "A chave do provedor está sendo lida. Tente de novo em instantes."
 msgstr "正在读取提供商密钥，请稍后再试。"
 
-#: src/app.rs:13175
+#: src/app.rs:13525
 msgid "Salve a chave do provedor em Configurações > IA."
 msgstr "请在设置 > AI 中保存提供商密钥。"
 
-#: src/app.rs:13187
+#: src/app.rs:13537
 msgid "Escolha o provedor de IA em Configurações > IA."
 msgstr "请在设置 > AI 中选择 AI 提供商。"
 
-#: src/app.rs:13357
+#: src/app.rs:13707
 msgid "Este provedor não usa chave."
 msgstr "此提供商不使用密钥。"
 
-#: src/app.rs:13365
+#: src/app.rs:13715
 msgid "Digite a chave do provedor primeiro."
 msgstr "请先输入提供商密钥。"
 
-#: src/app.rs:13447 src/app.rs:14204
+#: src/app.rs:13797 src/app.rs:14554
 msgid "Não foi possível concluir a tarefa do chaveiro."
 msgstr "无法完成钥匙串任务。"
 
-#: src/app.rs:13478
+#: src/app.rs:13828
 msgid "Chave salva."
 msgstr "密钥已保存。"
 
-#: src/app.rs:13488
+#: src/app.rs:13838
 msgid "Chave removida."
 msgstr "密钥已移除。"
 
-#: src/app.rs:13920
+#: src/app.rs:14270
 msgid "Escolha um arquivo de personalidade primeiro."
 msgstr "请先选择个性文件。"
 
-#: src/app.rs:13929
+#: src/app.rs:14279
 msgid "O arquivo de personalidade não foi encontrado."
 msgstr "找不到个性文件。"
 
-#: src/app.rs:13948 src/app.rs:17193
+#: src/app.rs:14298 src/app.rs:17571
 msgid "Personalidade removida."
 msgstr "个性文件已移除。"
 
-#: src/app.rs:13968 src/app.rs:14061
+#: src/app.rs:14318 src/app.rs:14411
 msgid "O caminho escolhido não pôde ser salvo."
 msgstr "所选路径无法保存。"
 
-#: src/app.rs:14008
+#: src/app.rs:14358
 msgid "Não foi possível ler a personalidade."
 msgstr "无法读取个性文件。"
 
-#: src/app.rs:14088
+#: src/app.rs:14438
 #, rust-format
 msgid "Modelo de personalidade salvo em {path}."
 msgstr "个性模板已保存到 {path}。"
 
-#: src/app.rs:14137
+#: src/app.rs:14487
 #, rust-format
 msgid "Personalidade salva em {path} ({count} caracteres)."
 msgstr "个性文件已保存到 {path}（{count} 个字符）。"
 
-#: src/app.rs:14242
+#: src/app.rs:14592
 msgid "Token salvo."
 msgstr "令牌已保存。"
 
-#: src/app.rs:14257
+#: src/app.rs:14607
 msgid "Token removido."
 msgstr "令牌已移除。"
 
-#: src/app.rs:14292
+#: src/app.rs:14642
 msgid "O link de conexão não é válido."
 msgstr "连接链接无效。"
 
-#: src/app.rs:14299
+#: src/app.rs:14649
 msgid "Digite o token do painel primeiro."
 msgstr "请先输入面板令牌。"
 
-#: src/app.rs:14426
+#: src/app.rs:14776
 msgid "Abra uma conversa antes de usar o assistente."
 msgstr "使用助手前请先打开一个对话。"
 
-#: src/app.rs:14439
+#: src/app.rs:14789
 msgid "O texto é longo demais para o assistente (máximo 4000 caracteres)."
 msgstr "文本太长，助手无法处理（最多 4000 个字符）。"
 
-#: src/app.rs:14473
+#: src/app.rs:14823
 msgid "Abra uma conversa antes de pedir uma resposta."
 msgstr "请求回复前请先打开一个对话。"
 
-#: src/app.rs:14530
+#: src/app.rs:14880
 msgid ""
 "Ative o assistente de IA em Configurações > IA para gerar a personalidade."
 msgstr "请在设置 > AI 中启用 AI 助手以生成个性文件。"
 
-#: src/app.rs:14540 src/app.rs:14588
+#: src/app.rs:14890 src/app.rs:14938
 msgid ""
 "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > "
 "IA."
 msgstr "从对话生成个性文件只会使用设置 > AI 中的直连 AI。"
 
-#: src/app.rs:14550 src/app.rs:14560
+#: src/app.rs:14900 src/app.rs:14910
 msgid "Abra uma conversa individual antes de gerar a personalidade."
 msgstr "生成个性文件前请先打开一个单聊对话。"
 
-#: src/app.rs:14570
+#: src/app.rs:14920
 msgid "A personalidade é gerada apenas de conversas individuais."
 msgstr "个性文件只能从单聊对话生成。"
 
-#: src/app.rs:14638
+#: src/app.rs:14988
 msgid "A prévia está vazia; não há o que salvar."
 msgstr "预览为空，没有可保存的内容。"
 
-#: src/app.rs:14952
+#: src/app.rs:15302
 msgid "O assistente de IA está desligado nas configurações."
 msgstr "AI 助手已在设置中关闭。"
 
-#: src/app.rs:14959
+#: src/app.rs:15309
 msgid "Esse comando não existe."
 msgstr "此命令不存在。"
 
-#: src/app.rs:14966
+#: src/app.rs:15316
 msgid "Abra uma conversa antes de usar um comando."
 msgstr "使用命令前请先打开一个对话。"
 
-#: src/app.rs:14973
+#: src/app.rs:15323
 msgid "Uso: /pesquisa <termo>"
 msgstr "用法：/pesquisa <termo>"
 
-#: src/app.rs:14986 src/app.rs:16999
+#: src/app.rs:15336 src/app.rs:17377
 msgid "Uso: /link <endereço>"
 msgstr "用法：/link <endereço>"
 
-#: src/app.rs:14999 src/app.rs:17107
+#: src/app.rs:15349 src/app.rs:17485
 msgid "Não há texto nesta conversa para usar no comando."
 msgstr "此对话中没有可用于命令的文本。"
 
-#: src/app.rs:15078
+#: src/app.rs:15428
 msgid ""
 "A transcrição de áudio está desativada nas configurações do assistente de IA."
 msgstr "AI 助手设置中已关闭音频转录。"
 
-#: src/app.rs:15104
+#: src/app.rs:15454
 msgid "Nenhum áudio nesta conversa."
 msgstr "此对话中没有音频。"
 
-#: src/app.rs:15118
+#: src/app.rs:15468
 #, rust-format
 msgid "Auto-resposta pausada nesta conta. Chat: {mode}."
 msgstr "此账号的自动回复已暂停。此聊天的模式：{mode}。"
 
-#: src/app.rs:15121
+#: src/app.rs:15471
 #, rust-format
 msgid "Auto-resposta neste chat: {mode}."
 msgstr "此聊天的自动回复：{mode}。"
 
-#: src/app.rs:15134
+#: src/app.rs:15484
 msgid "Em grupos, o envio automático precisa ser liberado no seletor do chat."
 msgstr "在群组中，自动发送需要在聊天选择器中启用。"
 
-#: src/app.rs:15144
+#: src/app.rs:15494
 msgid "Uso: /auto <off|draft|auto_send|pausar|retomar|status>"
 msgstr "用法：/auto <off|draft|auto_send|pausar|retomar|status>"
 
-#: src/app.rs:15161 src/app.rs:15216
+#: src/app.rs:15511 src/app.rs:15566
 msgid "Nenhuma personalidade configurada."
 msgstr "未配置个性文件。"
 
-#: src/app.rs:15176
+#: src/app.rs:15526
 msgid "Personalidade recarregada."
 msgstr "个性文件已重新加载。"
 
-#: src/app.rs:15182
+#: src/app.rs:15532
 msgid "Uso: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 msgstr "用法：/persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 
-#: src/app.rs:15192
+#: src/app.rs:15542
 msgid "Lendo a personalidade…"
 msgstr "正在读取个性文件…"
 
-#: src/app.rs:15199
+#: src/app.rs:15549
 #, rust-format
 msgid "Personalidade: {path} ({count} caracteres)."
 msgstr "个性文件：{path}（{count} 个字符）。"
 
-#: src/app.rs:15209
+#: src/app.rs:15559
 #, rust-format
 msgid "Personalidade configurada em {path}, ainda não lida."
 msgstr "个性文件已配置为 {path}，尚未读取。"
 
-#: src/app.rs:15645
+#: src/app.rs:15995
 msgid "Copied image"
 msgstr "已复制图片"
 
-#: src/app.rs:15648 src/app.rs:15653
+#: src/app.rs:15998 src/app.rs:16003
 msgid "Failed to copy image"
 msgstr "复制图片失败"
 
-#: src/ui/labels.rs:68
+#: src/ui/labels.rs:103
 msgctxt "label colour"
 msgid "Blue"
 msgstr "蓝色"
 
-#: src/ui/labels.rs:69
+#: src/ui/labels.rs:104
 msgctxt "label colour"
 msgid "Green"
 msgstr "绿色"
 
-#: src/ui/labels.rs:70
+#: src/ui/labels.rs:105 src/ui/labels.rs:115
 msgctxt "label colour"
 msgid "Yellow"
 msgstr "黄色"
 
-#: src/ui/labels.rs:71
+#: src/ui/labels.rs:106
 msgctxt "label colour"
 msgid "Orange"
 msgstr "橙色"
 
-#: src/ui/labels.rs:72
+#: src/ui/labels.rs:107 src/ui/labels.rs:126
 msgctxt "label colour"
 msgid "Red"
 msgstr "红色"
 
-#: src/ui/labels.rs:73
+#: src/ui/labels.rs:108 src/ui/labels.rs:119
 msgctxt "label colour"
 msgid "Pink"
 msgstr "粉色"
 
-#: src/ui/labels.rs:74
+#: src/ui/labels.rs:109
 msgctxt "label colour"
 msgid "Purple"
 msgstr "紫色"
 
-#: src/ui/labels.rs:75
+#: src/ui/labels.rs:110
 msgctxt "label colour"
 msgid "Teal"
 msgstr "青色"
 
-#: src/ui/labels.rs:76
+#: src/ui/labels.rs:111
 msgctxt "label colour"
 msgid "Grey"
 msgstr "灰色"
 
-#: src/ui/labels.rs:77
+#: src/ui/labels.rs:112
 msgctxt "label colour"
 msgid "Sky blue"
 msgstr "天蓝色"
 
-#: src/ui/labels.rs:78
+#: src/ui/labels.rs:113
+msgctxt "label colour"
+msgid "Salmon"
+msgstr "鲑鱼色"
+
+#: src/ui/labels.rs:114
+msgctxt "label colour"
+msgid "Light blue"
+msgstr "浅蓝色"
+
+#: src/ui/labels.rs:116
+msgctxt "label colour"
+msgid "Lilac"
+msgstr "淡紫色"
+
+#: src/ui/labels.rs:117
+msgctxt "label colour"
+msgid "Blue grey"
+msgstr "蓝灰色"
+
+#: src/ui/labels.rs:118
+msgctxt "label colour"
+msgid "Mint"
+msgstr "薄荷色"
+
+#: src/ui/labels.rs:120
+msgctxt "label colour"
+msgid "Gold"
+msgstr "金色"
+
+#: src/ui/labels.rs:121
+msgctxt "label colour"
+msgid "Indigo"
+msgstr "靛蓝色"
+
+#: src/ui/labels.rs:122
+msgctxt "label colour"
+msgid "Lime"
+msgstr "青柠色"
+
+#: src/ui/labels.rs:123
+msgctxt "label colour"
+msgid "Cyan"
+msgstr "青色"
+
+#: src/ui/labels.rs:124
+msgctxt "label colour"
+msgid "Rose"
+msgstr "玫瑰色"
+
+#: src/ui/labels.rs:125
+msgctxt "label colour"
+msgid "Sage"
+msgstr "鼠尾草色"
+
+#: src/ui/labels.rs:127
+msgctxt "label colour"
+msgid "Azure"
+msgstr "天蓝色"
+
+#: src/ui/labels.rs:128
+msgctxt "label colour"
+msgid "Bright green"
+msgstr "亮绿色"
+
+#: src/ui/labels.rs:129
+msgctxt "label colour"
+msgid "Amber"
+msgstr "琥珀色"
+
+#: src/ui/labels.rs:130
+msgctxt "label colour"
+msgid "Sky"
+msgstr "天空色"
+
+#: src/ui/labels.rs:131
+msgctxt "label colour"
+msgid "Periwinkle"
+msgstr "长春花色"
+
+#: src/ui/labels.rs:132
+msgctxt "label colour"
+msgid "Violet"
+msgstr "紫罗兰色"
+
+#: src/ui/labels.rs:133
 msgctxt "label colour"
 msgid "Colour"
 msgstr "颜色"
 
-#: src/ui/labels.rs:151
+#: src/ui/labels.rs:235
 msgid "Manage labels"
 msgstr "管理标签"
 
-#: src/ui/labels.rs:166
+#: src/ui/labels.rs:262
 msgid "Manage labels…"
 msgstr "管理标签…"
 
-#: src/ui/labels.rs:246
+#: src/ui/labels.rs:373
 msgid ""
-"Labels stay on this computer. They do not reach your phone or anyone you "
-"chat with."
-msgstr "标签只保存在这台电脑上，不会同步到手机，聊天对象也看不到。"
+"Labels on this computer stay on this computer. They never reach your phone, "
+"WhatsApp, or anyone you chat with."
+msgstr "这台电脑上的标签只留在这台电脑上，绝不会传到你的手机、WhatsApp 或任何与你聊天的人那里。"
 
-#: src/ui/labels.rs:267
+#: src/ui/labels.rs:382
+msgid ""
+"WhatsApp labels are part of your WhatsApp account. ZapWell mirrors the "
+"labels your phone already has. Creating one here, or adding a chat to one, "
+"sends its name, colour, order and chat assignments through WhatsApp app "
+"state."
+msgstr ""
+"WhatsApp 标签是 WhatsApp 账户的一部分。ZapWell 会镜像你手机上已有的标签。在此"
+"创建标签，或将聊天添加到标签，会通过 WhatsApp 应用状态发送其名称、颜色、顺序"
+"和聊天分配。"
+
+#: src/ui/labels.rs:402
+msgid "WhatsApp labels have not been checked yet."
+msgstr "尚未检查 WhatsApp 标签。"
+
+#: src/ui/labels.rs:406
+msgid "Checking WhatsApp labels…"
+msgstr "正在检查 WhatsApp 标签…"
+
+#: src/ui/labels.rs:412
+msgid "Some WhatsApp labels are loaded. ZapWell keeps checking for the rest."
+msgstr "部分 WhatsApp 标签已加载。ZapWell 会继续检查其余标签。"
+
+#: src/ui/labels.rs:417
+msgid "WhatsApp labels are up to date."
+msgstr "WhatsApp 标签已是最新。"
+
+#: src/ui/labels.rs:423
+msgid ""
+"WhatsApp labels could not be checked. ZapWell keeps what it has and tries "
+"again while connected."
+msgstr "无法检查 WhatsApp 标签。ZapWell 会保留已有内容，并在连接时重试。"
+
+#: src/ui/labels.rs:434
+msgid "Sync now"
+msgstr "立即同步"
+
+#: src/ui/labels.rs:458
+msgid ""
+"Creating a WhatsApp label adds it to your WhatsApp account. The label and "
+"its chat assignments appear on your phone and other linked devices."
+msgstr ""
+"创建 WhatsApp 标签会将其添加到你的 WhatsApp 账户。标签及其聊天分配会显示在你"
+"的手机和其他关联设备上。"
+
+#: src/ui/labels.rs:507
 msgid "New label"
 msgstr "新建标签"
 
-#: src/ui/labels.rs:281 src/ui/new_group.rs:336
+#: src/ui/labels.rs:520 src/ui/new_group.rs:607
 msgid "Create"
 msgstr "创建"
 
-#: src/ui/labels.rs:311
-msgid ""
-"No labels yet. Create one above, then add chats to it from their right-click "
-"menu."
-msgstr "还没有标签。在上方新建一个，然后用右键菜单把聊天加进去。"
+#: src/ui/labels.rs:537 src/ui/labels.rs:606
+msgid "WhatsApp"
+msgstr "WhatsApp"
 
-#: src/ui/labels.rs:343
+#: src/ui/labels.rs:539 src/ui/labels.rs:616
+msgid "On this computer"
+msgstr "这台电脑上"
+
+#: src/ui/labels.rs:611
+msgid ""
+"No WhatsApp labels yet. Create one above to add it to your WhatsApp account."
+msgstr "还没有 WhatsApp 标签。在上方创建一个，即可添加到你的 WhatsApp 账户。"
+
+#: src/ui/labels.rs:621
+msgid ""
+"No labels on this computer yet. Create one above, then add chats to it from "
+"their right-click menu."
+msgstr "这台电脑上还没有标签。在上方创建一个，然后从右键菜单把聊天添加进去。"
+
+#: src/ui/labels.rs:658
+msgid "Turned off on your phone"
+msgstr "已在手机上关闭"
+
+#: src/ui/labels.rs:661
+msgid "Muted on your phone"
+msgstr "已在手机上静音"
+
+#: src/ui/labels.rs:664
+msgid "Managed by WhatsApp"
+msgstr "由 WhatsApp 管理"
+
+#: src/ui/labels.rs:708
 msgid "Next colour"
 msgstr "下一个颜色"
 
-#: src/ui/labels.rs:391
+#: src/ui/labels.rs:749
 #, rust-format
 msgid "{} chat"
 msgid_plural "{} chats"
 msgstr[0] "{} 个聊天"
 
-#: src/ui/labels.rs:412
+#: src/ui/labels.rs:818
+msgid "available once WhatsApp labels finish syncing"
+msgstr "WhatsApp 标签同步完成后可用"
+
+#: src/ui/labels.rs:821
+msgid "managed by WhatsApp"
+msgstr "由 WhatsApp 管理"
+
+#: src/ui/labels.rs:829
 msgid "Rename or recolour"
 msgstr "重命名或改颜色"
 
-#: src/ui/labels.rs:435
+#: src/ui/labels.rs:864
 msgid "Delete this label. Its chats keep their messages."
 msgstr "删除此标签。其中的聊天会保留消息。"
 
@@ -3709,7 +3950,7 @@ msgstr "单聊"
 msgid "Direct messages and groups"
 msgstr "单聊和群组"
 
-#: src/account.rs:364
+#: src/account.rs:372
 #, rust-format
 msgid "Account {id}"
 msgstr "账号 {id}"
@@ -3787,7 +4028,8 @@ msgstr "编辑群组描述"
 msgid "Group permissions"
 msgstr "群组权限"
 
-#: src/ui/info.rs:946 src/ui/new_group.rs:149
+#: src/ui/info.rs:946 src/ui/new_group.rs:154 src/ui/new_group.rs:394
+#: src/ui/new_group.rs:500
 msgid "Add members"
 msgstr "添加成员"
 
@@ -3816,6 +4058,7 @@ msgid "Could not list the media."
 msgstr "无法列出媒体。"
 
 #: src/ui/info.rs:1358 src/ui/info.rs:1900 src/ui/login.rs:136
+#: src/ui/new_group.rs:576
 msgid "Try again"
 msgstr "重试"
 
@@ -3894,11 +4137,11 @@ msgstr "成员可以："
 msgid "Change group photo"
 msgstr "更换群组头像"
 
-#: src/ui/info.rs:2199 src/ui/new_group.rs:380
+#: src/ui/info.rs:2199 src/ui/new_group.rs:653
 msgid "Change photo"
 msgstr "更换头像"
 
-#: src/ui/info.rs:2200 src/ui/new_group.rs:381
+#: src/ui/info.rs:2200 src/ui/new_group.rs:654
 msgid "Remove photo"
 msgstr "移除头像"
 
@@ -4060,41 +4303,77 @@ msgstr "最大化"
 msgid "Restore"
 msgstr "还原"
 
-#: src/ui/new_group.rs:111
-msgctxt "add group members"
-msgid "Add"
-msgstr "添加"
-
-#: src/ui/new_group.rs:113
+#: src/ui/new_group.rs:123
 msgid "Next"
 msgstr "下一步"
 
-#: src/ui/new_group.rs:115
+#: src/ui/new_group.rs:124
 msgid "Choose at least one person"
 msgstr "请至少选择一个人"
 
-#: src/ui/new_group.rs:151
+#: src/ui/new_group.rs:156
 msgid "Add group members"
 msgstr "添加群组成员"
 
-#: src/ui/new_group.rs:218
+#: src/ui/new_group.rs:228
 #, rust-format
 msgid "Remove {name}"
 msgstr "移除 {name}"
 
-#: src/ui/new_group.rs:330
+#: src/ui/new_group.rs:348
+msgid "Add and share"
+msgstr "添加并分享"
+
+#: src/ui/new_group.rs:350
+msgid "Add without sharing"
+msgstr "添加但不分享"
+
+#: src/ui/new_group.rs:356
+msgid "Adding and sharing recent messages…"
+msgstr "正在添加并分享最近的消息…"
+
+#: src/ui/new_group.rs:358
+msgid "Adding…"
+msgstr "正在添加…"
+
+#: src/ui/new_group.rs:399
+msgid ""
+"Recent text messages can be shared with the people you add. Choose who "
+"receives them. Nothing is shared with anyone left unticked."
+msgstr ""
+"最近的消息文本可以分享给你添加的人。选择谁接收。未勾选的人不会收到任何内容。"
+
+#: src/ui/new_group.rs:406
+msgid ""
+"Disappearing messages are on in this group, so recent messages will not be "
+"shared."
+msgstr "此群组已开启限时消息，因此不会分享最近的消息。"
+
+#: src/ui/new_group.rs:530
+msgid "Nobody was added."
+msgstr "未添加任何人。"
+
+#: src/ui/new_group.rs:541
+msgid "Sharing recent messages…"
+msgstr "正在分享最近的消息…"
+
+#: src/ui/new_group.rs:562
+msgid "Done"
+msgstr "完成"
+
+#: src/ui/new_group.rs:601
 msgid "Creating the group…"
 msgstr "正在创建群组…"
 
-#: src/ui/new_group.rs:379
+#: src/ui/new_group.rs:652
 msgid "Add group photo"
 msgstr "添加群组头像"
 
-#: src/ui/new_group.rs:410
+#: src/ui/new_group.rs:683
 msgid "Group name (required)"
 msgstr "群组名称（必填）"
 
-#: src/ui/new_group.rs:506
+#: src/ui/new_group.rs:779
 #, rust-format
 msgid "{count} member besides you"
 msgid_plural "{count} members besides you"
@@ -4132,73 +4411,175 @@ msgstr "向群组添加成员。"
 msgid "When turned on, admins must approve anyone who wants to join."
 msgstr "开启后，管理员必须批准所有想加入的人。"
 
-#: src/group_admin.rs:216
+#: src/group_admin.rs:239
 msgid "Connect to WhatsApp to change the group."
 msgstr "连接 WhatsApp 后才能更改群组。"
 
-#: src/group_admin.rs:217
+#: src/group_admin.rs:240
 msgid "WhatsApp did not answer in time. Try again."
 msgstr "WhatsApp 未及时响应，请重试。"
 
-#: src/group_admin.rs:218
+#: src/group_admin.rs:241
 msgid "Only group admins can do that."
 msgstr "只有群组管理员可以执行此操作。"
 
-#: src/group_admin.rs:219
+#: src/group_admin.rs:242
 msgid "Too many changes at once. Try again later."
 msgstr "一次更改过多，请稍后再试。"
 
-#: src/group_admin.rs:220
+#: src/group_admin.rs:245 src/group_admin.rs:356
+msgid "Another change to this group is still running. Try again."
+msgstr "此群组的另一项更改仍在进行中。请重试。"
+
+#: src/group_admin.rs:247
 msgid "Could not change the group. Try again."
 msgstr "无法更改群组，请重试。"
 
-#: src/group_admin.rs:228
+#: src/group_admin.rs:255
 msgid "Connect to WhatsApp to see the invite link."
 msgstr "连接 WhatsApp 后才能查看邀请链接。"
 
-#: src/group_admin.rs:229
+#: src/group_admin.rs:256
 msgid "Only group admins can see the invite link."
 msgstr "只有群组管理员可以查看邀请链接。"
 
-#: src/group_admin.rs:230
+#: src/group_admin.rs:257
 msgid "Could not get the invite link."
 msgstr "无法获取邀请链接。"
 
-#: src/group_admin.rs:291
+#: src/group_admin.rs:360
+msgid "Connect to WhatsApp to share recent messages again."
+msgstr "连接到 WhatsApp 以再次分享最近的消息。"
+
+#: src/group_admin.rs:364
+msgid ""
+"WhatsApp did not answer in time, so the recent messages were not shared."
+msgstr "WhatsApp 未及时回复，因此未分享最近的消息。"
+
+#: src/group_admin.rs:368
+msgid ""
+"WhatsApp asked to slow down. Try sharing the recent messages again later."
+msgstr "WhatsApp 要求放慢速度。请稍后重试分享最近的消息。"
+
+#: src/group_admin.rs:370
+msgid "The recent messages could not be sent. Try again."
+msgstr "无法发送最近的消息。请重试。"
+
+#: src/group_admin.rs:373
+msgid ""
+"WhatsApp did not confirm whether the recent messages were shared. Try again."
+msgstr "WhatsApp 未确认最近的消息是否已分享。请重试。"
+
+#: src/group_admin.rs:377
+msgid ""
+"Recent messages were shared, but the group notice could not be posted. Try "
+"again."
+msgstr "最近的消息已分享，但无法发布群组通知。请重试。"
+
+#: src/group_admin.rs:381
+msgid ""
+"Recent messages were shared, but WhatsApp did not confirm the group notice. "
+"Try again."
+msgstr "最近的消息已分享，但 WhatsApp 未确认群组通知。请重试。"
+
+#: src/group_admin.rs:385
+msgid ""
+"Recent messages were shared, but WhatsApp asked to slow down before the "
+"group notice. Try again later."
+msgstr "最近的消息已分享，但 WhatsApp 在群组通知前要求放慢速度。请稍后重试。"
+
+#: src/group_admin.rs:389
+msgid ""
+"Recent messages were shared, but WhatsApp did not accept the group notice."
+msgstr "最近的消息已分享，但 WhatsApp 未接受群组通知。"
+
+#: src/group_admin.rs:393
+msgid "Recent messages were shared, but the group notice could not be posted."
+msgstr "最近的消息已分享，但无法发布群组通知。"
+
+#: src/group_admin.rs:395
+msgid "WhatsApp did not accept the recent messages."
+msgstr "WhatsApp 未接受最近的消息。"
+
+#: src/group_admin.rs:398
+msgid "WhatsApp could not prepare the recent messages to share."
+msgstr "WhatsApp 无法准备要分享的最近消息。"
+
+#: src/group_admin.rs:402
+msgid ""
+"This result is too old to try again. Choose Add members to share recent "
+"messages with new people."
+msgstr "此结果已过期，无法重试。选择“添加成员”以向新成员分享最近的消息。"
+
+#: src/group_admin.rs:415
+msgid "Disappearing messages are on, so recent messages were not shared."
+msgstr "限时消息已开启，因此未分享最近的消息。"
+
+#: src/group_admin.rs:418
+msgid "No recent messages could be shared."
+msgstr "没有可分享的最近消息。"
+
+#: src/group_admin.rs:421
+msgid "Recent messages were not shared with anyone who joined."
+msgstr "最近的消息未分享给任何加入的成员。"
+
+#: src/group_admin.rs:426
+msgid "WhatsApp does not allow sharing recent messages in this group."
+msgstr "WhatsApp 不允许在此群组中分享最近的消息。"
+
+#: src/group_admin.rs:430
+msgid "This kind of group cannot receive recent messages."
+msgstr "此类群组无法接收最近的消息。"
+
+#: src/group_admin.rs:434
+msgid "WhatsApp could not check whether recent messages can be shared."
+msgstr "WhatsApp 无法检查最近的消息是否可以分享。"
+
+#: src/group_admin.rs:439
+msgid "Sharing recent messages is turned off for this account."
+msgstr "此账户已关闭最近消息分享。"
+
+#: src/group_admin.rs:467
+#, rust-format
+msgid "{count} recent message shared"
+msgid_plural "{count} recent messages shared"
+msgstr[0] "已分享 {count} 条最近的消息"
+
+#: src/group_admin.rs:554
 #, rust-format
 msgid ""
 "{names} could not be added to the group. Their privacy settings may not "
 "allow it. You can send them the invite link."
 msgstr ""
-"无法将 {names} 添加到群组，对方的隐私设置可能不允许。"
-"你可以向对方发送邀请链接。"
+"无法将 {names} 添加到群组，对方的隐私设置可能不允许。你可以向对方发送邀请链"
+"接。"
 
-#: src/group_admin.rs:295
+#: src/group_admin.rs:558
 #, rust-format
 msgid "{names} left the group recently and cannot be added back yet."
 msgstr "{names} 最近退出了群组，暂时无法重新添加。"
 
-#: src/group_admin.rs:297
+#: src/group_admin.rs:560
 #, rust-format
 msgid "The group is full. {names} could not be added."
 msgstr "群组已满，无法添加 {names}。"
 
-#: src/group_admin.rs:298
+#: src/group_admin.rs:561
 #, rust-format
 msgid "{names} could not be added to the group."
 msgstr "无法将 {names} 添加到群组。"
 
-#: src/group_admin.rs:308
+#: src/group_admin.rs:571
 #, rust-format
 msgid "{name} is now a group admin."
 msgstr "{name} 现在是群组管理员。"
 
-#: src/group_admin.rs:309
+#: src/group_admin.rs:572
 #, rust-format
 msgid "{name} is no longer a group admin."
 msgstr "{name} 不再是群组管理员。"
 
-#: src/group_admin.rs:310
+#: src/group_admin.rs:573
 #, rust-format
 msgid "{name} was removed from the group."
 msgstr "{name} 已被移出群组。"
@@ -4240,67 +4621,75 @@ msgstr "正在发送…"
 msgid "Send poll"
 msgstr "发送投票"
 
-#: src/ui/polls.rs:216
+#: src/ui/polls.rs:217
 msgid "Select one answer"
 msgstr "选择一项答案"
 
-#: src/ui/polls.rs:218
+#: src/ui/polls.rs:219
 msgid "Select answers"
 msgstr "选择答案"
 
-#: src/ui/polls.rs:320
+#: src/ui/polls.rs:327 src/ui/polls.rs:548
+msgid "This poll is closed"
+msgstr "此投票已关闭"
+
+#: src/ui/polls.rs:329 src/ui/polls.rs:334
 msgid "Sending vote…"
 msgstr "正在发送投票…"
 
-#: src/ui/polls.rs:324
+#: src/ui/polls.rs:338
 msgid "Waiting for your phone · earlier votes may be missing"
 msgstr "正在等待手机 · 较早的投票可能缺失"
 
-#: src/ui/polls.rs:327
+#: src/ui/polls.rs:341
 msgid "Loading earlier votes from your phone…"
 msgstr "正在从手机加载较早的投票…"
 
-#: src/ui/polls.rs:329
+#: src/ui/polls.rs:343
 msgid "Earlier votes have not been loaded yet"
 msgstr "较早的投票尚未加载"
 
-#: src/ui/polls.rs:331
+#: src/ui/polls.rs:345
 #, rust-format
 msgid "{} voter"
 msgid_plural "{} voters"
 msgstr[0] "{} 位投票者"
 
-#: src/ui/polls.rs:350
-msgid "Voting key unavailable · use your phone"
-msgstr "投票密钥不可用 · 请使用手机"
+#: src/ui/polls.rs:364 src/ui/polls.rs:555
+msgid "Votes are counted by WhatsApp"
+msgstr "由 WhatsApp 计票"
 
-#: src/ui/polls.rs:357
+#: src/ui/polls.rs:379 src/ui/polls.rs:395
 msgid "Reconnect to vote"
 msgstr "重新连接后投票"
 
-#: src/ui/polls.rs:400 src/ui/polls.rs:429
+#: src/ui/polls.rs:388
+msgid "Voting key unavailable · use your phone"
+msgstr "投票密钥不可用 · 请使用手机"
+
+#: src/ui/polls.rs:439 src/ui/polls.rs:468
 msgid "Show votes"
 msgstr "显示投票"
 
-#: src/ui/polls.rs:456
+#: src/ui/polls.rs:495
 msgid "Poll results"
 msgstr "投票结果"
 
-#: src/ui/polls.rs:483
+#: src/ui/polls.rs:522
 msgid "This poll is no longer available."
 msgstr "此投票已不可用。"
 
-#: src/ui/polls.rs:504
+#: src/ui/polls.rs:564
 msgid "Earlier votes may still be missing. Results update as they arrive."
 msgstr "较早的投票可能仍然缺失。结果会随投票到达而更新。"
 
-#: src/ui/polls.rs:536
+#: src/ui/polls.rs:596 src/ui/polls.rs:666
 #, rust-format
 msgid "{} vote"
 msgid_plural "{} votes"
 msgstr[0] "{} 票"
 
-#: src/ui/polls.rs:580
+#: src/ui/polls.rs:648
 msgid "Participant details are not available yet"
 msgstr "参与者详情尚不可用"
 
@@ -4338,8 +4727,7 @@ msgid ""
 "Finish any unsent messages or recordings before restarting. ZapWell will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
-"重启前请完成任何未发送的消息或录音。"
-"ZapWell 会短暂断开，然后自动重新连接。"
+"重启前请完成任何未发送的消息或录音。ZapWell 会短暂断开，然后自动重新连接。"
 
 #: src/ui/update.rs:121
 msgid "Restart to update"
@@ -4455,6 +4843,10 @@ msgstr "已播放"
 #: src/a11y.rs:362
 msgid "not sent"
 msgstr "未发送"
+
+#~ msgctxt "add group members"
+#~ msgid "Add"
+#~ msgstr "添加"
 
 #~ msgid "Could not delete the removed account's files"
 #~ msgstr "无法删除已移除账号的文件"
