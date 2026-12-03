@@ -8,6 +8,8 @@ use egui::{Context, FocusDirection, Id, Response};
 pub enum Stop {
     Composer,
     ViewOnce,
+    /// The clock beside Send, for choosing when the composer goes out.
+    Schedule,
     Send,
     Attach,
     Emoji,

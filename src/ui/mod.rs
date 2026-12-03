@@ -28,6 +28,7 @@ pub mod pane;
 pub mod picker;
 pub mod polls;
 pub mod rail;
+pub mod schedule;
 pub mod settings;
 pub mod update;
 mod voice_bar;

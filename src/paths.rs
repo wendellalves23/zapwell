@@ -427,6 +427,33 @@ impl AccountDirs {
         self.state.join("stickers")
     }
 
+    /// Copies of attachments waiting for a scheduled send. They are message
+    /// content, so they sit beside saved stickers in the state directory.
+    pub fn scheduled_dir(&self) -> PathBuf {
+        self.state.join("scheduled")
+    }
+
+    /// One scheduled item's folder, which holds its attachments, or `None`
+    /// when `name` is not exactly `<16 hex>-<1..3 digits>`. The check is
+    /// strict so a stored name can never climb out of [`Self::scheduled_dir`].
+    pub fn scheduled_item_dir(&self, name: &str) -> Option<PathBuf> {
+        let bytes = name.as_bytes();
+        if !(18..=20).contains(&bytes.len()) || bytes[16] != b'-' {
+            return None;
+        }
+        if !bytes[..16]
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+        {
+            return None;
+        }
+        let position = &bytes[17..];
+        if position.is_empty() || !position.iter().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        Some(self.scheduled_dir().join(name))
+    }
+
     /// ZapWell's copy of the chosen chat wallpaper image for this account.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))
@@ -659,6 +686,37 @@ mod tests {
                 std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
                 0o600
             );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scheduled_item_folders_stay_inside_the_account() {
+        let root = root("scheduled-paths");
+        let dirs = AppDirs::under(&root).as_account();
+        assert_eq!(dirs.scheduled_dir(), root.join("state/scheduled"));
+        for name in ["0123456789abcdef-0", "0123456789abcdef-999"] {
+            assert_eq!(
+                dirs.scheduled_item_dir(name),
+                Some(dirs.scheduled_dir().join(name)),
+                "{name}"
+            );
+        }
+        for name in [
+            "",
+            "0123456789abcde-0",
+            "0123456789abcdef",
+            "0123456789abcdef-",
+            "0123456789abcdef-0000",
+            "0123456789ABCDEF-0",
+            "0123456789abcdeg-0",
+            "0123456789abcdef-1a",
+            "0123456789abcdef-1/../x",
+            "../0123456789abcdef-1",
+            "0123456789abcdef-1/",
+            "-0",
+        ] {
+            assert_eq!(dirs.scheduled_item_dir(name), None, "{name}");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

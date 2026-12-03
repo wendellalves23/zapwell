@@ -14,7 +14,8 @@ use crate::calls::{CallPhase, CallUpdate};
 use crate::model::CallDirection;
 use crate::model::{
     Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LinkPreview, Media,
-    MediaTab, MentionRef, Message, Page, Quoted, Reaction,
+    MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft, ScheduledAttachment,
+    ScheduledError, ScheduledMessage, ScheduledStatus,
 };
 use crate::settings::ThemeChoice;
 
@@ -1222,6 +1223,79 @@ fn animated_sticker_sample(app: &mut App) {
         .filter_map(make)
         .collect();
     app.stickers = animated.into_iter().chain(app.stickers.clone()).collect();
+}
+
+/// A few scheduled rows for the queue's layout: a two-part submission still
+/// waiting, and one that failed after its quote went away.
+fn scheduled_sample(chat: &str) -> Vec<ScheduledMessage> {
+    let now = crate::util::now();
+    let later = now + 3 * 60 * 60;
+    let failed_at = now - 60;
+    let row = |id: i64,
+               batch: &str,
+               position: u32,
+               due_at: i64,
+               status: ScheduledStatus,
+               body: Option<&str>,
+               attachments: Vec<ScheduledAttachment>,
+               error: Option<ScheduledError>| ScheduledMessage {
+        id,
+        batch: batch.into(),
+        position,
+        chat: chat.into(),
+        created_at: now,
+        due_at,
+        status,
+        body: body.map(str::to_owned),
+        display: body.map(str::to_owned),
+        mentions: Vec::new(),
+        quoting: None,
+        view_once: false,
+        attachments,
+        error,
+        attempts: 0,
+        next_attempt_at: 0,
+        dir: None,
+    };
+    vec![
+        row(
+            1,
+            "demo-scheduled-a",
+            0,
+            later,
+            ScheduledStatus::Queued,
+            Some("Dinner on Sunday at 13:00?"),
+            Vec::new(),
+            None,
+        ),
+        row(
+            2,
+            "demo-scheduled-a",
+            1,
+            later,
+            ScheduledStatus::Queued,
+            None,
+            vec![ScheduledAttachment {
+                slot: 0,
+                file: "photo.jpg".into(),
+                name: "Family photo.jpg".into(),
+                documents: false,
+                width: Some(900),
+                height: Some(1200),
+            }],
+            None,
+        ),
+        row(
+            3,
+            "demo-scheduled-b",
+            0,
+            failed_at,
+            ScheduledStatus::Failed,
+            Some("Here are the notes from the meeting."),
+            Vec::new(),
+            Some(ScheduledError::QuoteUnavailable),
+        ),
+    ]
 }
 
 /// Applies the UI state selected by `--demo-page`.
@@ -3427,6 +3501,36 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     options: vec!["Yes".into(), "Only if it’s Neapolitan".into(), "No".into()],
                     multiple: false,
                 };
+            }
+            // A draft and an attachment ready to be scheduled.
+            "schedule" => {
+                let chat = app
+                    .open_chat
+                    .clone()
+                    .unwrap_or_else(|| SAMPLES[0].id.to_owned());
+                app.open_chat = Some(chat.clone());
+                app.composer = "Dinner on Sunday at 13:00?".into();
+                app.stage(crate::app::Pending::File("Itinerary.pdf".into()));
+                let due = crate::util::next_schedule_slot(crate::util::now(), 15 * 60, 5 * 60);
+                if let Some(when) = crate::util::local_datetime(due) {
+                    app.account_mut().schedule_draft = Some(ScheduleDraft {
+                        chat: chat.clone(),
+                        date: when.date(),
+                        hour: when.hour(),
+                        minute: when.minute(),
+                    });
+                }
+                app.dialog = Some(Dialog::ScheduleMessage(chat));
+            }
+            // The queue, with a failed submission among the waiting ones.
+            "scheduled" => {
+                let chat = app
+                    .open_chat
+                    .clone()
+                    .unwrap_or_else(|| SAMPLES[0].id.to_owned());
+                app.open_chat = Some(chat.clone());
+                app.account_mut().scheduled = scheduled_sample(&chat);
+                app.dialog = Some(Dialog::ScheduledQueue(chat));
             }
             // The location dialog, with a spot pasted in.
             "location" => {
@@ -10290,6 +10394,8 @@ mod tests {
             "settings,omarchy-light",
             "poll",
             "poll-create",
+            "schedule",
+            "scheduled",
             "theme=Catppuccin.json",
             "theme=Catppuccin Latte.json",
             "theme=Nord.json",
@@ -23875,6 +23981,144 @@ mod tests {
         }
     }
 
+    /// The clock beside Send opens the schedule dialog, and only a draft that
+    /// could be scheduled shows it.
+    #[test]
+    fn the_composers_clock_opens_the_schedule_dialog() {
+        use crate::ui::focus::{Stop, control};
+        let mut app = app();
+        app.backend.record_demo_commands();
+        app.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let clock = control(&ctx, Stop::Schedule).expect("the clock is beside Send");
+        let rect = ctx.read_response(clock).unwrap().rect;
+        let press = |pressed| egui::Event::PointerButton {
+            pos: rect.center(),
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(rect.center()), press(true)],
+        );
+        frame_with(&mut app, &ctx, vec![press(false)]);
+        render(&mut app, &ctx);
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::ScheduleMessage(ref chat)) if chat == SAMPLES[0].id
+        ));
+        assert!(app.account().schedule_draft.is_some());
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::LoadScheduled)),
+            "opening the dialog reads the queue"
+        );
+
+        let mut empty = crate::demo::tests::app();
+        empty.composer.clear();
+        let ctx = egui::Context::default();
+        empty.attach(&ctx);
+        render(&mut empty, &ctx);
+        assert!(
+            control(&ctx, Stop::Schedule).is_none(),
+            "an empty composer has nothing to schedule"
+        );
+    }
+
+    /// A short Send click sends, while holding it half a second opens the
+    /// schedule dialog and releasing does not also send.
+    #[test]
+    fn holding_send_schedules_and_releasing_it_does_not_send() {
+        use crate::ui::focus::{Stop, control};
+        let run = |app: &mut App, ctx: &egui::Context, time: f64, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        // A short click still sends at once.
+        let mut clicked = app();
+        clicked.backend.record_demo_commands();
+        clicked.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        clicked.attach(&ctx);
+        run(&mut clicked, &ctx, 0.9, Vec::new());
+        let send = control(&ctx, Stop::Send).expect("Send is drawn");
+        let pos = ctx.read_response(send).unwrap().rect.center();
+        run(
+            &mut clicked,
+            &ctx,
+            1.0,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        run(&mut clicked, &ctx, 1.0, vec![pointer(pos, true)]);
+        run(&mut clicked, &ctx, 1.1, vec![pointer(pos, false)]);
+        assert!(clicked.dialog.is_none());
+        assert!(
+            clicked
+                .backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    crate::backend::Command::SendText { text, .. } if text == "A synthetic draft"
+                )),
+            "a click sends"
+        );
+
+        // A hold opens the dialog and the release must not send.
+        let mut held = app();
+        held.backend.record_demo_commands();
+        held.composer = "A synthetic draft".into();
+        let ctx = egui::Context::default();
+        held.attach(&ctx);
+        run(&mut held, &ctx, 0.9, Vec::new());
+        let send = control(&ctx, Stop::Send).expect("Send is drawn");
+        let pos = ctx.read_response(send).unwrap().rect.center();
+        run(&mut held, &ctx, 1.0, vec![egui::Event::PointerMoved(pos)]);
+        run(&mut held, &ctx, 1.0, vec![pointer(pos, true)]);
+        run(&mut held, &ctx, 1.6, Vec::new());
+        assert!(matches!(held.dialog, Some(Dialog::ScheduleMessage(_))));
+        run(&mut held, &ctx, 1.61, vec![pointer(pos, false)]);
+        let commands = held.backend.take_demo_commands();
+        assert!(
+            !commands.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::SendText { .. }
+                    | crate::backend::Command::SendFiles { .. }
+                    | crate::backend::Command::SendImage { .. }
+            )),
+            "the hold's release does not also send: {commands:?}"
+        );
+        assert_eq!(held.composer, "A synthetic draft");
+    }
+
     /// A keystroke that wraps the draft onto another line, or joins it back,
     /// shows the grown field in that same frame: sizing it from the frame
     /// before made the field and its text jump while typing.
@@ -24240,30 +24484,36 @@ mod tests {
             }
             // The same on macOS: the rail carries Settings there too, beside
             // the app menu.
-            let expected = vec![
-                Stop::Composer,
-                Stop::Send,
-                Stop::Attach,
-                Stop::Emoji,
-                Stop::ChatSearch,
-                Stop::Messages,
-                Stop::Chats,
-                Stop::Calls,
-                Stop::Starred,
-                Stop::Archived,
-                Stop::Locked,
-                Stop::Settings,
-                Stop::Profile,
-                Stop::NewChat,
-                Stop::Sidebar,
-                Stop::Search,
-                Stop::All,
-                Stop::Unread,
-                Stop::Private,
-                Stop::Favorites,
-                Stop::Groups,
-                Stop::Channels,
-            ];
+            let expected = {
+                let mut expected = vec![Stop::Composer];
+                if ready {
+                    expected.push(Stop::Schedule);
+                }
+                expected.extend([
+                    Stop::Send,
+                    Stop::Attach,
+                    Stop::Emoji,
+                    Stop::ChatSearch,
+                    Stop::Messages,
+                    Stop::Chats,
+                    Stop::Calls,
+                    Stop::Starred,
+                    Stop::Archived,
+                    Stop::Locked,
+                    Stop::Settings,
+                    Stop::Profile,
+                    Stop::NewChat,
+                    Stop::Sidebar,
+                    Stop::Search,
+                    Stop::All,
+                    Stop::Unread,
+                    Stop::Private,
+                    Stop::Favorites,
+                    Stop::Groups,
+                    Stop::Channels,
+                ]);
+                expected
+            };
             assert_eq!(
                 crate::ui::focus::stops(&ctx)
                     .iter()
@@ -24408,6 +24658,8 @@ mod tests {
             "new-group",
             "new-group-name",
             "location",
+            "schedule",
+            "scheduled",
         ] {
             let mut app = app();
             apply_flags(&mut app, Some(page));
@@ -26947,6 +27199,35 @@ mod call_surface_tests {
         assert!(
             shown.contains(&"Voice call".to_owned()),
             "a person's chat still calls: {shown:?}"
+        );
+    }
+
+    /// The header's More menu offers the chat's scheduled messages, and a
+    /// read-only channel cannot schedule.
+    #[test]
+    fn the_chat_header_menu_offers_scheduled_messages() {
+        let mut app = app();
+        apply_flags(&mut app, Some("chat-header-menu"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        let shown = labels(&mut app, &ctx);
+        assert!(
+            shown.contains(&"Scheduled messages".to_owned()),
+            "the chat header's menu offers the queue: {shown:?}"
+        );
+
+        let channel = SAMPLES
+            .iter()
+            .find(|sample| sample.id.ends_with("@newsletter"))
+            .expect("channel sample")
+            .id;
+        app.open_chat = Some(channel.into());
+        app.open_header_menu = Some(channel.into());
+        let shown = labels(&mut app, &ctx);
+        assert!(
+            !shown.contains(&"Scheduled messages".to_owned()),
+            "a read-only channel has nothing to schedule: {shown:?}"
         );
     }
 

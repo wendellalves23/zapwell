@@ -531,6 +531,86 @@ pub fn now() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// The soonest and latest a scheduled message may be set for, from now.
+pub const SCHEDULE_MIN_LEAD: i64 = 10 * 60;
+pub const SCHEDULE_MAX_LEAD: i64 = 14 * 24 * 60 * 60;
+
+/// A Unix timestamp as local date and time.
+pub fn local_datetime(unix_seconds: i64) -> Option<ZonedDateTime> {
+    zoned(unix_seconds)
+}
+
+/// The Unix timestamp of a local date and time. A time the clock skips, as
+/// daylight saving begins, has no instant and answers `None`.
+pub fn schedule_timestamp(date: Date, hour: i8, minute: i8) -> Option<i64> {
+    let datetime = date.to_datetime(jiff::civil::Time::new(hour, minute, 0, 0).ok()?);
+    let zone = zone();
+    let ambiguous = zone.to_ambiguous_zoned_datetime(datetime);
+    if matches!(ambiguous.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+        return None;
+    }
+    Some(ambiguous.compatible().ok()?.timestamp().as_second())
+}
+
+/// A local calendar date `days` later, or `None` past the representable end.
+pub fn add_days(date: Date, days: i64) -> Option<Date> {
+    date.checked_add(jiff::Span::new().days(days)).ok()
+}
+
+/// The next `step`-second boundary at or after `lead` seconds from `now`.
+pub fn next_schedule_slot(now: i64, lead: i64, step: i64) -> i64 {
+    if step <= 0 {
+        return now.saturating_add(lead);
+    }
+    let target = now.saturating_add(lead);
+    let remainder = target.rem_euclid(step);
+    if remainder == 0 {
+        target
+    } else {
+        target.saturating_add(step - remainder)
+    }
+}
+
+/// An hour and minute as the system's clock shows it, such as "14:05" or
+/// "2:05 PM".
+pub fn clock_time(hour: i8, minute: i8) -> String {
+    time_of_day(hour, minute, twelve_hour_clock())
+}
+
+/// A scheduled date for a chooser: Today, Tomorrow, or its short date.
+pub fn schedule_date_label(locale: Locale, date: Date) -> String {
+    let days = date
+        .since(today())
+        .map(|span| span.get_days())
+        .unwrap_or(i32::MAX);
+    match days {
+        0 => crate::i18n::gettext(locale, "Today").into_owned(),
+        1 => crate::i18n::gettext(locale, "Tomorrow").into_owned(),
+        _ => short_date(locale, date),
+    }
+}
+
+/// A scheduled timestamp as the dialog and queue say it: "Today at 09:00",
+/// "Tomorrow at 14:05", or "23 Sep 2026 at 09:00".
+pub fn schedule_stamp(locale: Locale, unix_seconds: i64) -> String {
+    let Some(when) = zoned(unix_seconds) else {
+        return String::new();
+    };
+    let time = hour_minute(&when);
+    let days = when
+        .date()
+        .since(today())
+        .map(|span| span.get_days())
+        .unwrap_or(i32::MAX);
+    match days {
+        0 => crate::i18n::gettext(locale, "Today at {time}").replace("{time}", &time),
+        1 => crate::i18n::gettext(locale, "Tomorrow at {time}").replace("{time}", &time),
+        _ => crate::i18n::gettext(locale, "{date} at {time}")
+            .replace("{date}", &short_date(locale, when.date()))
+            .replace("{time}", &time),
+    }
+}
+
 /// A clock for tests whose layout depends on the time: the current time, the
 /// time zone, and the clock format, fixed for the calling thread until the
 /// returned guard drops. Otherwise a sample built relative to now gains a day
@@ -1329,6 +1409,95 @@ mod tests {
             ),
             "14 Nov 2023"
         );
+    }
+
+    #[test]
+    fn scheduled_times_round_forward_and_respect_their_window() {
+        assert_eq!(SCHEDULE_MIN_LEAD, 600);
+        assert_eq!(SCHEDULE_MAX_LEAD, 14 * 86400);
+        // The lead lands at 1_600, which is not on a five-minute boundary.
+        assert_eq!(next_schedule_slot(1_000, 600, 300), 1_800);
+        assert_eq!(next_schedule_slot(1_200, 600, 300), 1_800);
+        assert_eq!(next_schedule_slot(1_500, 600, 300), 2_100);
+        assert_eq!(next_schedule_slot(1_800, 600, 300), 2_400);
+        assert_eq!(next_schedule_slot(10, 0, 300), 300);
+        assert_eq!(next_schedule_slot(10, 10, 0), 20);
+        let date = jiff::civil::date(2026, 11, 26);
+        assert_eq!(add_days(date, 1), Some(jiff::civil::date(2026, 11, 27)));
+        assert_eq!(add_days(date, 14), Some(jiff::civil::date(2026, 12, 10)));
+    }
+
+    #[test]
+    fn scheduled_stamps_say_today_tomorrow_and_the_date() {
+        // Tuesday 14 November 2023, 22:13 UTC.
+        let now = 1_700_000_000;
+        let _clock = fixed_clock::set(fixed_clock::Clock {
+            now,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let date = jiff::civil::date(2023, 11, 14);
+        assert_eq!(schedule_date_label(Locale::English, date), "Today");
+        assert_eq!(
+            schedule_date_label(Locale::English, date.tomorrow().unwrap()),
+            "Tomorrow"
+        );
+        assert_eq!(
+            schedule_date_label(Locale::English, jiff::civil::date(2023, 11, 17)),
+            "17 Nov 2023"
+        );
+        assert_eq!(schedule_stamp(Locale::English, now), "Today at 22:13");
+        assert_eq!(
+            schedule_stamp(Locale::English, now + 86_400),
+            "Tomorrow at 22:13"
+        );
+        assert_eq!(
+            schedule_stamp(Locale::English, now + 3 * 86_400),
+            "17 Nov 2023 at 22:13"
+        );
+        assert_eq!(clock_time(9, 5), "09:05");
+        for locale in Locale::ALL {
+            let stamp = schedule_stamp(locale, now + 3 * 86_400);
+            assert!(!stamp.contains('{'), "{locale:?}: {stamp}");
+        }
+    }
+
+    #[test]
+    fn scheduled_times_use_the_twelve_hour_clock_when_the_system_does() {
+        let _clock = fixed_clock::set(fixed_clock::Clock {
+            now: 1_700_000_000,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: true,
+        });
+        assert_eq!(clock_time(14, 5), "2:05 PM");
+        assert_eq!(clock_time(0, 0), "12:00 AM");
+        assert_eq!(clock_time(12, 30), "12:30 PM");
+        assert_eq!(
+            schedule_stamp(Locale::English, 1_700_000_000),
+            "Today at 10:13 PM"
+        );
+    }
+
+    #[test]
+    fn a_skipped_daylight_saving_time_has_no_scheduled_instant() {
+        let zone = jiff::tz::TimeZone::get("America/New_York").expect("tzdb");
+        let now = jiff::civil::date(2026, 3, 8)
+            .to_zoned_datetime(zone.clone())
+            .expect("date")
+            .timestamp()
+            .as_second();
+        let _clock = fixed_clock::set(fixed_clock::Clock {
+            now,
+            zone,
+            twelve_hour: false,
+        });
+        // Clocks jump from 02:00 to 03:00 that morning.
+        assert_eq!(
+            schedule_timestamp(jiff::civil::date(2026, 3, 8), 2, 30),
+            None
+        );
+        assert!(schedule_timestamp(jiff::civil::date(2026, 3, 8), 3, 30).is_some());
+        assert!(schedule_timestamp(jiff::civil::date(2026, 3, 8), 1, 30).is_some());
     }
 
     /// Last seen reads as on the phone: the time today and yesterday, the

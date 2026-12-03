@@ -96,6 +96,187 @@ impl std::ops::Deref for ReplyTarget {
     }
 }
 
+/// Where one scheduled send stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScheduledStatus {
+    /// Waiting for its due time.
+    Queued,
+    /// Taken by the worker and being dispatched.
+    Sending,
+    /// It did not go out and will not be retried.
+    Failed,
+}
+
+/// Why a scheduled send stopped without going out. Stable names are kept in
+/// the archive; the interface localizes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduledError {
+    /// The message it replied to can no longer be quoted.
+    QuoteUnavailable,
+    /// The chat could not accept it, or the archive could not be read.
+    Unavailable,
+    /// Only admins may post in the group.
+    ReadOnly,
+    /// This account left the group.
+    Left,
+    /// The recipient is blocked.
+    Blocked,
+    /// A staged attachment disappeared before its send.
+    MissingFile,
+    /// An attachment could not be uploaded or sent.
+    UploadFailed,
+    /// A view-once send must be one photo.
+    UnsupportedViewOnce,
+    /// ZapWell stopped while the send was going out.
+    Interrupted,
+}
+
+impl ScheduledError {
+    /// The stable name stored in the archive.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::QuoteUnavailable => "quote_unavailable",
+            Self::Unavailable => "unavailable",
+            Self::ReadOnly => "read_only",
+            Self::Left => "left",
+            Self::Blocked => "blocked",
+            Self::MissingFile => "missing_file",
+            Self::UploadFailed => "upload_failed",
+            Self::UnsupportedViewOnce => "unsupported_view_once",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    /// Reads a stored name; unknown values from a later build map to
+    /// [`Self::Unavailable`] rather than hiding the failure.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "quote_unavailable" => Self::QuoteUnavailable,
+            "read_only" => Self::ReadOnly,
+            "left" => Self::Left,
+            "blocked" => Self::Blocked,
+            "missing_file" => Self::MissingFile,
+            "upload_failed" => Self::UploadFailed,
+            "unsupported_view_once" => Self::UnsupportedViewOnce,
+            "interrupted" => Self::Interrupted,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+impl ScheduledStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Sending => "sending",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Reads a stored status; an unknown value is treated as failed rather
+    /// than sent.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "queued" => Self::Queued,
+            "sending" => Self::Sending,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// One attachment already copied into the account's scheduled folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledAttachment {
+    /// The attachment's subfolder inside its item folder.
+    pub slot: u32,
+    /// The stored file name inside `slot`, without any directory part.
+    pub file: String,
+    /// The file's display name, as it was picked.
+    pub name: String,
+    /// Whether it goes as a document with its original bytes.
+    #[serde(default)]
+    pub documents: bool,
+    /// A picture's pixel size, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+/// A complete scheduled send part, as the archive stores and the interface
+/// lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduledMessage {
+    pub id: i64,
+    pub batch: String,
+    pub position: u32,
+    pub chat: ChatId,
+    pub created_at: i64,
+    pub due_at: i64,
+    pub status: ScheduledStatus,
+    /// Wire text or caption, with mention tokens.
+    pub body: Option<String>,
+    /// The text or caption as it was typed, for the queue.
+    pub display: Option<String>,
+    pub mentions: Vec<String>,
+    pub quoting: Option<ReplyTarget>,
+    pub view_once: bool,
+    pub attachments: Vec<ScheduledAttachment>,
+    pub error: Option<ScheduledError>,
+    pub attempts: u32,
+    /// When a requeued send may be tried again.
+    pub next_attempt_at: i64,
+    /// The item folder under `state/scheduled`, when it carries attachments.
+    pub dir: Option<String>,
+}
+
+/// A row about to be stored for a scheduled send.
+#[derive(Clone)]
+pub struct NewScheduled {
+    pub batch: String,
+    pub position: u32,
+    pub chat: ChatId,
+    pub created_at: i64,
+    pub due_at: i64,
+    pub body: Option<String>,
+    pub display: Option<String>,
+    pub mentions: Vec<String>,
+    pub quoting: Option<ReplyTarget>,
+    pub view_once: bool,
+    pub attachments: Vec<ScheduledAttachment>,
+    pub dir: Option<String>,
+}
+
+impl std::fmt::Debug for NewScheduled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewScheduled")
+            .field("batch", &self.batch)
+            .field("position", &self.position)
+            .field("chat", &"<redacted>")
+            .field("created_at", &self.created_at)
+            .field("due_at", &self.due_at)
+            .field("body", &self.body.as_ref().map(|_| "<redacted>"))
+            .field("display", &self.display.as_ref().map(|_| "<redacted>"))
+            .field("mentions", &self.mentions.len())
+            .field("quoting", &self.quoting.as_ref().map(|_| "<redacted>"))
+            .field("view_once", &self.view_once)
+            .field("attachments", &self.attachments)
+            .field("dir", &self.dir)
+            .finish()
+    }
+}
+
+/// The date and time chosen in the schedule dialog for one chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduleDraft {
+    pub chat: ChatId,
+    pub date: jiff::civil::Date,
+    pub hour: i8,
+    pub minute: i8,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatKind {
@@ -2646,6 +2827,10 @@ pub enum Dialog {
     CreatePoll(ChatId),
     /// Picks the spot to send, from coordinates or a map link.
     SendLocation(ChatId),
+    /// Chooses when the composer's text and attachments go out.
+    ScheduleMessage(ChatId),
+    /// Lists the scheduled messages of one chat.
+    ScheduledQueue(ChatId),
     PollResults {
         chat: ChatId,
         message: String,
@@ -3621,6 +3806,19 @@ pub enum Action {
         chat: ChatId,
         caption: String,
         mentions: Vec<crate::app::ComposerMention>,
+    },
+    /// Stores the composer's text and attachments to go out at `due_at`.
+    SchedulePending {
+        account: AccountId,
+        chat: ChatId,
+        due_at: i64,
+        text: String,
+        mentions: Vec<crate::app::ComposerMention>,
+    },
+    /// Drops one submission's scheduled parts unless one is being sent.
+    CancelScheduled {
+        account: AccountId,
+        batch: String,
     },
     /// Removes one pending attachment.
     RemovePending(usize),

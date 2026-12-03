@@ -64,6 +64,7 @@ mod new_group;
 mod poll_history;
 mod polls;
 mod prefetch;
+mod scheduled;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
@@ -1160,6 +1161,7 @@ pub async fn run(
         forward_queue: None,
     };
     worker.load_state();
+    worker.recover_scheduled();
     worker.backfill();
     worker.backfill_lottie_stickers();
     worker.backfill_extended_polls();
@@ -1279,6 +1281,7 @@ pub async fn run(
                 worker.pump_channels();
                 worker.pump_labels();
                 worker.pump_prefetch();
+                worker.pump_scheduled();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
                 worker.prune_group_history();
@@ -1687,6 +1690,13 @@ struct EditGenerations {
 struct FileSendOptions {
     documents: bool,
     view_once: bool,
+}
+
+/// A send that could not be dispatched, with what must go back to the reader
+/// when it came from the composer.
+struct RefusedSend {
+    unsent: Unsent,
+    reason: Refusal,
 }
 
 /// What a server ack settles.
@@ -3291,6 +3301,13 @@ impl Worker {
                 self.pending_older.remove(chat);
                 self.late_older.retain(|late| late.chat != chat);
                 self.prefetch.forget_chat(chat);
+                if !removed.scheduled.is_empty() {
+                    self.drop_scheduled_dirs(&removed.scheduled);
+                }
+                // A full removal takes text-only scheduled parts too, which
+                // carry no folder to report; the queue is republished either
+                // way.
+                self.emit_scheduled();
                 if delete_media {
                     self.drop_cached_media(&removed.media);
                 }
@@ -3331,6 +3348,13 @@ impl Worker {
                 self.pending_older.remove(chat);
                 self.late_older.retain(|late| late.chat != chat);
                 self.prefetch.forget_chat(chat);
+                if !removed.scheduled.is_empty() {
+                    self.drop_scheduled_dirs(&removed.scheduled);
+                }
+                // A full removal takes text-only scheduled parts too, which
+                // carry no folder to report; the queue is republished either
+                // way.
+                self.emit_scheduled();
                 if delete_media {
                     self.drop_cached_media(&removed.media);
                 }
@@ -3871,7 +3895,8 @@ impl Worker {
                     });
                     return;
                 }
-                self.send_text(chat.to_owned(), draft.draft.clone(), None, Vec::new(), None);
+                let _ =
+                    self.send_text(chat.to_owned(), draft.draft.clone(), None, Vec::new(), None);
                 self.emit(Event::AiAutoReplyDone {
                     request_id,
                     chat: chat.to_owned(),
@@ -5236,6 +5261,7 @@ impl Worker {
         // The picker may have been sent an empty Received shelf meanwhile.
         self.emit_stickers();
         self.emit_starred();
+        self.emit_scheduled();
         // Answer the reads made while content was withheld, now that the
         // chat list they belong to has been sent.
         for page in std::mem::take(&mut self.withheld_pages) {
@@ -5311,6 +5337,11 @@ impl Worker {
             // Separate events could expose either the old or the new id
             // without its lock for one frame. Apply both snapshots together.
             self.emit_chats_mapped(Some((lid_chat.clone(), chat.clone())));
+        }
+        if changed {
+            // A scheduled send filed under the privacy id belongs to the
+            // phone-number chat now.
+            self.emit_scheduled();
         }
         match self.archive.removed_message_ids(&chat) {
             Ok(ids) => {
@@ -5619,13 +5650,15 @@ impl Worker {
             {
                 continue;
             }
-            if self
-                .archive
-                .delete_chat(&chat.id)
-                .is_ok_and(|removed| removed.existed)
-            {
-                self.cancel_archive(&chat.id);
-                self.emit(Event::ChatRemoved { chat: chat.id });
+            if let Ok(removed) = self.archive.delete_chat(&chat.id) {
+                if !removed.scheduled.is_empty() {
+                    self.drop_scheduled_dirs(&removed.scheduled);
+                    self.emit_scheduled();
+                }
+                if removed.existed {
+                    self.cancel_archive(&chat.id);
+                    self.emit(Event::ChatRemoved { chat: chat.id });
+                }
             }
         }
     }
@@ -5982,6 +6015,7 @@ impl Worker {
                 self.retry_avatars();
                 self.pump_read_sync();
                 self.pump_favorite_chats();
+                self.pump_scheduled();
                 self.poll_history.reconnect(Instant::now());
                 self.resume_channel();
                 self.push_favorites();
@@ -6756,6 +6790,7 @@ impl Worker {
             self.dirs.media_cache_dir(),
             self.dirs.sticker_cache_dir(),
             self.dirs.ai_transcript_cache_dir(),
+            self.dirs.scheduled_dir(),
         ] {
             if let Err(error) = remove_directory_checked(&dir) {
                 cleanup_errors.push(error);
@@ -6764,6 +6799,7 @@ impl Worker {
         self.emit(Event::Chats(Vec::new()));
         self.emit_labels();
         self.emit(Event::Drafts(Vec::new()));
+        self.emit(Event::Scheduled(Vec::new()));
         self.emit(Event::AutoReplyRulesLoaded(Vec::new()));
         for (_, handle) in self.ai_auto_tasks.drain() {
             handle.abort();
@@ -9510,7 +9546,13 @@ impl Worker {
                 quoting,
                 mentions,
                 preview,
-            } => self.send_text(chat, text, quoting, mentions, preview),
+            } => {
+                let target = chat.clone();
+                let quote = quoting.clone();
+                if let Err(refused) = self.send_text(chat, text, quoting, mentions, preview) {
+                    self.refuse(target, quote, refused.unsent, refused.reason);
+                }
+            }
             Command::FetchLinkPreview { url } => self.fetch_link_preview(url),
             Command::SendLocation {
                 chat,
@@ -10323,7 +10365,9 @@ impl Worker {
                 mentions,
                 quoting,
             } => {
-                self.send_files(
+                let target = chat.clone();
+                let quote = quoting.clone();
+                if let Err(refused) = self.send_files(
                     chat,
                     paths,
                     FileSendOptions {
@@ -10333,7 +10377,37 @@ impl Worker {
                     caption,
                     mentions,
                     quoting,
-                );
+                    None,
+                ) {
+                    self.refuse(target, quote, refused.unsent, refused.reason);
+                }
+            }
+            Command::ScheduleMessages {
+                request,
+                chat,
+                due_at,
+                parts,
+            } => self.schedule_messages(request, chat, due_at, parts),
+            Command::LoadScheduled => self.emit_scheduled(),
+            Command::CancelScheduled { batch } => self.cancel_scheduled(batch),
+            Command::ScheduledReady {
+                session,
+                request,
+                chat,
+                due_at,
+                batch,
+                prepared,
+                original,
+            } => self.scheduled_ready(session, request, chat, due_at, batch, prepared, original),
+            Command::ScheduledFailed {
+                session,
+                request,
+                chat,
+                parts,
+                error,
+            } => self.scheduled_failed(session, request, chat, parts, error),
+            Command::ScheduledDone { session, id, error } => {
+                self.scheduled_done(session, id, error)
             }
             Command::SendImage {
                 chat,
@@ -12298,18 +12372,22 @@ impl Worker {
         quoting: Option<crate::model::ReplyTarget>,
         mentions: Vec<String>,
         preview: Option<crate::model::ComposedPreview>,
-    ) {
+    ) -> std::result::Result<(), RefusedSend> {
         let (context, shown) = match self.quote_target(&chat, quoting.as_ref()) {
             Ok(Some((context, shown))) => (Some(context), Some(shown)),
             Ok(None) => (None, None),
             Err(reason) => {
-                self.refuse(chat, quoting, Unsent::Text(text), reason);
-                return;
+                return Err(RefusedSend {
+                    unsent: Unsent::Text(text),
+                    reason,
+                });
             }
         };
         let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
-            self.refuse(chat, quoting, Unsent::Text(text), Refusal::Offline);
-            return;
+            return Err(RefusedSend {
+                unsent: Unsent::Text(text),
+                reason: Refusal::Offline,
+            });
         };
         let mut mentions = mentions;
         if self.wants_mention_all(&chat, &text) {
@@ -12351,6 +12429,7 @@ impl Worker {
             expiration,
             None,
         ));
+        Ok(())
     }
 
     /// Builds the outgoing body, its stored content and thumbnail. A preview
@@ -14255,7 +14334,10 @@ impl Worker {
         (self.send_turns.insert(chat.clone(), next), turn)
     }
 
-    /// Dispatches selected files with the first attachment carrying the caption and quote.
+    /// Sends files with the first attachment carrying the caption and quote.
+    /// A scheduled send passes its copied item's completion guard so the row
+    /// is settled only after every upload has finished.
+    #[allow(clippy::too_many_arguments)]
     fn send_files(
         &mut self,
         chat: ChatId,
@@ -14264,7 +14346,8 @@ impl Worker {
         caption: Option<String>,
         mentions: Vec<String>,
         quoting: Option<crate::model::ReplyTarget>,
-    ) {
+        scheduled: Option<scheduled::ScheduledSend>,
+    ) -> std::result::Result<(), RefusedSend> {
         let FileSendOptions {
             documents,
             view_once,
@@ -14282,24 +14365,25 @@ impl Worker {
                     .first()
                     .is_some_and(|path| crate::app::Pending::is_view_once_photo_file(path)))
         {
-            self.refuse(
-                chat,
-                quoting,
-                unsent(paths, caption),
-                Refusal::UnsupportedViewOnce,
-            );
-            return;
+            return Err(RefusedSend {
+                unsent: unsent(paths, caption),
+                reason: Refusal::UnsupportedViewOnce,
+            });
         }
         let mut quote = match self.quote_target(&chat, quoting.as_ref()) {
             Ok(quote) => quote,
             Err(reason) => {
-                self.refuse(chat, quoting, unsent(paths, caption), reason);
-                return;
+                return Err(RefusedSend {
+                    unsent: unsent(paths, caption),
+                    reason,
+                });
             }
         };
         let Some(client) = self.connected_client() else {
-            self.refuse(chat, quoting, unsent(paths, caption), Refusal::Offline);
-            return;
+            return Err(RefusedSend {
+                unsent: unsent(paths, caption),
+                reason: Refusal::Offline,
+            });
         };
         let mut mentions = mentions;
         if caption
@@ -14335,11 +14419,16 @@ impl Worker {
                 chat.clone(),
                 name,
             );
+            let scheduled = scheduled.clone();
             tokio::spawn(async move {
+                // The whole file is read before the upload starts; a scheduled
+                // item's copy may go once its last reader has it.
+                let read = tokio::fs::read(&path).await;
+                if let Some(scheduled) = scheduled.as_ref() {
+                    scheduled.file_read();
+                }
                 let outcome = async {
-                    let bytes = tokio::fs::read(&path)
-                        .await
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    let bytes = read.map_err(|error| format!("{}: {error}", path.display()))?;
                     let mime = mime_guess2::from_path(&path)
                         .first_or_octet_stream()
                         .to_string();
@@ -14378,6 +14467,7 @@ impl Worker {
                     .await
                 }
                 .await;
+                let sent = outcome.is_ok();
                 // Files go out in the order they were picked, whichever was
                 // ready first.
                 if let Some(previous) = previous {
@@ -14397,15 +14487,23 @@ impl Worker {
                     // Cancelled on purpose: nothing to tell.
                     Err(_) if uploading.cancelled() => {}
                     Err(error) => {
-                        let _ = commands.send(Command::Sent {
-                            chat,
-                            id: String::new(),
-                            error: Some(format!("Could not send the file: {error}")),
-                        });
+                        // A scheduled row reports through ScheduledDone, not
+                        // the composer's generic file failure.
+                        if scheduled.is_none() {
+                            let _ = commands.send(Command::Sent {
+                                chat,
+                                id: String::new(),
+                                error: Some(format!("Could not send the file: {error}")),
+                            });
+                        }
                     }
+                }
+                if let Some(scheduled) = scheduled.as_ref() {
+                    scheduled.file_sent(sent);
                 }
             });
         }
+        Ok(())
     }
 
     /// Encodes and dispatches pasted image pixels while preserving the quote for a refused send.

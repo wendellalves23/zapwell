@@ -838,6 +838,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         auto_reply_menu(app, ui, chat, &chip);
                     }
                     let info_label = crate::i18n::gettext(app.locale, "Info");
+                    let scheduled_label = crate::i18n::gettext(app.locale, "Scheduled messages");
+                    // A chat that became read-only or was left can still hold
+                    // queued sends; the queue stays reachable so they can be
+                    // cancelled.
+                    let has_scheduled = app.scheduled.iter().any(|row| row.chat == chat.id);
                     let pin_label = if chat.pinned {
                         crate::i18n::gettext(app.locale, "Unpin")
                     } else {
@@ -875,6 +880,9 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         close_label.as_ref(),
                         blocking_label.as_ref(),
                     ];
+                    if chat.can_send() || has_scheduled {
+                        labels.push(scheduled_label.as_ref());
+                    }
                     if folded_auto_reply {
                         labels.push(auto_reply_menu_label.as_ref());
                     }
@@ -928,6 +936,20 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 info_label.as_ref(),
                             ) {
                                 app.actions.push(Action::OpenInfo(chat.id.clone()));
+                            }
+                            // Beside Info and Archive: what this chat has
+                            // waiting to go out.
+                            if (chat.can_send() || has_scheduled)
+                                && widgets::menu_item(
+                                    ui,
+                                    &palette,
+                                    Some(Icon::Clock),
+                                    scheduled_label.as_ref(),
+                                )
+                            {
+                                app.actions.push(Action::ShowDialog(Dialog::ScheduledQueue(
+                                    chat.id.clone(),
+                                )));
                             }
                             if widgets::menu_item(
                                 ui,
@@ -2275,6 +2297,17 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             let view_once = app.editing.is_none()
                 && (app.pending_supports_view_once() || app.pending_view_once);
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
+            // The clock appears only for something that can be scheduled: a
+            // typed draft or staged attachments, never an edit or a voice retry.
+            let schedule_ready = review_send.is_none()
+                && app.editing.is_none()
+                && chat.can_send()
+                && (!app.composer.trim().is_empty() || !app.pending.is_empty());
+            let schedule_width = if schedule_ready {
+                SCHEDULE_ICON + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x
+            } else {
+                0.0
+            };
             let field_margin = ((line - line_height) / 2.0).round().max(0.0);
             // The text edit is at least one unrounded font row tall, a
             // fraction above the galley's rounded line. Measured in those rows,
@@ -2368,7 +2401,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }
                 // The send button closes the row, flush with the field's end.
                 let field_width =
-                    (ui.available_width() - button_width - view_once_width - ui.spacing().item_spacing.x).max(0.0);
+                    (ui.available_width() - button_width - view_once_width - schedule_width - ui.spacing().item_spacing.x).max(0.0);
                 // The ink is centred on the controls, not the line box: the
                 // span from a capital's top to a descender's bottom sits as far
                 // from the field's top as from its bottom. Inter's box leaves
@@ -2753,6 +2786,24 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 {
                     app.actions.push(Action::SetPendingViewOnce(!app.pending_view_once));
                 }
+                if schedule_ready
+                    && last_line(ui, line, |ui| {
+                        theme::icon_button(
+                            ui,
+                            Icon::Clock,
+                            SCHEDULE_ICON,
+                            palette.secondary,
+                            palette.text,
+                            &crate::i18n::gettext(app.locale, "Schedule message"),
+                        )
+                    })
+                    .tab_stop(Stop::Schedule)
+                    .clicked()
+                {
+                    app.actions.push(Action::ShowDialog(Dialog::ScheduleMessage(
+                        chat.id.clone(),
+                    )));
+                }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
                     || (unsent_voice.is_some() && app.editing.is_none());
@@ -2762,35 +2813,87 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     (palette.surface, palette.surface_hover, palette.dim)
                 };
                 if review_send.is_none() {
-                last_line(ui, line, |ui| if !ready && app.editing.is_none() {
-                    // An empty composer changes the send button to record.
-                    if theme::circle_button(
-                        ui,
-                        Icon::Mic,
-                        button_width,
-                        fill,
-                        hover,
-                        palette.secondary,
-                        "Record a voice message",
-                    )
-                    .tab_stop(Stop::Send)
-                    .clicked()
-                    {
-                        app.actions.push(Action::StartRecording);
-                    }
-                } else {
-                    let icon_kind = if app.editing.is_some() {
-                        Icon::Check
+                    let send = last_line(ui, line, |ui| {
+                        if !ready && app.editing.is_none() {
+                            // An empty composer changes the send button to record.
+                            theme::circle_button(
+                                ui,
+                                Icon::Mic,
+                                button_width,
+                                fill,
+                                hover,
+                                palette.secondary,
+                                "Record a voice message",
+                            )
+                        } else {
+                            let icon_kind = if app.editing.is_some() {
+                                Icon::Check
+                            } else {
+                                Icon::Send
+                            };
+                            theme::circle_button(
+                                ui,
+                                icon_kind,
+                                button_width,
+                                fill,
+                                hover,
+                                icon,
+                                "Send",
+                            )
+                        }
+                    })
+                    .tab_stop(Stop::Send);
+                    if !ready && app.editing.is_none() {
+                        if send.clicked() {
+                            app.actions.push(Action::StartRecording);
+                        }
                     } else {
-                        Icon::Send
-                    };
-                    if theme::circle_button(ui, icon_kind, button_width, fill, hover, icon, "Send")
-                        .tab_stop(Stop::Send)
-                        .clicked()
-                    {
-                        send_click = true;
+                        // Holding Send opens the schedule dialog; releasing it
+                        // afterwards must not also send. Keyboard Enter and a
+                        // short click keep sending at once, and only a draft
+                        // that could be scheduled holds a dialog.
+                        let now = ui.input(|input| input.time);
+                        let pointer_down = send.is_pointer_button_down_on();
+                        let hold_id =
+                            egui::Id::unique(("composer-send-hold", chat.id.as_str()));
+                        let mut hold = ui
+                            .ctx()
+                            .data(|data| data.get_temp::<SendHold>(hold_id).unwrap_or_default());
+                        if pointer_down {
+                            if hold.started.is_none() {
+                                hold.started = Some(now);
+                                hold.fired = false;
+                            }
+                            let held = hold.started.map_or(0.0, |start| (now - start).max(0.0));
+                            if schedule_ready
+                                && !hold.fired
+                                && hold_schedules(Duration::from_secs_f64(held))
+                            {
+                                hold.fired = true;
+                                app.actions.push(Action::ShowDialog(
+                                    Dialog::ScheduleMessage(chat.id.clone()),
+                                ));
+                            }
+                        }
+                        if send.clicked() {
+                            let held = hold.started.map_or(0.0, |start| (now - start).max(0.0));
+                            if schedule_ready
+                                && !hold.fired
+                                && hold_schedules(Duration::from_secs_f64(held))
+                            {
+                                hold.fired = true;
+                                app.actions.push(Action::ShowDialog(
+                                    Dialog::ScheduleMessage(chat.id.clone()),
+                                ));
+                            } else if !hold.fired {
+                                send_click = true;
+                            }
+                        }
+                        if send.clicked() || !pointer_down {
+                            hold = SendHold::default();
+                        }
+                        ui.ctx().data_mut(|data| data.insert_temp(hold_id, hold));
                     }
-                });
                 }
             },
                     );
@@ -2904,6 +3007,23 @@ const COMPOSER_PAIR_GAP: f32 = -4.0;
 pub(crate) const COMPOSER_TEXT_GAP: f32 = 6.0;
 /// Width of the plus button: its 22-point icon and `icon_button`'s padding.
 const PLUS_EDGE: f32 = 34.0;
+/// The clock beside Send, small enough to sit beside it without pushing the
+/// text away.
+const SCHEDULE_ICON: f32 = 20.0;
+/// How long Send must be held to open the schedule dialog instead of sending.
+const SCHEDULE_HOLD: Duration = Duration::from_millis(500);
+
+/// Whether a press has lasted long enough to mean "schedule", not "send".
+fn hold_schedules(held: Duration) -> bool {
+    held >= SCHEDULE_HOLD
+}
+
+/// A Send press in progress, kept across frames in egui's memory.
+#[derive(Clone, Copy, Debug, Default)]
+struct SendHold {
+    started: Option<f64>,
+    fired: bool,
+}
 
 /// The message field.
 pub(crate) fn composer_id() -> egui::Id {
@@ -13226,6 +13346,16 @@ mod tests {
     fn more_stands_clear_of_drawn_caption_buttons_only() {
         assert_eq!(super::caption_gap(0.0), 0.0);
         assert!(super::caption_gap(120.0) > 0.0);
+    }
+
+    /// A short press sends; only half a second turns Send into the schedule
+    /// control.
+    #[test]
+    fn only_a_held_send_press_means_schedule() {
+        assert!(!hold_schedules(Duration::from_millis(0)));
+        assert!(!hold_schedules(Duration::from_millis(499)));
+        assert!(hold_schedules(Duration::from_millis(500)));
+        assert!(hold_schedules(Duration::from_secs(2)));
     }
 
     use super::*;

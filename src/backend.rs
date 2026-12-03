@@ -134,6 +134,52 @@ mod tests {
         assert!(!current.contains(code));
         assert!(!current.contains(phone));
     }
+
+    /// A scheduled submission may pass through a `{:?}` in a future log line;
+    /// the text and the staged pixels must never be in it.
+    #[test]
+    fn scheduled_parts_redact_their_text_pixels_and_paths() {
+        use super::{ScheduleAttachmentSource, SchedulePart};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let part = SchedulePart {
+            body: Some("secret wire text".into()),
+            display: Some("secret typed caption".into()),
+            mentions: vec!["15550001111@s.whatsapp.net".into()],
+            quoting: Some(crate::model::ReplyTarget {
+                id: "secret-quote-id".into(),
+                chat: Some("15550002222@s.whatsapp.net".into()),
+            }),
+            view_once: true,
+            attachments: vec![
+                ScheduleAttachmentSource::Picture {
+                    width: 2,
+                    height: 2,
+                    rgba: Arc::new(vec![9; 16]),
+                },
+                ScheduleAttachmentSource::File {
+                    path: PathBuf::from("/home/person/secret report.pdf"),
+                    documents: true,
+                },
+            ],
+        };
+        let printed = format!("{part:?}");
+        for secret in [
+            "secret wire text",
+            "secret typed caption",
+            "15550001111",
+            "15550002222",
+            "secret-quote-id",
+            "/home/person",
+            "secret report.pdf",
+            "9, 9, 9",
+        ] {
+            assert!(!printed.contains(secret), "Debug leaked {secret:?}");
+        }
+        assert!(printed.contains("SchedulePart"));
+        assert!(printed.contains("view_once: true"));
+    }
 }
 
 /// Oldest loaded message timestamp and id used as a page boundary.
@@ -281,6 +327,88 @@ pub struct SendTurn {
     pub generation: u64,
     /// Settles this attachment's send against the reader's cancel.
     pub gate: crate::model::UploadGate,
+}
+
+/// One part of a composer submission to schedule: text, or a contiguous run
+/// of attached files sharing one documents flag.
+#[derive(Clone)]
+pub struct SchedulePart {
+    /// Wire text or caption, with mention tokens.
+    pub body: Option<String>,
+    /// The text or caption as it was typed, for the queue.
+    pub display: Option<String>,
+    pub mentions: Vec<String>,
+    pub quoting: Option<crate::model::ReplyTarget>,
+    pub view_once: bool,
+    pub attachments: Vec<ScheduleAttachmentSource>,
+}
+
+impl std::fmt::Debug for SchedulePart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SchedulePart")
+            .field("body", &self.body.as_ref().map(|_| "<redacted>"))
+            .field("display", &self.display.as_ref().map(|_| "<redacted>"))
+            .field("mentions", &self.mentions.len())
+            .field("quoting", &self.quoting.as_ref().map(|_| "<redacted>"))
+            .field("view_once", &self.view_once)
+            .field("attachments", &self.attachments)
+            .finish()
+    }
+}
+
+/// Where a scheduled attachment comes from. A picture is staged in memory,
+/// as the composer already holds it; a file is copied from its path now, so
+/// the schedule survives the original moving or being deleted.
+#[derive(Clone)]
+pub enum ScheduleAttachmentSource {
+    Picture {
+        width: u32,
+        height: u32,
+        rgba: Arc<Vec<u8>>,
+    },
+    File {
+        path: PathBuf,
+        documents: bool,
+    },
+}
+
+impl std::fmt::Debug for ScheduleAttachmentSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Picture { width, height, .. } => f
+                .debug_struct("Picture")
+                .field("width", width)
+                .field("height", height)
+                .field("rgba", &"<redacted>")
+                .finish(),
+            Self::File { documents, .. } => f
+                .debug_struct("File")
+                .field("path", &"<redacted>")
+                .field("documents", documents)
+                .finish(),
+        }
+    }
+}
+
+/// Why a submission could not be scheduled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleFailure {
+    /// The chosen time is outside the ten-minute to fourteen-day window.
+    InvalidTime,
+    /// The chat is gone, a channel, or its permissions are not known yet.
+    Unavailable,
+    /// Only admins may post in the group.
+    ReadOnly,
+    /// This account left the group.
+    Left,
+    /// The recipient is blocked.
+    Blocked,
+    /// A staged source file disappeared or could not be read.
+    MissingFile,
+    /// A view-once send must be one photo.
+    UnsupportedViewOnce,
+    /// The archive could not store the submission.
+    Store,
 }
 
 #[derive(Debug)]
@@ -650,6 +778,50 @@ pub enum Command {
         mentions: Vec<String>,
         /// The message the first file replies to.
         quoting: Option<crate::model::ReplyTarget>,
+    },
+    /// Stores a composer submission to go out at `due_at`, through the normal
+    /// send path. Pictures and files are copied into the account's scheduled
+    /// folder before anything is queued.
+    ScheduleMessages {
+        request: u64,
+        chat: ChatId,
+        due_at: i64,
+        parts: Vec<SchedulePart>,
+    },
+    /// Asks for the account's scheduled queue, answered with
+    /// [`Event::Scheduled`].
+    LoadScheduled,
+    /// Drops one submission's parts unless they are already being sent.
+    CancelScheduled {
+        batch: String,
+    },
+    /// Internal: a submission's attachments were copied and its rows can now
+    /// be stored. `session` keeps a completion from the account that just
+    /// left out of the next account's archive.
+    ScheduledReady {
+        session: u64,
+        request: u64,
+        chat: ChatId,
+        due_at: i64,
+        batch: String,
+        prepared: Vec<crate::model::NewScheduled>,
+        original: Vec<SchedulePart>,
+    },
+    /// Internal: preparing a submission's attachments failed.
+    ScheduledFailed {
+        session: u64,
+        request: u64,
+        chat: ChatId,
+        parts: Vec<SchedulePart>,
+        error: ScheduleFailure,
+    },
+    /// Internal: every upload of one scheduled part finished. `None` was
+    /// accepted, `Some` failed. `session` keeps a completion from the account
+    /// that just left from touching the next account's archive.
+    ScheduledDone {
+        session: u64,
+        id: i64,
+        error: Option<crate::model::ScheduledError>,
     },
     /// Sends a clipboard image as straight-alpha RGBA.
     SendImage {
@@ -2034,6 +2206,29 @@ pub enum Event {
         quoting: Option<crate::model::ReplyTarget>,
         unsent: Unsent,
         reason: Refusal,
+    },
+    /// Every scheduled part still stored for this account, soonest first.
+    Scheduled(Vec<crate::model::ScheduledMessage>),
+    /// A submission was stored and will go out at `due_at`.
+    ScheduleStored {
+        request: u64,
+        chat: ChatId,
+        due_at: i64,
+        batch: String,
+    },
+    /// A submission could not be scheduled; the parts come back so nothing
+    /// the reader wrote or staged is lost.
+    ScheduleFailed {
+        request: u64,
+        chat: ChatId,
+        parts: Vec<SchedulePart>,
+        error: ScheduleFailure,
+    },
+    /// A submission was dropped, or kept because one of its parts is being
+    /// sent right now.
+    ScheduledCancelled {
+        batch: String,
+        cancelled: bool,
     },
     /// The account folders were deleted after RemoveAccount.
     AccountRemoved,

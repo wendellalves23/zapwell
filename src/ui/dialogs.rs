@@ -3,7 +3,7 @@
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::app::App;
-use crate::model::{Action, Dialog};
+use crate::model::{Action, Dialog, ScheduledStatus};
 use crate::theme::{self, Icon};
 
 /// The dialogs' `Modal`, the layer they are drawn on.
@@ -69,6 +69,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::CreatePoll(_) => 420.0,
                 Dialog::SendLocation(_) => 420.0,
+                Dialog::ScheduleMessage(_) | Dialog::ScheduledQueue(_) => 420.0,
                 Dialog::PollResults { .. }
                 | Dialog::InteractiveList { .. }
                 | Dialog::MessageInfo { .. } => {
@@ -87,6 +88,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             match dialog {
                 Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
                 Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
+                Dialog::ScheduleMessage(chat) => super::schedule::compose(app, ui, &chat),
+                Dialog::ScheduledQueue(chat) => super::schedule::queue(app, ui, &chat),
                 Dialog::PollResults { chat, message } => {
                     super::polls::results(app, ui, &chat, &message)
                 }
@@ -1167,11 +1170,16 @@ fn confirm_delete_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
         "This deletes your chat with {name}, including all messages, on this computer and on your phone. It cannot be undone.",
     )
     .replace("{name}", &name);
+    let scheduled = scheduled_cancel_warning(app, id);
+    let mut paragraphs = vec![body.as_str()];
+    if let Some(scheduled) = &scheduled {
+        paragraphs.push(scheduled);
+    }
     confirm_destructive(
         app,
         ui,
         &crate::i18n::gettext(locale, "Delete chat?"),
-        &[&body],
+        &paragraphs,
         &crate::i18n::gettext(locale, "Delete"),
         [Action::DeleteChat(id.to_owned())],
     );
@@ -1188,14 +1196,44 @@ fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
         "This clears every message in your chat with {name}, including downloaded media, on this computer and on your phone. The chat itself stays. It cannot be undone.",
     )
     .replace("{name}", &name);
+    let scheduled = scheduled_cancel_warning(app, id);
+    let mut paragraphs = vec![body.as_str()];
+    if let Some(scheduled) = &scheduled {
+        paragraphs.push(scheduled);
+    }
     confirm_destructive(
         app,
         ui,
         &crate::i18n::gettext(locale, "Clear chat?"),
-        &[&body],
+        &paragraphs,
         &crate::i18n::gettext(locale, "Clear chat"),
         [Action::ClearChat(id.to_owned())],
     );
+}
+
+/// Warns that clearing or deleting a chat also drops its waiting scheduled
+/// sends. One already being sent is past cancelling, so it is not counted.
+fn scheduled_cancel_warning(app: &App, id: &str) -> Option<String> {
+    let count = app
+        .scheduled
+        .iter()
+        .filter(|row| {
+            row.chat == id
+                && matches!(
+                    row.status,
+                    ScheduledStatus::Queued | ScheduledStatus::Failed
+                )
+        })
+        .count();
+    (count > 0).then(|| {
+        crate::i18n::ngettext(
+            app.locale,
+            "This also cancels {count} scheduled message.",
+            "This also cancels {count} scheduled messages.",
+            count as u32,
+        )
+        .replace("{count}", &count.to_string())
+    })
 }
 
 fn join_group(app: &mut App, ui: &mut egui::Ui) {
@@ -2409,6 +2447,60 @@ mod tests {
                 drawn.rect.center().x - bounds.center().x
             );
         }
+    }
+
+    /// Clearing or deleting a chat says how many waiting scheduled messages
+    /// go with it, but a part already sending is not one of them.
+    #[test]
+    fn clearing_a_chat_counts_its_waiting_scheduled_messages() {
+        use crate::model::{ScheduledMessage, ScheduledStatus};
+        let root = tempfile::tempdir().unwrap();
+        let mut app = crate::app::App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            Default::default(),
+        )
+        .0;
+        let chat = "1@s.whatsapp.net";
+        let row = |position, status, error| ScheduledMessage {
+            id: position,
+            batch: "batch".into(),
+            position: position as u32,
+            chat: chat.into(),
+            created_at: 0,
+            due_at: 100,
+            status,
+            body: None,
+            display: None,
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+            attachments: Vec::new(),
+            error,
+            attempts: 0,
+            next_attempt_at: 0,
+            dir: None,
+        };
+        app.account_mut().scheduled = vec![
+            row(1, ScheduledStatus::Queued, None),
+            row(2, ScheduledStatus::Failed, None),
+            row(3, ScheduledStatus::Sending, None),
+            ScheduledMessage {
+                chat: "2@s.whatsapp.net".into(),
+                batch: "other".into(),
+                ..row(4, ScheduledStatus::Queued, None)
+            },
+        ];
+        assert_eq!(
+            super::scheduled_cancel_warning(&app, chat).as_deref(),
+            Some("This also cancels 2 scheduled messages.")
+        );
+        app.account_mut().scheduled.retain(|row| row.id == 1);
+        assert_eq!(
+            super::scheduled_cancel_warning(&app, chat).as_deref(),
+            Some("This also cancels 1 scheduled message.")
+        );
+        app.account_mut().scheduled.clear();
+        assert_eq!(super::scheduled_cancel_warning(&app, chat), None);
     }
 
     #[test]

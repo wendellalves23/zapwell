@@ -198,7 +198,7 @@ fastframe-theme = { git = "https://github.com/crmne/fastframe", rev = "2695806e7
 # Logs to stderr and a per-run file, and records panics without their payload.
 fastframe-log = { git = "https://github.com/crmne/fastframe", rev = "2695806e77619ae4d71d91ac661c228f9e9d2453" }
 # The tray item: StatusNotifier on Linux, tray-icon on Windows and macOS.
-fastframe-tray = { git = "https://github.com/crmne/fastframe", rev = "2695806e77619ae4d71d91ac661c228f9e9d2453" }
+fastframe-tray = { git = "https://github.com/wendellalves23/fastframe", rev = "25d0e4851120748b63e9d1a36fe0abdef6241179" }
 # Keeps ZapWell running without a window, remembers its geometry, recovers it
 # off screen, and brings it forward on niri.
 fastframe-shell = { git = "https://github.com/crmne/fastframe", rev = "2695806e77619ae4d71d91ac661c228f9e9d2453" }

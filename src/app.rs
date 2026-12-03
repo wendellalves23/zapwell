@@ -9,19 +9,24 @@ use std::time::{Duration, Instant};
 
 use crate::account::Account;
 use crate::audio::{Player, Recorder};
-use crate::backend::{Backend, Command, Event, LinkStatus, Refusal, Unsent, Waker};
+use crate::backend::{
+    Backend, Command, Event, LinkStatus, Refusal, ScheduleAttachmentSource, ScheduleFailure,
+    SchedulePart, Unsent, Waker,
+};
 use crate::i18n::Locale;
 use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
     Gif, GifError, InfoPanel, InfoView, Label, LabelSyncState, Media, MediaState, Message, Page,
-    PickerTab, Scroll, SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
+    PickerTab, ScheduleDraft, ScheduledError, Scroll, SidebarDisplayMode, StickerPack,
+    StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
 use crate::paths::AppDirs;
 use crate::settings::{AccountRoster, NotificationSound, Settings, ThemeChoice};
 use crate::single_instance::{ControlCommand, Guard};
 use crate::theme::{self, Palette};
+use crate::tray_avatars::TrayAvatars;
 
 /// The notice a failed attachment download shows, in the chat bubble and in
 /// the viewer alike: an expired file has a name of its own.
@@ -1178,6 +1183,8 @@ pub struct App {
     /// the clicks of the next frame resolve against this, not against a list
     /// the frame has not drawn yet.
     tray_unread: TrayUnread,
+    /// The unread chats' pictures, decoded away from the interface thread.
+    tray_avatars: TrayAvatars,
     /// A new window asks for the focus with its first frame.
     wants_focus: bool,
     /// When the wheel last switched account.
@@ -1315,6 +1322,72 @@ fn contact_failure_message(locale: crate::i18n::Locale, error: &str) -> String {
     }
 }
 
+/// A scheduled send that did not go out, whether the composer was refused a
+/// place in the queue or a queued part failed later. One helper words both,
+/// so the dialog and the toast say the same thing.
+pub(crate) enum ScheduleProblem {
+    /// A time outside the window, or one the local clock skips.
+    TimeInvalid,
+    Failure(ScheduleFailure),
+    Error(ScheduledError),
+}
+
+pub(crate) fn schedule_problem_text(
+    locale: crate::i18n::Locale,
+    problem: ScheduleProblem,
+) -> String {
+    use crate::i18n::gettext;
+    match problem {
+        ScheduleProblem::TimeInvalid | ScheduleProblem::Failure(ScheduleFailure::InvalidTime) => {
+            gettext(
+                locale,
+                "Choose a time between 10 minutes and 14 days from now.",
+            )
+            .into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::Unavailable)
+        | ScheduleProblem::Error(ScheduledError::Unavailable) => {
+            gettext(locale, "This chat is no longer available.").into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::ReadOnly)
+        | ScheduleProblem::Error(ScheduledError::ReadOnly) => {
+            gettext(locale, "You can no longer send messages in this chat.").into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::Left)
+        | ScheduleProblem::Error(ScheduledError::Left) => {
+            gettext(locale, "You left this group.").into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::Blocked)
+        | ScheduleProblem::Error(ScheduledError::Blocked) => {
+            gettext(locale, "Unblock this contact to send messages.").into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::MissingFile)
+        | ScheduleProblem::Error(ScheduledError::MissingFile) => {
+            gettext(locale, "An attachment is missing.").into_owned()
+        }
+        ScheduleProblem::Error(ScheduledError::UploadFailed) => {
+            gettext(locale, "The attachment could not be sent.").into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::UnsupportedViewOnce)
+        | ScheduleProblem::Error(ScheduledError::UnsupportedViewOnce) => {
+            gettext(locale, "View-once is available for one photo at a time.").into_owned()
+        }
+        ScheduleProblem::Failure(ScheduleFailure::Store) => {
+            gettext(locale, "Could not save the scheduled message.").into_owned()
+        }
+        ScheduleProblem::Error(ScheduledError::QuoteUnavailable) => gettext(
+            locale,
+            "The message you were replying to is no longer available.",
+        )
+        .into_owned(),
+        ScheduleProblem::Error(ScheduledError::Interrupted) => gettext(
+            locale,
+            "ZapWell closed while sending this message. Check the chat before trying again.",
+        )
+        .into_owned(),
+    }
+}
+
 /// Attachment pending in the composer.
 pub enum Pending {
     /// Clipboard image as straight-alpha RGBA and optional preview.
@@ -1327,6 +1400,56 @@ pub enum Pending {
     File(PathBuf),
     /// A file to send as a document with its own bytes, even a picture.
     Document(PathBuf),
+}
+
+/// One dispatch the composer's staged attachments make: a picture on its own,
+/// or a run of files of one kind, in the order they were staged.
+enum ComposerSend {
+    Picture {
+        width: u32,
+        height: u32,
+        rgba: std::sync::Arc<Vec<u8>>,
+    },
+    Files {
+        documents: bool,
+        paths: Vec<PathBuf>,
+    },
+}
+
+/// Groups the composer's staged attachments into the sends they make: a
+/// picture between two files splits the run around it.
+fn composer_sends(pending: impl IntoIterator<Item = Staged>) -> Vec<ComposerSend> {
+    let mut sends = Vec::new();
+    for staged in pending {
+        let (documents, path) = match staged.item {
+            Pending::Picture {
+                width,
+                height,
+                rgba,
+                ..
+            } => {
+                sends.push(ComposerSend::Picture {
+                    width: width as u32,
+                    height: height as u32,
+                    rgba,
+                });
+                continue;
+            }
+            Pending::File(path) => (false, path),
+            Pending::Document(path) => (true, path),
+        };
+        match sends.last_mut() {
+            Some(ComposerSend::Files {
+                documents: kind,
+                paths,
+            }) if *kind == documents => paths.push(path),
+            _ => sends.push(ComposerSend::Files {
+                documents,
+                paths: vec![path],
+            }),
+        }
+    }
+    sends
 }
 
 /// What names a staged attachment. It is handed out when the attachment is
@@ -1571,6 +1694,7 @@ struct TraySlot {
     account: AccountId,
     chat: ChatId,
     label: String,
+    icon: Option<std::sync::Arc<fastframe_tray::MenuIcon>>,
 }
 
 /// What the tray's unread section shows: up to [`TRAY_UNREAD_SLOTS`] chats
@@ -1582,18 +1706,12 @@ struct TrayUnread {
     hidden: bool,
 }
 
-/// One change to the tray menu the app has not made yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum TrayChange {
-    Label(&'static str, String),
-    Visible(&'static str, bool),
-}
-
 /// What the tray menu must change to show `next` after `current`: hidden
 /// before renamed or replaced, and only what differs. Hiding a slot first
 /// keeps a click from landing on a name the menu no longer means, and the
 /// private line goes up only once every name is gone.
-fn tray_unread_step(current: &TrayUnread, next: &TrayUnread) -> Vec<TrayChange> {
+fn tray_unread_step(current: &TrayUnread, next: &TrayUnread) -> Vec<fastframe_tray::EntryUpdate> {
+    use fastframe_tray::EntryUpdate;
     let replaced = |index: usize| match (&current.slots[index], &next.slots[index]) {
         (Some(old), Some(new)) => old.account != new.account || old.chat != new.chat,
         (Some(_), None) | (None, Some(_)) => true,
@@ -1602,39 +1720,46 @@ fn tray_unread_step(current: &TrayUnread, next: &TrayUnread) -> Vec<TrayChange> 
     let mut changes = Vec::new();
     for index in 0..TRAY_UNREAD_SLOTS {
         if current.slots[index].is_some() && replaced(index) {
-            changes.push(TrayChange::Visible(TRAY_UNREAD_IDS[index], false));
+            changes.push(EntryUpdate::Visible(TRAY_UNREAD_IDS[index], false));
         }
     }
     if current.more && !next.more {
-        changes.push(TrayChange::Visible(TRAY_MORE, false));
+        changes.push(EntryUpdate::Visible(TRAY_MORE, false));
     }
     if current.hidden && !next.hidden {
-        changes.push(TrayChange::Visible(TRAY_PRIVATE, false));
+        changes.push(EntryUpdate::Visible(TRAY_PRIVATE, false));
     }
     for index in 0..TRAY_UNREAD_SLOTS {
         let Some(slot) = &next.slots[index] else {
             continue;
         };
-        let same_label = current.slots[index]
-            .as_ref()
-            .is_some_and(|old| old.label == slot.label);
+        let old = current.slots[index].as_ref();
+        let same_label = old.is_some_and(|old| old.label == slot.label);
         if !same_label {
-            changes.push(TrayChange::Label(
+            changes.push(EntryUpdate::Label(
                 TRAY_UNREAD_IDS[index],
                 slot.label.clone(),
+            ));
+        }
+        // A slot that held nothing may still carry an icon in the hidden
+        // entry, so a new or replaced one always sets it, `None` included.
+        if old.is_none_or(|old| old.icon != slot.icon) {
+            changes.push(EntryUpdate::Icon(
+                TRAY_UNREAD_IDS[index],
+                slot.icon.as_ref().map(|icon| (**icon).clone()),
             ));
         }
     }
     for index in 0..TRAY_UNREAD_SLOTS {
         if next.slots[index].is_some() && (current.slots[index].is_none() || replaced(index)) {
-            changes.push(TrayChange::Visible(TRAY_UNREAD_IDS[index], true));
+            changes.push(EntryUpdate::Visible(TRAY_UNREAD_IDS[index], true));
         }
     }
     if !current.more && next.more {
-        changes.push(TrayChange::Visible(TRAY_MORE, true));
+        changes.push(EntryUpdate::Visible(TRAY_MORE, true));
     }
     if next.hidden && !current.hidden {
-        changes.push(TrayChange::Visible(TRAY_PRIVATE, true));
+        changes.push(EntryUpdate::Visible(TRAY_PRIVATE, true));
     }
     changes
 }
@@ -1644,16 +1769,22 @@ fn tray_unread_index(id: &str) -> Option<usize> {
     TRAY_UNREAD_IDS.iter().position(|known| *known == id)
 }
 
-/// `name` as a tray entry: control characters and runs of whitespace become
-/// single spaces, and a name longer than [`TRAY_LABEL_MAX`] characters ends in
-/// an ellipsis. Windows reads `&` as a mnemonic marker, so it is doubled
-/// there; other platforms show it as typed.
-fn tray_label(name: &str) -> String {
-    tray_label_with(name, cfg!(windows))
-}
+/// The longest a chat's last-message preview may be in the menu, an ellipsis
+/// included. Linux and FreeBSD menu entries take two lines, so the preview
+/// there has room for a few more words; Windows and macOS share one line.
+const TRAY_PREVIEW_MAX: usize = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+    40
+} else {
+    28
+};
 
-fn tray_label_with(name: &str, mnemonics: bool) -> String {
-    let spaced: String = name
+/// Cleaned tray text: control characters and disguising characters become
+/// spaces, runs of whitespace collapse to one, a text longer than `max`
+/// characters ends in an ellipsis, and Windows reads `&` as a mnemonic marker,
+/// so it is doubled there. Other platforms show it as typed. Each piece of a
+/// label is cleaned once, before the name and preview are joined.
+fn tray_clean(text: &str, max: usize, mnemonics: bool) -> String {
+    let spaced: String = text
         .chars()
         .map(|character| {
             if character.is_control() || crate::safety::disguises(character) {
@@ -1664,14 +1795,60 @@ fn tray_label_with(name: &str, mnemonics: bool) -> String {
         })
         .collect();
     let mut label = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    if label.chars().count() > TRAY_LABEL_MAX {
-        label = label.chars().take(TRAY_LABEL_MAX - 1).collect();
+    if label.chars().count() > max {
+        label = label.chars().take(max.saturating_sub(1)).collect();
         label.push('…');
     }
     if mnemonics {
         label = label.replace('&', "&&");
     }
     label
+}
+
+/// `name` as a tray entry, cleaned for the menu.
+fn tray_label(name: &str) -> String {
+    tray_label_with(name, cfg!(windows))
+}
+
+fn tray_label_with(name: &str, mnemonics: bool) -> String {
+    tray_clean(name, TRAY_LABEL_MAX, mnemonics)
+}
+
+/// A chat's last-message preview, cleaned for the menu.
+fn tray_preview(preview: &str) -> String {
+    tray_preview_with(preview, cfg!(windows))
+}
+
+fn tray_preview_with(preview: &str, mnemonics: bool) -> String {
+    tray_clean(preview, TRAY_PREVIEW_MAX, mnemonics)
+}
+
+/// Joins an already cleaned name and preview as the platform's tray shows
+/// them: Linux and FreeBSD put the preview on its own line, Windows and macOS
+/// keep one line with a middle dot. A missing preview leaves the name alone.
+fn tray_join_label(name: String, preview: Option<String>, newline: bool) -> String {
+    let Some(preview) = preview.filter(|preview| !preview.is_empty()) else {
+        return name;
+    };
+    if newline {
+        format!("{name}\n{preview}")
+    } else {
+        format!("{name} · {preview}")
+    }
+}
+
+/// [`tray_join_label`] for raw pieces, each cleaned once, as a test can check
+/// both platforms' layouts at once.
+#[cfg(test)]
+fn tray_entry_label_with(
+    name: &str,
+    preview: Option<&str>,
+    mnemonics: bool,
+    newline: bool,
+) -> String {
+    let name = tray_label_with(name, mnemonics);
+    let preview = preview.map(|preview| tray_preview_with(preview, mnemonics));
+    tray_join_label(name, preview, newline)
 }
 
 /// Whether the tray's `Event::Show` is a click on the tray icon, which should
@@ -2263,6 +2440,7 @@ impl App {
             dock: None,
             tray_badge: 0,
             tray_unread: TrayUnread::default(),
+            tray_avatars: TrayAvatars::default(),
             wants_focus: false,
             account_wheeled: None,
             tray_colour_checked: None,
@@ -2362,6 +2540,7 @@ impl App {
 
     /// Parks the current account's text, mentions and attachments before switching accounts.
     fn park_composer(&mut self) {
+        self.account_mut().schedule_draft = None;
         if let Some(previous) = self.open_chat.clone() {
             self.save_attachment_draft(&previous);
             let draft = std::mem::take(&mut self.composer);
@@ -2402,6 +2581,9 @@ impl App {
 
     /// Restores the active account's remembered chat draft into the window composer.
     fn restore_composer(&mut self) {
+        // A schedule dialog belongs to the account and chat it was opened
+        // for, so a switch puts it away.
+        self.account_mut().schedule_draft = None;
         // Whatever the composer held is not a link's text any more.
         self.prefilled = None;
         if let Some(id) = self.open_chat.clone() {
@@ -2552,6 +2734,7 @@ impl App {
                 .send(Command::ForgetGroupHistory { chat, round });
         }
         self.dialog = None;
+        self.schedule_draft = None;
         self.player.stop();
         self.video.stop();
         self.video_chat = None;
@@ -3026,24 +3209,75 @@ impl App {
     /// The name the tray shows for a chat. Only the account on screen knows
     /// its contacts, so another account's chat goes by the name the phone
     /// gave it, never by a contact this account happens to share.
+    ///
+    /// The last message joins the name, on its own line or after a middle dot
+    /// according to the platform, while [`Self::tray_names_hidden`] allows it.
     fn tray_chat_label(&self, account_index: usize, chat: &Chat) -> String {
         let name = if account_index == self.active {
             self.chat_title(chat)
         } else {
             chat.name.clone()
         };
-        let label = tray_label(&name);
-        if label.is_empty() {
-            crate::i18n::gettext(self.locale, "Chat").into_owned()
+        let name = tray_label(&name);
+        let name = if name.is_empty() {
+            tray_label(&crate::i18n::gettext(self.locale, "Chat"))
         } else {
-            label
+            name
+        };
+        let preview = self.tray_chat_preview(account_index, chat);
+        tray_join_label(
+            name,
+            preview,
+            cfg!(any(target_os = "linux", target_os = "freebsd")),
+        )
+    }
+
+    /// The one-line last-message preview the tray shows for a chat, or `None`
+    /// when it has no message or the names must stay hidden.
+    ///
+    /// Only the account on screen resolves its contacts, so another account's
+    /// mentions stay as typed and its group sender goes by the push name the
+    /// phone sent. The message's `summary` is used, never its `full` body.
+    fn tray_chat_preview(&self, account_index: usize, chat: &Chat) -> Option<String> {
+        if self.tray_names_hidden() {
+            return None;
         }
+        let last = chat.last.as_ref()?;
+        let body = if last.labelled {
+            crate::model::localized_summary(self.locale, &last.summary).into_owned()
+        } else {
+            last.summary.clone()
+        };
+        // Strip WhatsApp's markup for every account; only the account on
+        // screen may resolve mention tokens through its own contacts.
+        let body = crate::markup::plain(&body, &[]);
+        let mut preview = if account_index == self.active {
+            self.resolve_mention_tokens(&body)
+        } else {
+            body
+        };
+        if chat.is_group() && !last.from_me {
+            let sender = if account_index == self.active {
+                let name = self.display_name_or(&last.sender, last.sender_name.as_deref());
+                self.short_name(&last.sender, &name).to_owned()
+            } else {
+                last.sender_name.clone().unwrap_or_default()
+            };
+            if !sender.trim().is_empty() {
+                preview = format!("{sender}: {preview}");
+            }
+        }
+        let preview = tray_preview(&preview);
+        (!preview.is_empty()).then_some(preview)
     }
 
     /// What the tray's unread section should show now: the newest
     /// [`TRAY_UNREAD_SLOTS`] chats, whether more remain, or the one private
     /// line while the names must stay hidden.
-    fn tray_unread_view(&self, now: i64) -> TrayUnread {
+    ///
+    /// Takes `&mut self` because each slot's picture is asked for through the
+    /// avatar cache, which a finished decode updates.
+    fn tray_unread_view(&mut self, now: i64) -> TrayUnread {
         if self.tray_names_hidden() {
             return TrayUnread {
                 hidden: true,
@@ -3051,21 +3285,44 @@ impl App {
             };
         }
         let chats = self.unread_tray_chats(now);
-        let mut view = TrayUnread::default();
-        for (index, (account_index, chat)) in chats.iter().take(TRAY_UNREAD_SLOTS).enumerate() {
+        let more = chats.len() > TRAY_UNREAD_SLOTS;
+        // The labels and paths are collected before the cache is touched, so
+        // the chats' borrow of the accounts does not overlap it.
+        let prepared: Vec<(AccountId, ChatId, String, PathBuf)> = chats
+            .iter()
+            .take(TRAY_UNREAD_SLOTS)
+            .map(|(account_index, chat)| {
+                let account = &self.accounts[*account_index];
+                (
+                    account.id.clone(),
+                    chat.id.clone(),
+                    self.tray_chat_label(*account_index, chat),
+                    account.dirs.avatar_file(&chat.id, false),
+                )
+            })
+            .collect();
+        let waker = self.waker.clone();
+        let mut view = TrayUnread {
+            more,
+            ..TrayUnread::default()
+        };
+        for (index, (account, chat, label, path)) in prepared.into_iter().enumerate() {
+            let icon = self
+                .tray_avatars
+                .icon(account.as_str(), &chat, &path, &waker);
             view.slots[index] = Some(TraySlot {
-                account: self.accounts[*account_index].id.clone(),
-                chat: chat.id.clone(),
-                label: self.tray_chat_label(*account_index, chat),
+                account,
+                chat,
+                label,
+                icon,
             });
         }
-        view.more = chats.len() > TRAY_UNREAD_SLOTS;
         view
     }
 
-    /// Writes the unread names into the menu, and only what changed. The
-    /// snapshot moves with the menu, so the next frame's clicks resolve to
-    /// exactly what this one showed.
+    /// Writes the unread names and pictures into the menu, and only what
+    /// changed, in one host update. The snapshot moves with the menu, so the
+    /// next frame's clicks resolve to exactly what this one showed.
     fn sync_tray_unread(&mut self, now: i64) {
         let view = self.tray_unread_view(now);
         if view == self.tray_unread {
@@ -3073,12 +3330,7 @@ impl App {
         }
         let changes = tray_unread_step(&self.tray_unread, &view);
         if let Some(tray) = &mut self.tray {
-            for change in changes {
-                match change {
-                    TrayChange::Label(id, label) => tray.set_label(id, label),
-                    TrayChange::Visible(id, visible) => tray.set_visible(id, visible),
-                }
-            }
+            tray.update_entries(&changes);
         }
         self.tray_unread = view;
     }
@@ -3567,6 +3819,14 @@ impl App {
     /// hits and dialogs, and, when it is open, the conversation with its
     /// composer, recording and playback. Keeping a draft is up to the caller.
     fn leave_chat(&mut self, id: &str) {
+        if self
+            .account()
+            .schedule_draft
+            .as_ref()
+            .is_some_and(|draft| draft.chat == id)
+        {
+            self.account_mut().schedule_draft = None;
+        }
         if !self.events_hidden && self.open_chat.as_deref() == Some(id) {
             self.invalidate_composer_undo();
         }
@@ -3594,6 +3854,8 @@ impl App {
                     | Dialog::SendLocation(chat)
                     | Dialog::ConfirmDeleteChat(chat)
                     | Dialog::ConfirmClearChat(chat)
+                    | Dialog::ScheduleMessage(chat)
+                    | Dialog::ScheduledQueue(chat)
             ) if chat == id
         ) || matches!(
             &self.dialog,
@@ -4917,6 +5179,7 @@ impl App {
                         if live {
                             self.invalidate_composer_undo();
                         }
+                        self.account_mut().schedule_draft = None;
                         self.open_chat = None;
                     } else {
                         // Show archived messages immediately, including offline.
@@ -5292,7 +5555,11 @@ impl App {
             }
             Event::Avatar { id, full, path } => {
                 // A changed picture arrives under the file name of the one it
-                // replaces, which egui would otherwise keep showing.
+                // replaces, which egui would otherwise keep showing. The tray
+                // decodes its own copy, so it forgets this chat too, even
+                // though only the preview file can appear there.
+                let account = self.accounts[self.active].id.clone();
+                let chat = id.clone();
                 self.stale_images
                     .extend(path.iter().map(|path| crate::util::image_uri(path)));
                 let previous = if full {
@@ -5307,6 +5574,7 @@ impl App {
                         .flatten()
                         .map(|previous| crate::util::image_uri(&previous)),
                 );
+                self.tray_avatars.invalidate(account.as_str(), &chat);
             }
             Event::Gifs {
                 query,
@@ -5927,6 +6195,56 @@ impl App {
                 unsent,
                 reason,
             } => self.send_refused(chat, quoting, unsent, reason),
+            // The scheduled queue carries private text, so account-scoped
+            // dispatch applies these to the account they came from. Its rows
+            // live there; only the window's toasts wait for that account to
+            // be on screen.
+            Event::Scheduled(items) => self.account_mut().scheduled = items,
+            Event::ScheduleStored {
+                request, due_at, ..
+            } => {
+                if self.account().schedule_awaiting == Some(request) {
+                    self.account_mut().schedule_awaiting = None;
+                    if !self.events_hidden {
+                        let when = crate::util::schedule_stamp(self.locale, due_at);
+                        let message = crate::i18n::gettext(self.locale, "Scheduled for {when}")
+                            .replace("{when}", &when);
+                        self.toast(message);
+                    }
+                }
+            }
+            Event::ScheduleFailed {
+                request,
+                chat,
+                parts,
+                error,
+            } => {
+                if self.account().schedule_awaiting == Some(request) {
+                    self.account_mut().schedule_awaiting = None;
+                    self.restore_scheduled_parts(&chat, parts);
+                    if !self.events_hidden {
+                        self.toast_error(schedule_problem_text(
+                            self.locale,
+                            ScheduleProblem::Failure(error),
+                        ));
+                    }
+                }
+            }
+            Event::ScheduledCancelled { cancelled, .. } => {
+                if !self.events_hidden {
+                    if cancelled {
+                        self.toast(crate::i18n::gettext(
+                            self.locale,
+                            "Scheduled message cancelled",
+                        ));
+                    } else {
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "It is already being sent.",
+                        ));
+                    }
+                }
+            }
             Event::GroupSaving { chat, saving } => {
                 if saving {
                     self.group_saving.insert(chat);
@@ -6196,6 +6514,9 @@ impl App {
                 // is discarded, so nothing else would clear this.
                 self.group_saving.clear();
                 self.timer_saving.clear();
+                self.scheduled.clear();
+                self.schedule_draft = None;
+                self.schedule_awaiting = None;
                 self.open_chat = None;
                 // Every recorded place named a chat of the account that just
                 // went away, but only when that account is the one on screen.
@@ -6285,6 +6606,7 @@ impl App {
             && chat.archived
             && self.chat(&chat.id).is_none_or(|known| !known.archived)
         {
+            self.account_mut().schedule_draft = None;
             if live {
                 self.actions.push(Action::CloseChat);
             } else {
@@ -6918,6 +7240,55 @@ impl App {
         }
     }
 
+    /// Puts a submission the worker refused back where it came from: its
+    /// attachments and caption return to the live composer, or to the chat's
+    /// draft when another chat or account is on screen.
+    fn restore_scheduled_parts(&mut self, chat: &str, parts: Vec<SchedulePart>) {
+        let mut pending = Vec::new();
+        let mut quoting = None;
+        let mut view_once = false;
+        let mut text = String::new();
+        for (index, part) in parts.into_iter().enumerate() {
+            if index == 0 {
+                quoting = part.quoting.clone();
+                view_once = part.view_once;
+                text = part
+                    .display
+                    .clone()
+                    .or_else(|| part.body.clone())
+                    .unwrap_or_default();
+            }
+            for attachment in part.attachments {
+                pending.push(match attachment {
+                    ScheduleAttachmentSource::Picture {
+                        width,
+                        height,
+                        rgba,
+                    } => Pending::Picture {
+                        width: width as usize,
+                        height: height as usize,
+                        rgba,
+                        texture: None,
+                    },
+                    ScheduleAttachmentSource::File { path, documents } => {
+                        if documents {
+                            Pending::Document(path)
+                        } else {
+                            Pending::File(path)
+                        }
+                    }
+                });
+            }
+        }
+        let open = !self.events_hidden && self.open_chat.as_deref() == Some(chat);
+        let target = quoting.clone();
+        self.restore_attachments(chat, pending, quoting, view_once);
+        if open && self.reply_to.is_none() && self.editing.is_none() {
+            self.reply_to = target;
+        }
+        self.restore_text(chat, text);
+    }
+
     /// Mirrors a chat's draft into the encrypted archive, so unsent text
     /// survives a restart. An empty text clears the stored row.
     fn store_draft(&self, chat: &str, text: &str) {
@@ -7334,6 +7705,7 @@ impl App {
         self.reset_notification_throttle(&id);
         if self.open_chat.as_deref() != Some(id.as_str()) {
             self.invalidate_composer_undo();
+            self.account_mut().schedule_draft = None;
             self.reaction_target = None;
             self.reaction_anchor = None;
             self.reaction_from_list = false;
@@ -7950,54 +8322,14 @@ impl App {
         self.clear_composer_popups();
         // Everything goes in the order it was staged, files in runs of one
         // kind; a picture between files splits the run around it.
-        enum Send {
-            Picture {
-                width: u32,
-                height: u32,
-                rgba: Vec<u8>,
-            },
-            Files {
-                documents: bool,
-                paths: Vec<PathBuf>,
-            },
-        }
-        let mut sends: Vec<Send> = Vec::new();
-        for staged in std::mem::take(&mut self.pending) {
-            let (documents, path) = match staged.item {
-                Pending::Picture {
-                    width,
-                    height,
-                    rgba,
-                    ..
-                } => {
-                    sends.push(Send::Picture {
-                        width: width as u32,
-                        height: height as u32,
-                        rgba: std::sync::Arc::try_unwrap(rgba).unwrap_or_else(|arc| (*arc).clone()),
-                    });
-                    continue;
-                }
-                Pending::File(path) => (false, path),
-                Pending::Document(path) => (true, path),
-            };
-            match sends.last_mut() {
-                Some(Send::Files {
-                    documents: kind,
-                    paths,
-                }) if *kind == documents => paths.push(path),
-                _ => sends.push(Send::Files {
-                    documents,
-                    paths: vec![path],
-                }),
-            }
-        }
+        let sends = composer_sends(std::mem::take(&mut self.pending));
         for send in sends {
             let chat = chat.clone();
             let caption = caption.take();
             let mentions = std::mem::take(&mut mentions);
             let quoting = quoting.take();
             self.backend.send(match send {
-                Send::Picture {
+                ComposerSend::Picture {
                     width,
                     height,
                     rgba,
@@ -8005,13 +8337,13 @@ impl App {
                     chat,
                     width,
                     height,
-                    rgba,
+                    rgba: std::sync::Arc::try_unwrap(rgba).unwrap_or_else(|arc| (*arc).clone()),
                     view_once,
                     caption,
                     mentions,
                     quoting,
                 },
-                Send::Files { documents, paths } => Command::SendFiles {
+                ComposerSend::Files { documents, paths } => Command::SendFiles {
                     chat,
                     paths,
                     documents,
@@ -8025,6 +8357,106 @@ impl App {
         // Everything staged has gone, so nothing is remembered about it.
         self.forget_unstaged_pictures();
         self.follow_outgoing();
+    }
+
+    /// Stores the open composer's text and attachments to go out at `due_at`.
+    /// The worker copies the attachments and owns the queue from here.
+    fn schedule_pending(
+        &mut self,
+        account: AccountId,
+        chat: ChatId,
+        due_at: i64,
+        text: String,
+        selected: Vec<ComposerMention>,
+    ) {
+        // Only the account and chat on screen may turn their composer into a
+        // scheduled send: a stale action must not consume another draft.
+        if account != self.account().id || self.open_chat.as_deref() != Some(chat.as_str()) {
+            return;
+        }
+        if self.editing.is_some()
+            || !self.chat(&chat).is_some_and(Chat::can_send)
+            || (self.composer.trim().is_empty() && self.pending.is_empty())
+        {
+            return;
+        }
+        let now = crate::util::now();
+        if !(now + crate::util::SCHEDULE_MIN_LEAD..=now + crate::util::SCHEDULE_MAX_LEAD)
+            .contains(&due_at)
+        {
+            return;
+        }
+        let view_once = self.pending_view_once;
+        let display = Some(text.trim().to_owned()).filter(|text| !text.trim().is_empty());
+        self.composer_mentions = selected;
+        let (body, mentions) = self.encode_composer_mentions(&chat, text.trim().to_owned());
+        let mut body = Some(body).filter(|body| !body.trim().is_empty());
+        let mut mentions = mentions;
+        let mut quoting = self.reply_to.take();
+        let mut display = display;
+        let mut view_once = view_once;
+        let sends = composer_sends(std::mem::take(&mut self.pending));
+        let mut parts = Vec::with_capacity(sends.len().max(1));
+        if sends.is_empty() {
+            parts.push(SchedulePart {
+                body: body.take(),
+                display: display.take(),
+                mentions: std::mem::take(&mut mentions),
+                quoting: quoting.take(),
+                view_once: std::mem::replace(&mut view_once, false),
+                attachments: Vec::new(),
+            });
+        } else {
+            for send in sends {
+                let attachments = match send {
+                    ComposerSend::Picture {
+                        width,
+                        height,
+                        rgba,
+                    } => vec![ScheduleAttachmentSource::Picture {
+                        width,
+                        height,
+                        rgba,
+                    }],
+                    ComposerSend::Files { documents, paths } => paths
+                        .into_iter()
+                        .map(|path| ScheduleAttachmentSource::File { path, documents })
+                        .collect(),
+                };
+                parts.push(SchedulePart {
+                    body: body.take(),
+                    display: display.take(),
+                    mentions: std::mem::take(&mut mentions),
+                    quoting: quoting.take(),
+                    view_once: std::mem::replace(&mut view_once, false),
+                    attachments,
+                });
+            }
+        }
+        self.pending_view_once = false;
+        self.composer.clear();
+        self.composer_mentions.clear();
+        self.reply_to = None;
+        self.drafts.remove(&chat);
+        self.draft_mentions.remove(&chat);
+        self.store_draft(&chat, "");
+        self.clear_composer_popups();
+        self.stop_composing(&chat);
+        self.composer_preview = None;
+        self.preview_seen = None;
+        self.dialog = None;
+        self.account_mut().schedule_draft = None;
+        self.forget_unstaged_pictures();
+        let request = self.account().schedule_sequence.wrapping_add(1);
+        self.account_mut().schedule_sequence = request;
+        self.account_mut().schedule_awaiting = Some(request);
+        self.backend.send(Command::ScheduleMessages {
+            request,
+            chat,
+            due_at,
+            parts,
+        });
+        self.focus_composer = true;
     }
 
     #[allow(dead_code)]
@@ -8768,6 +9200,7 @@ impl App {
                 }
             }
             Action::CloseChat => {
+                self.account_mut().schedule_draft = None;
                 self.close_info();
                 // A narrow window's Back from a picked call returns to the
                 // call history.
@@ -9627,6 +10060,18 @@ impl App {
                 caption,
                 mentions,
             } => self.send_pending(account, chat, caption, mentions),
+            Action::SchedulePending {
+                account,
+                chat,
+                due_at,
+                text,
+                mentions,
+            } => self.schedule_pending(account, chat, due_at, text, mentions),
+            Action::CancelScheduled { account, batch } => {
+                if let Some(target) = self.accounts.iter().find(|known| known.id == account) {
+                    target.backend.send(Command::CancelScheduled { batch });
+                }
+            }
             Action::RemovePending(index) => {
                 if index < self.pending.len() {
                     self.pending.remove(index);
@@ -10318,6 +10763,31 @@ impl App {
                     self.new_contact_last.clear();
                     self.new_contact_pending = false;
                 }
+                if let Dialog::ScheduleMessage(chat) = &dialog {
+                    // A stale action must not offer to schedule another
+                    // chat's composer, or a read-only chat's.
+                    if self.open_chat.as_deref() != Some(chat.as_str())
+                        || self.editing.is_some()
+                        || !self.chat(chat).is_some_and(Chat::can_send)
+                        || (self.composer.trim().is_empty() && self.pending.is_empty())
+                    {
+                        return;
+                    }
+                    let due = crate::util::next_schedule_slot(crate::util::now(), 15 * 60, 5 * 60);
+                    let Some(when) = crate::util::local_datetime(due) else {
+                        return;
+                    };
+                    self.account_mut().schedule_draft = Some(ScheduleDraft {
+                        chat: chat.clone(),
+                        date: when.date(),
+                        hour: when.hour(),
+                        minute: when.minute(),
+                    });
+                    self.backend.send(Command::LoadScheduled);
+                }
+                if matches!(dialog, Dialog::ScheduledQueue(_)) {
+                    self.backend.send(Command::LoadScheduled);
+                }
                 self.contact_edit = None;
                 self.group_name_edit = None;
                 self.group_description_edit = None;
@@ -10334,6 +10804,7 @@ impl App {
                 {
                     return;
                 }
+                self.account_mut().schedule_draft = None;
                 if let Some((chat, round)) = self
                     .new_group
                     .as_ref()
@@ -11961,7 +12432,9 @@ impl App {
         self.tick_video(ctx);
         self.apply_actions(ctx);
         // The menu is written after the actions, so a click next frame
-        // resolves against the names this frame shows.
+        // resolves against the names this frame shows. A picture decoded
+        // since the last frame is filed first, so the view can use it.
+        self.tray_avatars.poll();
         self.sync_tray();
         self.sync_chat_export_permission();
         self.sync_prefetch();
@@ -16593,7 +17066,10 @@ fn composer_format_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ChatKind, Content, Dialog, Media, MediaState, ReplyTarget, ToastKind};
+    use crate::model::{
+        ChatKind, Content, Dialog, LastMessage, Media, MediaState, ReplyTarget, ScheduledMessage,
+        ScheduledStatus, ToastKind,
+    };
 
     fn composer_undo_boundary_frame(
         app: &mut App,
@@ -26379,15 +26855,24 @@ mod tests {
     fn the_tray_hides_names_behind_the_app_lock_and_without_notification_content() {
         let now = crate::util::now();
         let mut locked = app();
-        locked
-            .chats
-            .push(unread_chat("1@s.whatsapp.net", "Ada", 1, 10));
+        locked.chats.push(chat_with_last(
+            "1@s.whatsapp.net",
+            "Ada",
+            "1@s.whatsapp.net",
+            None,
+            "a private line",
+        ));
         locked.settings.app_lock_hash = Some(crate::app_lock::verifier("secret"));
         locked.lock_app();
         let view = locked.tray_unread_view(now);
         assert!(view.hidden);
         assert!(view.slots.iter().all(Option::is_none));
+        assert!(view.slots.iter().flatten().all(|slot| slot.icon.is_none()));
         assert!(!view.more);
+        assert!(
+            locked.tray_chat_preview(0, &locked.chats[0]).is_none(),
+            "the app lock hides the last message too"
+        );
 
         // Even a stale snapshot of names opens nothing while they are hidden.
         locked.tray_unread = TrayUnread {
@@ -26396,6 +26881,7 @@ mod tests {
                     account: AccountId::first(),
                     chat: "1@s.whatsapp.net".into(),
                     label: "Ada".into(),
+                    icon: None,
                 }),
                 None,
                 None,
@@ -26412,13 +26898,23 @@ mod tests {
 
         let mut without_content = app();
         without_content.settings.notification_content = false;
-        without_content
-            .chats
-            .push(unread_chat("1@s.whatsapp.net", "Ada", 1, 10));
+        without_content.chats.push(chat_with_last(
+            "1@s.whatsapp.net",
+            "Ada",
+            "1@s.whatsapp.net",
+            None,
+            "a private line",
+        ));
         let view = without_content.tray_unread_view(now);
         assert!(view.hidden);
         assert!(view.slots.iter().all(Option::is_none));
+        assert!(view.slots.iter().flatten().all(|slot| slot.icon.is_none()));
         assert!(!view.more);
+        assert!(
+            without_content
+                .tray_chat_preview(0, &without_content.chats[0])
+                .is_none()
+        );
     }
 
     #[test]
@@ -26594,10 +27090,17 @@ mod tests {
 
     #[test]
     fn the_tray_step_writes_only_differences_and_hides_before_it_renames() {
+        use fastframe_tray::{EntryUpdate, MenuIcon};
+        let icon = |value: u8| {
+            std::sync::Arc::new(
+                MenuIcon::from_rgba(vec![value; 32 * 32 * 4], 32, 32).expect("32 by 32 icon"),
+            )
+        };
         let slot = |account: &str, chat: &str, label: &str| TraySlot {
             account: AccountId::from(account),
             chat: chat.into(),
             label: label.into(),
+            icon: None,
         };
         let empty = TrayUnread::default();
         let one = TrayUnread {
@@ -26608,8 +27111,9 @@ mod tests {
         assert_eq!(
             tray_unread_step(&empty, &one),
             [
-                TrayChange::Label(TRAY_UNREAD_IDS[0], "Ada".into()),
-                TrayChange::Visible(TRAY_UNREAD_IDS[0], true),
+                EntryUpdate::Label(TRAY_UNREAD_IDS[0], "Ada".into()),
+                EntryUpdate::Icon(TRAY_UNREAD_IDS[0], None),
+                EntryUpdate::Visible(TRAY_UNREAD_IDS[0], true),
             ]
         );
         // The same menu again writes nothing.
@@ -26617,17 +27121,23 @@ mod tests {
 
         // A different chat in the same slot leaves its place first, so a
         // click cannot land on the old name, and comes back with its own.
-        let other = TrayUnread {
+        let other_icon = icon(7);
+        let mut other = TrayUnread {
             slots: [Some(slot("1", "b", "Bob")), None, None, None, None, None],
             more: false,
             hidden: false,
         };
+        other.slots[0].as_mut().unwrap().icon = Some(std::sync::Arc::clone(&other_icon));
         assert_eq!(
             tray_unread_step(&one, &other),
             [
-                TrayChange::Visible(TRAY_UNREAD_IDS[0], false),
-                TrayChange::Label(TRAY_UNREAD_IDS[0], "Bob".into()),
-                TrayChange::Visible(TRAY_UNREAD_IDS[0], true),
+                EntryUpdate::Visible(TRAY_UNREAD_IDS[0], false),
+                EntryUpdate::Label(TRAY_UNREAD_IDS[0], "Bob".into()),
+                EntryUpdate::Icon(
+                    TRAY_UNREAD_IDS[0],
+                    Some((*std::sync::Arc::clone(&other_icon)).clone())
+                ),
+                EntryUpdate::Visible(TRAY_UNREAD_IDS[0], true),
             ]
         );
 
@@ -26636,7 +27146,24 @@ mod tests {
         renamed.slots[0].as_mut().unwrap().label = "Ada L.".into();
         assert_eq!(
             tray_unread_step(&one, &renamed),
-            [TrayChange::Label(TRAY_UNREAD_IDS[0], "Ada L.".into())]
+            [EntryUpdate::Label(TRAY_UNREAD_IDS[0], "Ada L.".into())]
+        );
+
+        // A new picture on the same chat only writes the icon.
+        let mut pictured = one.clone();
+        let picture = icon(9);
+        pictured.slots[0].as_mut().unwrap().icon = Some(std::sync::Arc::clone(&picture));
+        assert_eq!(
+            tray_unread_step(&one, &pictured),
+            [EntryUpdate::Icon(
+                TRAY_UNREAD_IDS[0],
+                Some((*picture).clone())
+            )]
+        );
+        // And removing it writes the same one update with `None`.
+        assert_eq!(
+            tray_unread_step(&pictured, &one),
+            [EntryUpdate::Icon(TRAY_UNREAD_IDS[0], None)]
         );
 
         // Hiding writes the hides first and the private line last; showing
@@ -26648,22 +27175,22 @@ mod tests {
         let changes = tray_unread_step(&one, &hidden);
         assert_eq!(
             changes.first(),
-            Some(&TrayChange::Visible(TRAY_UNREAD_IDS[0], false))
+            Some(&EntryUpdate::Visible(TRAY_UNREAD_IDS[0], false))
         );
         assert_eq!(
             changes.last(),
-            Some(&TrayChange::Visible(TRAY_PRIVATE, true))
+            Some(&EntryUpdate::Visible(TRAY_PRIVATE, true))
         );
         assert_eq!(
             changes
                 .iter()
-                .filter(|change| **change == TrayChange::Visible(TRAY_PRIVATE, true))
+                .filter(|change| **change == EntryUpdate::Visible(TRAY_PRIVATE, true))
                 .count(),
             1
         );
         assert_eq!(
             tray_unread_step(&hidden, &one).first(),
-            Some(&TrayChange::Visible(TRAY_PRIVATE, false))
+            Some(&EntryUpdate::Visible(TRAY_PRIVATE, false))
         );
 
         // More appears after the names, and goes before them.
@@ -26673,11 +27200,11 @@ mod tests {
         };
         assert_eq!(
             tray_unread_step(&one, &more),
-            [TrayChange::Visible(TRAY_MORE, true)]
+            [EntryUpdate::Visible(TRAY_MORE, true)]
         );
         assert_eq!(
             tray_unread_step(&more, &one),
-            [TrayChange::Visible(TRAY_MORE, false)]
+            [EntryUpdate::Visible(TRAY_MORE, false)]
         );
     }
 
@@ -26701,6 +27228,287 @@ mod tests {
         // Windows menus read a single ampersand as a mnemonic marker.
         assert_eq!(tray_label_with("Tom & Jerry", false), "Tom & Jerry");
         assert_eq!(tray_label_with("Tom & Jerry", true), "Tom && Jerry");
+    }
+
+    #[test]
+    fn tray_previews_are_one_line_and_fit_the_menu() {
+        assert_eq!(tray_preview_with("Ada\tLovelace", false), "Ada Lovelace");
+        assert_eq!(tray_preview_with("a\n\nb\u{1}c", false), "a b c");
+        assert_eq!(
+            tray_preview_with("Ada\u{202E}Lovelace", false),
+            "Ada Lovelace"
+        );
+        assert_eq!(
+            tray_preview_with("Ada\u{200B}Lovelace", false),
+            "Ada Lovelace"
+        );
+        assert_eq!(tray_preview_with("  spaced  out  ", false), "spaced out");
+        let long = "x".repeat(TRAY_PREVIEW_MAX + 10);
+        let preview = tray_preview_with(&long, false);
+        assert_eq!(preview.chars().count(), TRAY_PREVIEW_MAX);
+        assert!(preview.ends_with('…'));
+        assert_eq!(tray_preview_with("Tom & Jerry", true), "Tom && Jerry");
+
+        // The name and preview are each cleaned once, then joined: a Windows
+        // `&` is doubled in its own piece, never again after joining.
+        assert_eq!(
+            tray_entry_label_with("Ada", Some("hello"), false, true),
+            "Ada\nhello"
+        );
+        assert_eq!(
+            tray_entry_label_with("Ada", Some("hello"), false, false),
+            "Ada · hello"
+        );
+        assert_eq!(tray_entry_label_with("Ada", None, false, true), "Ada");
+        assert_eq!(
+            tray_entry_label_with("Tom & Jerry", Some("A & B"), true, true),
+            "Tom && Jerry\nA && B"
+        );
+    }
+
+    /// A chat with one last message, as the archive keeps it.
+    fn chat_with_last(
+        id: &str,
+        name: &str,
+        sender: &str,
+        sender_name: Option<&str>,
+        summary: &str,
+    ) -> Chat {
+        let mut chat = unread_chat(id, name, 1, 10);
+        chat.last = Some(LastMessage {
+            from_me: false,
+            sender: sender.into(),
+            sender_name: sender_name.map(str::to_owned),
+            summary: summary.into(),
+            full: format!("{summary}\nsecond line"),
+            labelled: false,
+            status: Delivery::Sent,
+        });
+        chat
+    }
+
+    #[test]
+    fn the_tray_preview_names_mentions_only_with_the_accounts_contacts() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        second.chats.push(chat_with_last(
+            "5@s.whatsapp.net",
+            "Number five",
+            "5@s.whatsapp.net",
+            None,
+            "oi @15550001111",
+        ));
+        app.accounts.push(second);
+        app.chats.push(chat_with_last(
+            "6@s.whatsapp.net",
+            "Six",
+            "15550001111@s.whatsapp.net",
+            None,
+            "oi @15550001111",
+        ));
+        app.contacts.insert(
+            "15550001111@s.whatsapp.net".into(),
+            Contact {
+                id: "15550001111@s.whatsapp.net".into(),
+                full_name: Some("Grace Hopper".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+
+        let view = app.tray_unread_view(crate::util::now());
+        let other = view
+            .slots
+            .iter()
+            .flatten()
+            .find(|slot| slot.chat == "5@s.whatsapp.net")
+            .expect("the other account's chat");
+        assert!(
+            other.label.contains("@15550001111"),
+            "another account's mention stays as typed: {}",
+            other.label
+        );
+        assert!(!other.label.contains("Grace Hopper"));
+
+        let active = view
+            .slots
+            .iter()
+            .flatten()
+            .find(|slot| slot.chat == "6@s.whatsapp.net")
+            .expect("the account on screen");
+        assert!(
+            active.label.contains("oi @Grace Hopper"),
+            "the account on screen resolves its contacts: {}",
+            active.label
+        );
+        assert!(
+            !active.label.contains("second line"),
+            "the tray uses the one-line summary, not the full body"
+        );
+    }
+
+    #[test]
+    fn the_tray_preview_prefixes_a_groups_sender() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        let group = chat_with_last(
+            "123@g.us",
+            "Team",
+            "15550001111@s.whatsapp.net",
+            Some("Ada Lovelace"),
+            "hello",
+        );
+        app.chats.push(group.clone());
+        app.contacts.insert(
+            "15550001111@s.whatsapp.net".into(),
+            Contact {
+                id: "15550001111@s.whatsapp.net".into(),
+                full_name: Some("Ada Lovelace".into()),
+                first_name: Some("Ada".into()),
+                push_name: None,
+            },
+        );
+        assert_eq!(
+            app.tray_chat_preview(0, &group).as_deref(),
+            Some("Ada: hello"),
+            "the account on screen uses its contact's short name"
+        );
+
+        second.chats.push(chat_with_last(
+            "456@g.us",
+            "Other team",
+            "25550002222@s.whatsapp.net",
+            Some("Bob Builder"),
+            "hello",
+        ));
+        second.chats.push(chat_with_last(
+            "789@g.us",
+            "Third team",
+            "35550003333@s.whatsapp.net",
+            None,
+            "hello",
+        ));
+        second.chats.push(chat_with_last(
+            "999@g.us",
+            "Markup team",
+            "45550004444@s.whatsapp.net",
+            Some("Cara"),
+            "*hello* _there_",
+        ));
+        app.accounts.push(second);
+        assert_eq!(
+            app.tray_chat_preview(1, &app.accounts[1].chats[0])
+                .as_deref(),
+            Some("Bob Builder: hello"),
+            "another account goes by the push name its phone sent"
+        );
+        assert_eq!(
+            app.tray_chat_preview(1, &app.accounts[1].chats[1])
+                .as_deref(),
+            Some("hello"),
+            "without a sender name no empty prefix is added"
+        );
+        assert_eq!(
+            app.tray_chat_preview(1, &app.accounts[1].chats[2])
+                .as_deref(),
+            Some("Cara: hello there"),
+            "another account still loses WhatsApp markup"
+        );
+    }
+
+    #[test]
+    fn the_tray_preview_translates_a_labelled_summary() {
+        let mut app = app();
+        app.locale = Locale::Spanish;
+        let mut chat = chat_with_last(
+            "6@s.whatsapp.net",
+            "Six",
+            "6@s.whatsapp.net",
+            None,
+            "Photo: look",
+        );
+        chat.last.as_mut().unwrap().labelled = true;
+        assert_eq!(
+            app.tray_chat_preview(0, &chat).as_deref(),
+            Some("Foto: look")
+        );
+    }
+
+    #[test]
+    fn a_chat_without_a_last_message_has_no_preview() {
+        let app = app();
+        let chat = unread_chat("6@s.whatsapp.net", "Six", 1, 10);
+        assert!(app.tray_chat_preview(0, &chat).is_none());
+        assert_eq!(app.tray_chat_label(0, &chat), "Six");
+    }
+
+    #[test]
+    fn the_tray_reads_each_accounts_own_avatar() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(root.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (mut second, _) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        app.chats
+            .push(unread_chat("1@s.whatsapp.net", "First", 1, 10));
+        second
+            .chats
+            .push(unread_chat("2@s.whatsapp.net", "Second", 1, 20));
+        app.accounts.push(second);
+
+        let write = |path: &std::path::Path, color: [u8; 4]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let picture = image::RgbaImage::from_pixel(32, 32, image::Rgba(color));
+            image::DynamicImage::ImageRgba8(picture).save(path).unwrap();
+        };
+        write(
+            &app.accounts[0].dirs.avatar_file("1@s.whatsapp.net", false),
+            [200, 30, 40, 255],
+        );
+        write(
+            &app.accounts[1].dirs.avatar_file("2@s.whatsapp.net", false),
+            [20, 150, 90, 255],
+        );
+
+        let now = crate::util::now();
+        let mut view = app.tray_unread_view(now);
+        for _ in 0..400 {
+            if view.slots.iter().flatten().all(|slot| slot.icon.is_some()) {
+                break;
+            }
+            app.tray_avatars.poll();
+            std::thread::sleep(Duration::from_millis(5));
+            view = app.tray_unread_view(now);
+        }
+        let first = view.slots[1].as_ref().expect("the active account's slot");
+        let other = view.slots[0].as_ref().expect("the other account's slot");
+        assert_eq!(first.chat, "1@s.whatsapp.net");
+        assert_eq!(other.chat, "2@s.whatsapp.net");
+        let first = first.icon.as_ref().expect("the active account's picture");
+        let other = other.icon.as_ref().expect("the other account's picture");
+        assert_ne!(
+            first.rgba(),
+            other.rgba(),
+            "each account's picture comes from its own cache"
+        );
     }
 
     #[test]
@@ -30792,6 +31600,481 @@ mod tests {
             [Staged { item: Pending::Document(path), .. }]
                 if path == std::path::Path::new("/fixture/b.png")
         ));
+    }
+
+    /// A scheduled submission carries its caption, mentions, quote and the
+    /// view-once choice on the first part only, then each attachment run.
+    #[test]
+    fn scheduling_a_composer_splits_it_like_a_send_and_keeps_the_first_part_furnished() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "120363000000000001@g.us";
+        let peer = "15550001111@s.whatsapp.net";
+        let mut group = Chat::new(chat.into(), "Fixture group".into());
+        group.participants = vec![peer.into()];
+        app.chats.push(group);
+        app.open_chat = Some(chat.into());
+        app.composer = "hello @Mira".into();
+        app.reply_to = Some(crate::model::ReplyTarget {
+            id: "original".into(),
+            chat: None,
+        });
+        app.pending_view_once = true;
+        app.stage(Pending::Picture {
+            width: 1,
+            height: 1,
+            rgba: std::sync::Arc::new(vec![1, 2, 3, 4]),
+            texture: None,
+        });
+        app.stage(Pending::File("/fixture/a.pdf".into()));
+        app.stage(Pending::Document("/fixture/b.zip".into()));
+        app.stage(Pending::Document("/fixture/c.zip".into()));
+        let due_at = crate::util::now() + 3600;
+        let mention = ComposerMention {
+            id: peer.into(),
+            name: "Mira".into(),
+        };
+        app.apply(
+            Action::SchedulePending {
+                account: app.account().id.clone(),
+                chat: chat.into(),
+                due_at,
+                text: "hello @Mira".into(),
+                mentions: vec![mention.clone()],
+            },
+            &egui::Context::default(),
+        );
+        let request = app.account().schedule_awaiting.expect("an answer is due");
+        assert_eq!(request, app.account().schedule_sequence);
+        let command = std::iter::from_fn(|| commands.try_recv().ok())
+            .find(|command| matches!(command, Command::ScheduleMessages { .. }))
+            .expect("the submission goes to the worker");
+        let Command::ScheduleMessages {
+            request: sent_request,
+            chat: sent_chat,
+            due_at: sent_due,
+            parts,
+        } = command
+        else {
+            unreachable!()
+        };
+        assert_eq!(sent_request, request);
+        assert_eq!(sent_chat, chat);
+        assert_eq!(sent_due, due_at);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].body.as_deref(), Some("hello @15550001111"));
+        assert_eq!(parts[0].display.as_deref(), Some("hello @Mira"));
+        assert_eq!(parts[0].mentions, [peer.to_owned()]);
+        assert_eq!(
+            parts[0].quoting,
+            Some(crate::model::ReplyTarget {
+                id: "original".into(),
+                chat: None
+            })
+        );
+        assert!(parts[0].view_once);
+        assert!(matches!(
+            parts[0].attachments.as_slice(),
+            [ScheduleAttachmentSource::Picture {
+                width: 1,
+                height: 1,
+                ..
+            }]
+        ));
+        assert!(parts[1].body.is_none());
+        assert!(parts[1].display.is_none());
+        assert!(parts[1].mentions.is_empty());
+        assert!(parts[1].quoting.is_none());
+        assert!(!parts[1].view_once);
+        assert!(matches!(
+            parts[1].attachments.as_slice(),
+            [ScheduleAttachmentSource::File { path, documents: false }]
+                if path == std::path::Path::new("/fixture/a.pdf")
+        ));
+        assert!(matches!(
+            parts[2].attachments.as_slice(),
+            [
+                ScheduleAttachmentSource::File { path: first, documents: true },
+                ScheduleAttachmentSource::File { path: second, documents: true }
+            ] if first == std::path::Path::new("/fixture/b.zip")
+                && second == std::path::Path::new("/fixture/c.zip")
+        ));
+        assert!(app.composer.is_empty());
+        assert!(app.pending.is_empty());
+        assert!(!app.pending_view_once);
+        assert!(app.reply_to.is_none());
+        assert!(app.dialog.is_none());
+        assert!(app.account().schedule_draft.is_none());
+        assert!(!app.drafts.contains_key(chat));
+    }
+
+    /// Only a draft with content in the chat on screen opens the schedule
+    /// dialog; closing it leaves the composer alone.
+    #[test]
+    fn the_schedule_dialog_needs_writable_content_and_cancelling_keeps_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        let ctx = egui::Context::default();
+        app.composer = "A synthetic draft".into();
+        app.apply(
+            Action::ShowDialog(Dialog::ScheduleMessage(chat.into())),
+            &ctx,
+        );
+        assert_eq!(app.dialog, Some(Dialog::ScheduleMessage(chat.into())));
+        let draft = app.account().schedule_draft.clone().expect("the draft");
+        assert_eq!(draft.chat, chat);
+        let due = crate::util::schedule_timestamp(draft.date, draft.hour, draft.minute)
+            .expect("a local time");
+        assert!(due >= crate::util::now() + 15 * 60);
+        assert_eq!(due % 300, 0, "the next five-minute slot");
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::LoadScheduled)),
+            "the queue is read for the dialog"
+        );
+        app.apply(Action::CloseDialog, &ctx);
+        assert!(app.account().schedule_draft.is_none());
+        assert_eq!(app.composer, "A synthetic draft", "Cancel sends nothing");
+
+        app.composer.clear();
+        app.apply(
+            Action::ShowDialog(Dialog::ScheduleMessage(chat.into())),
+            &ctx,
+        );
+        assert!(
+            app.dialog.is_none(),
+            "an empty composer has nothing to schedule"
+        );
+
+        app.composer = "A synthetic draft".into();
+        app.editing = Some("message".into());
+        app.apply(
+            Action::ShowDialog(Dialog::ScheduleMessage(chat.into())),
+            &ctx,
+        );
+        assert!(app.dialog.is_none(), "an edit goes out now, not later");
+        app.editing = None;
+
+        if let Some(chat) = app.chats.iter_mut().find(|row| row.id == chat) {
+            chat.read_only = true;
+        }
+        app.apply(
+            Action::ShowDialog(Dialog::ScheduleMessage(chat.into())),
+            &ctx,
+        );
+        assert!(app.dialog.is_none(), "a read-only chat cannot schedule");
+        if let Some(chat) = app.chats.iter_mut().find(|row| row.id == chat) {
+            chat.read_only = false;
+        }
+        app.apply(
+            Action::ShowDialog(Dialog::ScheduledQueue(chat.into())),
+            &ctx,
+        );
+        assert_eq!(app.dialog, Some(Dialog::ScheduledQueue(chat.into())));
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::LoadScheduled)),
+            "the queue is read when it opens"
+        );
+    }
+
+    /// A queued submission the worker refuses never overwrites text typed
+    /// since, and still gives back its attachments.
+    #[test]
+    fn a_refused_submission_keeps_newer_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        app.account_mut().schedule_awaiting = Some(8);
+        app.composer = "newer text".into();
+        app.apply_backend_event(
+            Event::ScheduleFailed {
+                request: 8,
+                chat: chat.into(),
+                parts: vec![SchedulePart {
+                    body: Some("older text".into()),
+                    display: Some("older text".into()),
+                    mentions: Vec::new(),
+                    quoting: None,
+                    view_once: false,
+                    attachments: vec![ScheduleAttachmentSource::File {
+                        path: "/fixture/notes.pdf".into(),
+                        documents: false,
+                    }],
+                }],
+                error: ScheduleFailure::Unavailable,
+            },
+            true,
+        );
+        assert_eq!(app.composer, "newer text");
+        assert!(matches!(
+            app.pending.as_slice(),
+            [Staged { item: Pending::File(path), .. }]
+                if path == std::path::Path::new("/fixture/notes.pdf")
+        ));
+    }
+
+    /// A queued submission the worker refuses comes back to the composer with
+    /// its attachments, quote and privacy choice, and says why.
+    #[test]
+    fn a_refused_submission_returns_its_text_and_attachments() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        app.account_mut().schedule_awaiting = Some(7);
+        let quoting = crate::model::ReplyTarget {
+            id: "original".into(),
+            chat: None,
+        };
+        app.apply_backend_event(
+            Event::ScheduleFailed {
+                request: 7,
+                chat: chat.into(),
+                parts: vec![SchedulePart {
+                    body: Some("hello".into()),
+                    display: Some("hello".into()),
+                    mentions: Vec::new(),
+                    quoting: Some(quoting.clone()),
+                    view_once: true,
+                    attachments: vec![
+                        ScheduleAttachmentSource::Picture {
+                            width: 1,
+                            height: 1,
+                            rgba: std::sync::Arc::new(vec![1, 2, 3, 4]),
+                        },
+                        ScheduleAttachmentSource::File {
+                            path: "/fixture/notes.pdf".into(),
+                            documents: true,
+                        },
+                    ],
+                }],
+                error: ScheduleFailure::Store,
+            },
+            true,
+        );
+        assert!(app.account().schedule_awaiting.is_none());
+        assert_eq!(app.composer, "hello");
+        assert_eq!(app.reply_to, Some(quoting));
+        assert!(app.pending_view_once);
+        assert!(matches!(
+            app.pending.as_slice(),
+            [
+                Staged { item: Pending::Picture { width: 1, height: 1, .. }, .. },
+                Staged { item: Pending::Document(path), .. }
+            ] if path == std::path::Path::new("/fixture/notes.pdf")
+        ));
+        let toast = app
+            .toasts
+            .iter()
+            .find(|toast| toast.kind == ToastKind::Error)
+            .expect("the refusal is said");
+        assert_eq!(toast.message, "Could not save the scheduled message.");
+    }
+
+    /// A refused submission for an account that is not on screen waits in
+    /// that account's draft, and the window says nothing.
+    #[test]
+    fn a_hidden_account_restores_its_scheduled_submission_without_a_toast() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let chat = "fixture@s.whatsapp.net";
+        app.composer = "the window's own draft".into();
+        app.accounts[1]
+            .chats
+            .push(Chat::new(chat.into(), "Fixture".into()));
+        app.active = 1;
+        app.accounts[1].schedule_awaiting = Some(3);
+        app.events_hidden = true;
+        app.apply_backend_event(
+            Event::ScheduleFailed {
+                request: 3,
+                chat: chat.into(),
+                parts: vec![SchedulePart {
+                    body: Some("hello".into()),
+                    display: Some("hello".into()),
+                    mentions: Vec::new(),
+                    quoting: None,
+                    view_once: false,
+                    attachments: vec![ScheduleAttachmentSource::File {
+                        path: "/fixture/notes.pdf".into(),
+                        documents: false,
+                    }],
+                }],
+                error: ScheduleFailure::MissingFile,
+            },
+            false,
+        );
+        app.events_hidden = false;
+        app.active = 0;
+        assert_eq!(app.composer, "the window's own draft");
+        assert!(app.toasts.is_empty());
+        assert_eq!(
+            app.accounts[1].drafts.get(chat).map(String::as_str),
+            Some("hello")
+        );
+        assert!(matches!(
+            app.accounts[1].attachment_drafts[chat].pending.as_slice(),
+            [Staged { item: Pending::File(path), .. }]
+                if path == std::path::Path::new("/fixture/notes.pdf")
+        ));
+    }
+
+    #[test]
+    fn a_stored_submission_confirms_its_time_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "fixture@s.whatsapp.net";
+        app.account_mut().schedule_awaiting = Some(9);
+        let due_at = crate::util::now() + 3600;
+        app.apply_backend_event(
+            Event::ScheduleStored {
+                request: 9,
+                chat: chat.into(),
+                due_at,
+                batch: "batch".into(),
+            },
+            true,
+        );
+        assert!(app.account().schedule_awaiting.is_none());
+        let toast = app.toasts.last().expect("the confirmation");
+        assert_eq!(
+            toast.message,
+            format!(
+                "Scheduled for {}",
+                crate::util::schedule_stamp(app.locale, due_at)
+            )
+        );
+        // A late answer for another submission changes nothing.
+        app.account_mut().schedule_awaiting = Some(10);
+        app.apply_backend_event(
+            Event::ScheduleStored {
+                request: 9,
+                chat: chat.into(),
+                due_at,
+                batch: "batch".into(),
+            },
+            true,
+        );
+        assert_eq!(app.account().schedule_awaiting, Some(10));
+        assert_eq!(app.toasts.len(), 1);
+    }
+
+    /// The queue belongs to its account: a hidden account keeps its rows and
+    /// raises no toast in the window.
+    #[test]
+    fn a_hidden_account_keeps_its_scheduled_queue() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let row = ScheduledMessage {
+            id: 1,
+            batch: "batch".into(),
+            position: 0,
+            chat: "fixture@s.whatsapp.net".into(),
+            created_at: 0,
+            due_at: 100,
+            status: ScheduledStatus::Queued,
+            body: Some("hello".into()),
+            display: Some("hello".into()),
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+            attachments: Vec::new(),
+            error: None,
+            attempts: 0,
+            next_attempt_at: 0,
+            dir: None,
+        };
+        app.active = 1;
+        app.events_hidden = true;
+        app.apply_backend_event(Event::Scheduled(vec![row.clone()]), false);
+        app.events_hidden = false;
+        app.active = 0;
+        assert!(app.accounts[0].scheduled.is_empty());
+        assert_eq!(app.accounts[1].scheduled, [row]);
+        assert!(app.toasts.is_empty());
+    }
+
+    #[test]
+    fn cancelling_a_submission_reaches_its_own_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut commands) = two_accounts(directory.path());
+        let second = app.accounts[1].id.clone();
+        app.apply(
+            Action::CancelScheduled {
+                account: second,
+                batch: "batch".into(),
+            },
+            &egui::Context::default(),
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::CancelScheduled { batch }) if batch == "batch"
+        ));
+    }
+
+    #[test]
+    fn scheduling_outside_the_window_or_without_content_sends_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        app.composer = "A synthetic draft".into();
+        let account = app.account().id.clone();
+        let schedule = |app: &mut App, due_at| {
+            app.apply(
+                Action::SchedulePending {
+                    account: account.clone(),
+                    chat: chat.into(),
+                    due_at,
+                    text: app.composer.clone(),
+                    mentions: Vec::new(),
+                },
+                &egui::Context::default(),
+            );
+        };
+        let now = crate::util::now();
+        let sent = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::ScheduleMessages { .. }))
+        };
+        schedule(&mut app, now + crate::util::SCHEDULE_MIN_LEAD - 1);
+        assert!(!sent(&mut commands));
+        schedule(&mut app, now + crate::util::SCHEDULE_MAX_LEAD + 1);
+        assert!(!sent(&mut commands));
+        if let Some(chat) = app.chats.iter_mut().find(|row| row.id == chat) {
+            chat.read_only = true;
+        }
+        schedule(&mut app, now + 3600);
+        assert!(!sent(&mut commands));
+        if let Some(chat) = app.chats.iter_mut().find(|row| row.id == chat) {
+            chat.read_only = false;
+        }
+        app.composer.clear();
+        schedule(&mut app, now + 3600);
+        assert!(!sent(&mut commands));
+        app.composer = "A synthetic draft".into();
+        schedule(&mut app, now + crate::util::SCHEDULE_MIN_LEAD);
+        assert!(sent(&mut commands), "the earliest allowed time is kept");
     }
 
     #[test]
@@ -35182,6 +36465,42 @@ mod app_lock_tests {
         assert_eq!(app.open_chat, None, "not while locked");
         try_password(&mut app, &ctx, PASSWORD);
         assert_eq!(app.open_chat.as_deref(), Some(CHAT), "opened once unlocked");
+    }
+
+    /// Scheduling is private content changing the queue, so the lock drops
+    /// both the submission and a cancellation.
+    #[test]
+    fn the_lock_drops_scheduling_actions() {
+        let ctx = egui::Context::default();
+        let mut app = app_with(settings(Some(PASSWORD)));
+        app.backend.record_demo_commands();
+        app.chats = vec![Chat::new(CHAT.into(), "Ada".into())];
+        app.open_chat = Some(CHAT.into());
+        app.composer = "A synthetic draft".into();
+        let account = app.account().id.clone();
+        app.apply(
+            Action::SchedulePending {
+                account: account.clone(),
+                chat: CHAT.into(),
+                due_at: crate::util::now() + 3600,
+                text: app.composer.clone(),
+                mentions: Vec::new(),
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::CancelScheduled {
+                account,
+                batch: "batch".into(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "A synthetic draft");
+        assert!(app.account().schedule_awaiting.is_none());
+        assert!(
+            app.backend.take_demo_commands().is_empty(),
+            "nothing reaches the worker while locked"
+        );
     }
 
     fn attention_requested(ctx: &egui::Context) -> bool {

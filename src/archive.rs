@@ -36,6 +36,7 @@ mod receipts;
 mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;
+mod scheduled;
 mod stars;
 mod stickers;
 pub use polls::PollVote;
@@ -49,6 +50,10 @@ pub struct Removed {
     pub existed: bool,
     /// Attachment paths the removed messages pointed at.
     pub media: Vec<PathBuf>,
+    /// Scheduled item folders under `state/scheduled` that went with the chat.
+    /// A phone-side cut that keeps newer messages keeps future sends, so this
+    /// stays empty there.
+    pub scheduled: Vec<String>,
 }
 
 /// Recent phone sticker metadata, last-used time, and optional local file.
@@ -599,6 +604,7 @@ impl Archive {
         connection.execute_batch(labels::SCHEMA)?;
         connection.execute_batch(polls::SCHEMA)?;
         connection.execute_batch(drafts::SCHEMA)?;
+        connection.execute_batch(scheduled::SCHEMA)?;
         connection.execute_batch(auto_reply::SCHEMA)?;
         connection.execute_batch(stickers::SCHEMA)?;
         connection.execute_batch(favorites::SCHEMA)?;
@@ -1422,6 +1428,15 @@ impl Archive {
              WHERE excluded.updated_at > drafts.updated_at",
             params![lid_chat, phone_chat],
         )?;
+        // A scheduled send made before the mapping was known belongs to the
+        // phone-number chat now. Both the destination and a quote source move.
+        let scheduled_moved = transaction.execute(
+            "UPDATE scheduled_messages SET chat = ?2 WHERE chat = ?1",
+            params![lid_chat, phone_chat],
+        )? + transaction.execute(
+            "UPDATE scheduled_messages SET quoting_chat = ?2 WHERE quoting_chat = ?1",
+            params![lid_chat, phone_chat],
+        )?;
         transaction.execute(
             "INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
              SELECT ?2, mode, allow_group, cooldown_secs, updated_at FROM ai_auto_reply WHERE chat = ?1
@@ -1493,7 +1508,7 @@ impl Archive {
         self.purge_chat_rows(&lid_chat)?;
         transaction.execute("DELETE FROM chats WHERE id = ?1", params![lid_chat])?;
         transaction.commit()?;
-        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat)
+        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || scheduled_moved > 0)
     }
 
     /// Both copies of each message that merging `from` into `to` meets and
@@ -2378,6 +2393,7 @@ impl Archive {
             Removed {
                 existed: true,
                 media,
+                scheduled: Vec::new(),
             }
         } else if delete {
             self.delete_chat(chat)?
@@ -2394,12 +2410,17 @@ impl Archive {
     /// sync action does not announce a removal twice.
     pub fn delete_chat(&self, chat: &str) -> Result<Removed> {
         let media = self.chat_media(chat)?;
+        let scheduled = self.scheduled_dirs_for_chat(chat)?;
         let existed = self
             .connection
             .execute("DELETE FROM chats WHERE id = ?1", params![chat])?
             > 0;
         self.purge_chat_rows(chat)?;
-        Ok(Removed { existed, media })
+        Ok(Removed {
+            existed,
+            media,
+            scheduled,
+        })
     }
 
     /// Removes a chat's messages while keeping the chat itself, matching
@@ -2407,6 +2428,7 @@ impl Archive {
     /// message join; unread counters reset because clearing implies read.
     pub fn clear_chat(&self, chat: &str) -> Result<Removed> {
         let media = self.chat_media(chat)?;
+        let scheduled = self.scheduled_dirs_for_chat(chat)?;
         let existed = self.connection.execute(
             "UPDATE chats SET unread = 0, read_through = NULL, pending_read = NULL,
                  marked_unread = 0, pending_unread = NULL
@@ -2414,7 +2436,11 @@ impl Archive {
             params![chat],
         )? > 0;
         self.purge_chat_rows(chat)?;
-        Ok(Removed { existed, media })
+        Ok(Removed {
+            existed,
+            media,
+            scheduled,
+        })
     }
 
     /// Drops every chat-scoped row outside the `chats` table itself.
@@ -2433,6 +2459,7 @@ impl Archive {
             "wa_chat_labels",
             "drafts",
             "ai_auto_reply",
+            "scheduled_messages",
             "stars",
             "newsletter_messages",
             "newsletter_updates",
@@ -3163,7 +3190,7 @@ impl Archive {
     pub fn clear(&self) -> Result<()> {
         let batch = Batch::begin(&self.connection)?;
         batch.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages;",
         )?;
         batch.commit()
     }
@@ -3201,6 +3228,17 @@ pub(crate) mod tests {
                 "CREATE TRIGGER reject_message BEFORE INSERT ON messages WHEN NEW.id = '{id}'
                  BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;"
             ))
+            .unwrap();
+    }
+
+    /// Makes storing a scheduled part fail, as a full disk would.
+    pub(crate) fn reject_scheduled(archive: &super::Archive) {
+        archive
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_scheduled BEFORE INSERT ON scheduled_messages
+                 BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
+            )
             .unwrap();
     }
 
@@ -5036,6 +5074,8 @@ pub(crate) mod tests {
                  INSERT INTO group_receipts (chat, id, recipient) VALUES ('{chat}', 'm1', '{chat}');
                  INSERT INTO local_chat_labels (chat, label) VALUES ('{chat}', 'label-1');
                  INSERT INTO drafts (chat, text, updated_at) VALUES ('{chat}', 'unsent', 150);
+                 INSERT INTO scheduled_messages (batch, position, chat, created_at, due_at, status, body, mentions, attachments, next_attempt_at)
+                     VALUES ('0000000000000001', 0, '{chat}', 150, 300, 'queued', 'later', '[]', '[]', 300);
                  INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
                      VALUES ('{chat}', 'draft', 0, NULL, 150);
                  INSERT INTO newsletter_messages (chat, id, server_id)
@@ -5144,7 +5184,7 @@ pub(crate) mod tests {
     }
 
     /// Every table keyed by chat besides `chats` itself.
-    const CHAT_TABLES: [&str; 11] = [
+    const CHAT_TABLES: [&str; 12] = [
         "messages",
         "motion_clips",
         "group_receipts",
@@ -5154,6 +5194,7 @@ pub(crate) mod tests {
         "local_chat_labels",
         "drafts",
         "ai_auto_reply",
+        "scheduled_messages",
         "newsletter_messages",
         "newsletter_updates",
     ];

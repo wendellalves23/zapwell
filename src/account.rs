@@ -40,6 +40,15 @@ pub struct Account {
     pub contacts: HashMap<String, Contact>,
     pub conversations: HashMap<ChatId, Conversation>,
     pub open_chat: Option<ChatId>,
+    /// This account's scheduled sends, soonest first, as the worker last
+    /// published them.
+    pub scheduled: Vec<crate::model::ScheduledMessage>,
+    /// The date and time the schedule dialog is choosing, while it is open.
+    pub schedule_draft: Option<crate::model::ScheduleDraft>,
+    /// The number the next scheduled submission carries.
+    pub(crate) schedule_sequence: u64,
+    /// The submission whose answer the window waits for.
+    pub(crate) schedule_awaiting: Option<u64>,
     /// The background-history state last sent to this account's worker: the
     /// switch and the chat on screen.
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
@@ -214,6 +223,10 @@ impl Account {
             contacts: HashMap::new(),
             conversations: HashMap::new(),
             open_chat,
+            scheduled: Vec::new(),
+            schedule_draft: None,
+            schedule_sequence: 0,
+            schedule_awaiting: None,
             prefetch_sent: None,
             scroll_chat_into_view: None,
             drafts: HashMap::new(),
