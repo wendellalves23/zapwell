@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: ZapWell\n"
 "Report-Msgid-Bugs-To: https://github.com/wendellalves23/zapwell/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-02 21:19-0300\n"
+"POT-Creation-Date: 2026-12-03 16:05-0300\n"
 "PO-Revision-Date: 2026-09-22 00:00-0300\n"
 "Last-Translator: ZapWell contributors\n"
 "Language-Team: French\n"
@@ -72,147 +72,147 @@ msgstr ""
 "Impossible d’ajouter {names} au groupe. Leurs paramètres de confidentialité "
 "ne le permettent peut-être pas."
 
-#: src/model.rs:444 src/model.rs:481
+#: src/model.rs:455 src/model.rs:492
 msgid "All"
 msgstr "Tous"
 
-#: src/model.rs:445 src/a11y.rs:112 src/a11y.rs:697
+#: src/model.rs:456 src/a11y.rs:112 src/a11y.rs:697
 msgid "Unread"
 msgstr "Non lus"
 
-#: src/model.rs:446
+#: src/model.rs:457
 msgid "Private"
 msgstr "Privés"
 
-#: src/model.rs:447 src/ui/picker.rs:1292
+#: src/model.rs:458 src/ui/picker.rs:1292
 msgid "Favorites"
 msgstr "Favoris"
 
-#: src/model.rs:448 src/settings.rs:383
+#: src/model.rs:459 src/settings.rs:383
 msgid "Groups"
 msgstr "Groupes"
 
-#: src/model.rs:449
+#: src/model.rs:460
 msgid "Channels"
 msgstr "Chaînes"
 
-#: src/model.rs:482
+#: src/model.rs:493
 msgid "Missed"
 msgstr "Manqués"
 
-#: src/model.rs:2031 src/ui/conversation.rs:3224 src/ui/image_preview.rs:1062
-#: src/ui/info.rs:1540 src/ui/schedule.rs:61 src/ui/schedule.rs:202
+#: src/model.rs:2042 src/ui/conversation.rs:3224 src/ui/image_preview.rs:1062
+#: src/ui/info.rs:1540 src/ui/schedule.rs:61 src/ui/schedule.rs:203
 #: src/a11y.rs:199
 msgid "Photo"
 msgstr "Photo"
 
-#: src/model.rs:2032 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
+#: src/model.rs:2043 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
 #: src/a11y.rs:211
 msgid "Video"
 msgstr "Vidéo"
 
-#: src/model.rs:2033 src/ui/picker.rs:142 src/a11y.rs:207
+#: src/model.rs:2044 src/ui/picker.rs:142 src/a11y.rs:207
 msgid "GIF"
 msgstr "GIF"
 
-#: src/model.rs:2034 src/a11y.rs:209
+#: src/model.rs:2045 src/a11y.rs:209
 msgid "Video message"
 msgstr "Message vidéo"
 
-#: src/model.rs:2035 src/app.rs:13004 src/a11y.rs:221
+#: src/model.rs:2046 src/app.rs:13066 src/a11y.rs:221
 msgid "Voice message"
 msgstr "Message vocal"
 
-#: src/model.rs:2036 src/ui/conversation.rs:12868 src/a11y.rs:223
+#: src/model.rs:2047 src/ui/conversation.rs:12868 src/a11y.rs:223
 msgid "Audio"
 msgstr "Audio"
 
-#: src/model.rs:2037 src/ui/schedule.rs:63 src/ui/schedule.rs:215
-#: src/ui/schedule.rs:218 src/a11y.rs:228
+#: src/model.rs:2048 src/ui/schedule.rs:63 src/ui/schedule.rs:216
+#: src/ui/schedule.rs:219 src/a11y.rs:228
 msgid "Document"
 msgstr "Document"
 
-#: src/model.rs:2038 src/a11y.rs:232
+#: src/model.rs:2049 src/a11y.rs:232
 msgid "Sticker"
 msgstr "Sticker"
 
-#: src/model.rs:2039 src/ui/dialogs.rs:1350 src/a11y.rs:234
+#: src/model.rs:2050 src/ui/dialogs.rs:1350 src/a11y.rs:234
 msgid "Sticker pack"
 msgstr "Pack de stickers"
 
-#: src/model.rs:2040 src/ui/conversation.rs:9652 src/a11y.rs:239
+#: src/model.rs:2051 src/ui/conversation.rs:9652 src/a11y.rs:239
 msgid "Location"
 msgstr "Position"
 
-#: src/model.rs:2041 src/ui/conversation.rs:9699 src/ui/conversation.rs:9922
+#: src/model.rs:2052 src/ui/conversation.rs:9699 src/ui/conversation.rs:9922
 #: src/a11y.rs:243 src/a11y.rs:275
 msgid "Live location"
 msgstr "Position en direct"
 
-#: src/model.rs:2042 src/ui/conversation.rs:9697 src/a11y.rs:262
+#: src/model.rs:2053 src/ui/conversation.rs:9697 src/a11y.rs:262
 msgid "Live location ended"
 msgstr "Position en direct terminée"
 
-#: src/model.rs:2043 src/a11y.rs:245
+#: src/model.rs:2054 src/a11y.rs:245
 msgid "Contact"
 msgstr "Contact"
 
-#: src/model.rs:2044
+#: src/model.rs:2055
 msgid "Poll"
 msgstr "Sondage"
 
-#: src/model.rs:2045 src/ui/conversation.rs:9174 src/a11y.rs:267
+#: src/model.rs:2056 src/ui/conversation.rs:9174 src/a11y.rs:267
 #: src/a11y.rs:695
 msgid "This message was deleted"
 msgstr "Ce message a été supprimé"
 
-#: src/model.rs:2046
+#: src/model.rs:2057
 msgid "Unsupported message"
 msgstr "Message non pris en charge"
 
-#: src/model.rs:2047 src/a11y.rs:279
+#: src/model.rs:2058 src/a11y.rs:279
 msgid "View once photo"
 msgstr "Photo à vue unique"
 
-#: src/model.rs:2048 src/a11y.rs:280
+#: src/model.rs:2059 src/a11y.rs:280
 msgid "View once video"
 msgstr "Vidéo à vue unique"
 
-#: src/model.rs:2049 src/a11y.rs:281
+#: src/model.rs:2060 src/a11y.rs:281
 msgid "View once voice message"
 msgstr "Message vocal à écoute unique"
 
-#: src/model.rs:2050 src/a11y.rs:282
+#: src/model.rs:2061 src/a11y.rs:282
 msgid "View once audio"
 msgstr "Audio à écoute unique"
 
-#: src/model.rs:2051 src/a11y.rs:287
+#: src/model.rs:2062 src/a11y.rs:287
 msgid "View once message"
 msgstr "Message à vue unique"
 
-#: src/model.rs:2052 src/a11y.rs:288
+#: src/model.rs:2063 src/a11y.rs:288
 msgid "Message on your phone"
 msgstr "Message sur votre téléphone"
 
-#: src/model.rs:2053 src/ui/calls.rs:100
+#: src/model.rs:2064 src/ui/calls.rs:100
 msgid "Missed voice call"
 msgstr "Appel vocal manqué"
 
-#: src/model.rs:2054 src/ui/calls.rs:101
+#: src/model.rs:2065 src/ui/calls.rs:101
 msgid "Missed video call"
 msgstr "Appel vidéo manqué"
 
-#: src/model.rs:2055 src/ui/conversation.rs:861 src/ui/conversation.rs:1078
+#: src/model.rs:2066 src/ui/conversation.rs:861 src/ui/conversation.rs:1078
 #: src/ui/conversation.rs:6339 src/ui/calls.rs:104 src/ui/calls.rs:390
 msgid "Voice call"
 msgstr "Appel vocal"
 
-#: src/model.rs:2056 src/ui/conversation.rs:862 src/ui/conversation.rs:1106
+#: src/model.rs:2067 src/ui/conversation.rs:862 src/ui/conversation.rs:1106
 #: src/ui/conversation.rs:6356 src/ui/calls.rs:105 src/ui/calls.rs:388
 msgid "Video call"
 msgstr "Appel vidéo"
 
-#: src/model.rs:2066 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
+#: src/model.rs:2077 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
 msgid "Disappearing messages"
 msgstr "Messages éphémères"
 
@@ -460,7 +460,7 @@ msgstr "{hours} h"
 msgid "{hours} h {minutes} min"
 msgstr "{hours} h {minutes} min"
 
-#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:5107
+#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:5167
 msgid "Starred"
 msgstr "Marqués"
 
@@ -497,7 +497,7 @@ msgstr "Pas encore de favoris"
 msgid "Locked chats"
 msgstr "Discussions verrouillées"
 
-#: src/ui/chats.rs:1415 src/app.rs:4112
+#: src/ui/chats.rs:1415 src/app.rs:4172
 msgid "Message yourself"
 msgstr "Envoyez-vous un message"
 
@@ -692,7 +692,7 @@ msgstr "Cochez « Autoriser dans ce groupe » pour que l’assistant réponde ic
 msgid "Auto-resposta neste chat"
 msgstr "Réponses automatiques dans cette discussion"
 
-#: src/ui/conversation.rs:841 src/ui/schedule.rs:423
+#: src/ui/conversation.rs:841 src/ui/schedule.rs:435
 msgid "Scheduled messages"
 msgstr "Messages programmés"
 
@@ -785,7 +785,7 @@ msgstr "Barré"
 msgid "Monospace"
 msgstr "Monospace"
 
-#: src/ui/conversation.rs:2797 src/ui/schedule.rs:164
+#: src/ui/conversation.rs:2797 src/ui/schedule.rs:165
 msgid "Schedule message"
 msgstr "Programmer un message"
 
@@ -882,7 +882,7 @@ msgstr[1] "{} messages non lus"
 #: src/ui/conversation.rs:4740 src/ui/conversation.rs:4877
 #: src/ui/conversation.rs:4934 src/ui/conversation.rs:5859
 #: src/ui/conversation.rs:8106 src/ui/call.rs:1395 src/app/calls.rs:137
-#: src/app.rs:4094 src/app.rs:4113
+#: src/app.rs:4154 src/app.rs:4173
 msgid "You"
 msgstr "Vous"
 
@@ -1063,7 +1063,7 @@ msgstr "Mise à jour à {time}"
 msgid "Open WhatsApp on your phone to follow it."
 msgstr "Ouvrez WhatsApp sur votre téléphone pour la suivre."
 
-#: src/ui/conversation.rs:9776 src/app.rs:3223
+#: src/ui/conversation.rs:9776 src/app.rs:3265
 msgid "Chat"
 msgstr "Discuter"
 
@@ -1249,7 +1249,7 @@ msgstr "Choisissez une option"
 #: src/ui/dialogs.rs:1386 src/ui/locations.rs:27 src/ui/message_info.rs:28
 #: src/ui/labels.rs:361 src/ui/info.rs:311 src/ui/mod.rs:1007
 #: src/ui/new_group.rs:74 src/ui/polls.rs:27 src/ui/polls.rs:506
-#: src/ui/schedule.rs:35 src/ui/schedule.rs:449 src/ui/schedule.rs:561
+#: src/ui/schedule.rs:35 src/ui/schedule.rs:461 src/ui/schedule.rs:573
 msgid "Close"
 msgstr "Fermer"
 
@@ -1307,8 +1307,8 @@ msgstr "Ouvrir les discussions verrouillées"
 #: src/ui/dialogs.rs:1903 src/ui/dialogs.rs:1969 src/ui/dialogs.rs:2060
 #: src/ui/dialogs.rs:2245 src/ui/locations.rs:82 src/ui/settings.rs:1259
 #: src/ui/settings.rs:1962 src/ui/lock.rs:142 src/ui/accounts.rs:377
-#: src/ui/info.rs:2324 src/ui/polls.rs:153 src/ui/schedule.rs:386
-#: src/ui/schedule.rs:535
+#: src/ui/info.rs:2324 src/ui/polls.rs:153 src/ui/schedule.rs:398
+#: src/ui/schedule.rs:547
 msgid "Cancel"
 msgstr "Annuler"
 
@@ -1453,7 +1453,7 @@ msgstr ""
 msgid "Delete chat?"
 msgstr "Supprimer la discussion ?"
 
-#: src/ui/dialogs.rs:1183 src/ui/dialogs.rs:1625 src/ui/schedule.rs:533
+#: src/ui/dialogs.rs:1183 src/ui/dialogs.rs:1625 src/ui/schedule.rs:545
 msgid "Delete"
 msgstr "Supprimer"
 
@@ -1902,8 +1902,8 @@ msgstr ""
 msgid "Wallpaper"
 msgstr "Fond d’écran"
 
-#: src/ui/settings.rs:460 src/app.rs:4641 src/ui/image_preview.rs:248
-#: src/ui/schedule.rs:201
+#: src/ui/settings.rs:460 src/app.rs:4701 src/ui/image_preview.rs:248
+#: src/ui/schedule.rs:202
 msgid "Image"
 msgstr "Image"
 
@@ -2688,7 +2688,7 @@ msgstr "Connexion impossible"
 msgid "No answer"
 msgstr "Pas de réponse"
 
-#: src/ui/call.rs:507 src/ui/calls.rs:126 src/app.rs:6442
+#: src/ui/call.rs:507 src/ui/calls.rs:126 src/app.rs:6502
 msgid "Connection lost"
 msgstr "Connexion perdue"
 
@@ -2911,7 +2911,7 @@ msgstr ""
 "Appelez une personne en vocal ou en vidéo, ou choisissez un appel dans la "
 "liste pour le voir."
 
-#: src/app/calls.rs:118 src/app.rs:13001
+#: src/app/calls.rs:118 src/app.rs:13063
 msgid "Locked chat"
 msgstr "Discussion verrouillée"
 
@@ -3022,7 +3022,7 @@ msgstr "Ce numéro n’est pas sur WhatsApp"
 msgid "Not connected to WhatsApp"
 msgstr "Non connecté à WhatsApp"
 
-#: src/app.rs:1319 src/app.rs:10881
+#: src/app.rs:1319 src/app.rs:10942
 msgid "Enter a valid international phone number"
 msgstr "Saisissez un numéro de téléphone international valide"
 
@@ -3035,7 +3035,7 @@ msgstr ""
 msgid "This chat is no longer available."
 msgstr "Cette conversation n'est plus disponible."
 
-#: src/app.rs:1354 src/ui/schedule.rs:365
+#: src/app.rs:1354 src/ui/schedule.rs:377
 msgid "You can no longer send messages in this chat."
 msgstr "Vous ne pouvez plus envoyer de messages dans cette conversation."
 
@@ -3043,7 +3043,7 @@ msgstr "Vous ne pouvez plus envoyer de messages dans cette conversation."
 msgid "You left this group."
 msgstr "Vous avez quitté ce groupe."
 
-#: src/app.rs:1362 src/app.rs:7168 src/app.rs:8964
+#: src/app.rs:1362 src/app.rs:7228 src/app.rs:9024
 msgid "Unblock this contact to send messages."
 msgstr "Débloquez ce contact pour envoyer des messages."
 
@@ -3075,57 +3075,69 @@ msgstr ""
 "ZapWell s'est fermé pendant l'envoi de ce message. Vérifiez la conversation "
 "avant de réessayer."
 
-#: src/app.rs:1905
+#: src/app.rs:1917 src/app.rs:3391
 msgid "More unread chats"
 msgstr "Plus de discussions non lues"
 
-#: src/app.rs:4004
+#: src/app.rs:1945
+msgid "Show or hide ZapWell"
+msgstr "Afficher ou masquer ZapWell"
+
+#: src/app.rs:1949
+msgid "Lock ZapWell"
+msgstr "Verrouiller ZapWell"
+
+#: src/app.rs:1951
+msgid "Quit"
+msgstr "Quitter"
+
+#: src/app.rs:4064
 #, rust-format
 msgid "A label named “{name}” already exists."
 msgstr "Une étiquette nommée « {name} » existe déjà."
 
-#: src/app.rs:4093
+#: src/app.rs:4153
 #, rust-format
 msgid "{name} (You)"
 msgstr "{name} (Vous)"
 
-#: src/app.rs:4710
+#: src/app.rs:4770
 msgid "Media cache cleared"
 msgstr "Cache des médias vidé"
 
-#: src/app.rs:4786
+#: src/app.rs:4846
 #, rust-format
 msgid "Teste do modelo: {model} respondeu em {latency} ms."
 msgstr "Test du modèle : {model} a répondu en {latency} ms."
 
-#: src/app.rs:4792
+#: src/app.rs:4852
 msgid "O modelo não respondeu. Confira o painel."
 msgstr "Le modèle n’a pas répondu. Vérifiez le panneau."
 
-#: src/app.rs:4821
+#: src/app.rs:4881
 msgid "O texto mudou enquanto o assistente respondia. Tente de novo."
 msgstr "Le texte a changé pendant que l’assistant répondait. Réessayez."
 
-#: src/app.rs:4915
+#: src/app.rs:4975
 msgid ""
 "Não há mensagens suas de texto nesta conversa para gerar a personalidade."
 msgstr ""
 "Cette conversation ne contient aucun de vos messages texte pour générer la "
 "personnalité."
 
-#: src/app.rs:5109
+#: src/app.rs:5169
 msgid "Star removed"
 msgstr "Marque retirée"
 
-#: src/app.rs:5145
+#: src/app.rs:5205
 msgid "Pinned for 7 days"
 msgstr "Épinglé pour 7 jours"
 
-#: src/app.rs:5147
+#: src/app.rs:5207
 msgid "Pin removed"
 msgstr "Épinglage retiré"
 
-#: src/app.rs:5437
+#: src/app.rs:5497
 #, rust-format
 msgid ""
 "Saved {path}. Messages: {messages}; attachments: {files}; unavailable: "
@@ -3134,36 +3146,36 @@ msgstr ""
 "Enregistré dans {path}. Messages : {messages} ; pièces jointes : {files} ; "
 "indisponibles : {missing}."
 
-#: src/app.rs:5811
+#: src/app.rs:5871
 msgid "Loading chat history"
 msgstr "Chargement de l’historique de la discussion"
 
-#: src/app.rs:5905
+#: src/app.rs:5965
 msgid "Could not use this image"
 msgstr "Impossible d’utiliser cette image"
 
-#: src/app.rs:5963
+#: src/app.rs:6023
 msgid "Could not use this picture."
 msgstr "Impossible d’utiliser cette image."
 
-#: src/app.rs:6210
+#: src/app.rs:6270
 #, rust-format
 msgid "Scheduled for {when}"
 msgstr "Programmé pour {when}"
 
-#: src/app.rs:6238
+#: src/app.rs:6298
 msgid "Scheduled message cancelled"
 msgstr "Message programmé annulé"
 
-#: src/app.rs:6243
+#: src/app.rs:6303
 msgid "It is already being sent."
 msgstr "Il est déjà en cours d'envoi."
 
-#: src/app.rs:6270 src/app.rs:10693
+#: src/app.rs:6330 src/app.rs:10753
 msgid "This chat already has three pinned messages"
 msgstr "Cette discussion a déjà trois messages épinglés"
 
-#: src/app.rs:6275
+#: src/app.rs:6335
 msgid ""
 "WhatsApp hasn't turned on group calls from a computer for your account yet. "
 "Ask someone in the group to call it, and answer here."
@@ -3171,70 +3183,70 @@ msgstr ""
 "WhatsApp n'a pas encore activé les appels de groupe depuis un ordinateur "
 "pour votre compte. Demandez à quelqu'un du groupe d'appeler, et répondez ici."
 
-#: src/app.rs:6280 src/app.rs:9637
+#: src/app.rs:6340 src/app.rs:9697
 msgid "ZapWell can't join group calls yet: open the link on your phone."
 msgstr ""
 "ZapWell ne peut pas encore rejoindre les appels de groupe : ouvrez le lien "
 "sur votre téléphone."
 
-#: src/app.rs:6286
+#: src/app.rs:6346
 msgid "Connect to WhatsApp to change disappearing messages."
 msgstr "Connectez-vous à WhatsApp pour modifier les messages éphémères."
 
-#: src/app.rs:6292
+#: src/app.rs:6352
 msgid "Could not change disappearing messages."
 msgstr "Impossible de modifier les messages éphémères."
 
-#: src/app.rs:6297
+#: src/app.rs:6357
 msgid "Only admins can change disappearing messages."
 msgstr "Seuls les administrateurs peuvent modifier les messages éphémères."
 
-#: src/app.rs:6303 src/app.rs:11030 src/app.rs:11070 src/app.rs:11106
+#: src/app.rs:6363 src/app.rs:11091 src/app.rs:11131 src/app.rs:11167
 #: src/ui/labels.rs:495
 msgid "WhatsApp labels are not ready yet. Try again once they finish syncing."
 msgstr ""
 "Les étiquettes WhatsApp ne sont pas encore prêtes. Réessayez une fois la "
 "synchronisation terminée."
 
-#: src/app.rs:6308
+#: src/app.rs:6368
 msgid "Could not change a WhatsApp label."
 msgstr "Impossible de modifier une étiquette WhatsApp."
 
-#: src/app.rs:6345
+#: src/app.rs:6405
 msgid "Connect to WhatsApp to archive this chat"
 msgstr "Connectez-vous à WhatsApp pour archiver cette discussion"
 
-#: src/app.rs:6349
+#: src/app.rs:6409
 msgid "Connect to WhatsApp to unarchive this chat"
 msgstr "Connectez-vous à WhatsApp pour désarchiver cette discussion"
 
-#: src/app.rs:6352
+#: src/app.rs:6412
 msgid "Could not read this chat. Try again"
 msgstr "Impossible de lire cette discussion. Réessayez"
 
-#: src/app.rs:6356
+#: src/app.rs:6416
 msgid "Could not confirm archiving on WhatsApp. Try again"
 msgstr "Impossible de confirmer l’archivage sur WhatsApp. Réessayez"
 
-#: src/app.rs:6360
+#: src/app.rs:6420
 msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "Impossible de confirmer le désarchivage sur WhatsApp. Réessayez"
 
-#: src/app.rs:6364
+#: src/app.rs:6424
 msgid "WhatsApp updated this chat, but ZapWell could not save the change"
 msgstr ""
 "WhatsApp a mis à jour cette discussion, mais ZapWell n’a pas pu enregistrer "
 "la modification"
 
-#: src/app.rs:6452
+#: src/app.rs:6512
 msgid "Connecting"
 msgstr "Connexion en cours"
 
-#: src/app.rs:7172
+#: src/app.rs:7232
 msgid "Not sent: ZapWell is not connected to WhatsApp."
 msgstr "Non envoyé : ZapWell n’est pas connecté à WhatsApp."
 
-#: src/app.rs:7176
+#: src/app.rs:7236
 msgid ""
 "Not sent: the message you’re replying to isn’t available on this computer. "
 "Cancel the reply to send without a quote."
@@ -3242,193 +3254,193 @@ msgstr ""
 "Non envoyé : le message auquel vous répondez n’est pas disponible sur cet "
 "ordinateur. Annulez la réponse pour l’envoyer sans citation."
 
-#: src/app.rs:7180 src/app.rs:8303
+#: src/app.rs:7240 src/app.rs:8363
 msgid "Not sent: view-once mode is available for one photo at a time."
 msgstr ""
 "Non envoyé : le mode à vue unique est disponible pour une seule photo à la "
 "fois."
 
-#: src/app.rs:9838
+#: src/app.rs:9898
 msgid "A selected chat is no longer writable"
 msgstr "Une discussion sélectionnée ne permet plus d’envoyer des messages"
 
-#: src/app.rs:10441
+#: src/app.rs:10501
 msgid "Added to favorites"
 msgstr "Ajouté aux favoris"
 
-#: src/app.rs:10518
+#: src/app.rs:10578
 msgid "Sending the sticker pack…"
 msgstr "Envoi du pack de stickers…"
 
-#: src/app.rs:11015 src/ui/labels.rs:478
+#: src/app.rs:11076 src/ui/labels.rs:478
 #, rust-format
 msgid "You have {limit} WhatsApp labels, the most WhatsApp keeps."
 msgstr ""
 "Vous avez {limit} étiquettes WhatsApp, le maximum que WhatsApp conserve."
 
-#: src/app.rs:11020 src/ui/labels.rs:483
+#: src/app.rs:11081 src/ui/labels.rs:483
 #, rust-format
 msgid "You have {limit} labels on this computer, the most ZapWell keeps."
 msgstr ""
 "Vous avez {limit} étiquettes sur cet ordinateur, le maximum que ZapWell "
 "conserve."
 
-#: src/app.rs:11082 src/app.rs:11121
+#: src/app.rs:11143 src/app.rs:11182
 msgid "This WhatsApp label cannot be changed here."
 msgstr "Cette étiquette WhatsApp ne peut pas être modifiée ici."
 
-#: src/app.rs:11260
+#: src/app.rs:11321
 msgid "No chat open"
 msgstr "Aucune discussion ouverte"
 
-#: src/app.rs:11288
+#: src/app.rs:11349
 msgid "Loading the replied message"
 msgstr "Chargement du message cité"
 
-#: src/app.rs:11614
+#: src/app.rs:11676
 msgid "Invite link copied"
 msgstr "Lien d’invitation copié"
 
 #. Translators: an announcement from an account that is not on screen:
 #. the account's name, then what it announced.
-#: src/app.rs:11934
+#: src/app.rs:11996
 #, rust-format
 msgid "{}: {}"
 msgstr "{} : {}"
 
-#: src/app.rs:12056
+#: src/app.rs:12118
 msgid "The old link no longer works. Here is a new one."
 msgstr "L’ancien lien ne fonctionne plus. En voici un nouveau."
 
-#: src/app.rs:12117 src/ui/new_group.rs:507
+#: src/app.rs:12179 src/ui/new_group.rs:507
 #, rust-format
 msgid "{count} person added to the group"
 msgid_plural "{count} people added to the group"
 msgstr[0] "{count} personne ajoutée au groupe"
 msgstr[1] "{count} personnes ajoutées au groupe"
 
-#: src/app.rs:12229
+#: src/app.rs:12291
 msgid "This file is no longer on this computer. Download it again."
 msgstr "Ce fichier n’est plus sur cet ordinateur. Téléchargez-le de nouveau."
 
-#: src/app.rs:12700
+#: src/app.rs:12762
 msgid "App lock password saved"
 msgstr "Mot de passe de verrouillage enregistré"
 
-#: src/app.rs:12708
+#: src/app.rs:12770
 msgid "App lock turned off"
 msgstr "Verrouillage de l’app désactivé"
 
-#: src/app.rs:12842
+#: src/app.rs:12904
 msgid "This video opens in your system player"
 msgstr "Cette vidéo s'ouvre dans le lecteur du système"
 
-#: src/app.rs:13194 src/app.rs:13254
+#: src/app.rs:13256 src/app.rs:13316
 msgid "Replied message not found"
 msgstr "Message cité introuvable"
 
-#: src/app.rs:13984
+#: src/app.rs:14046
 msgid "Adicione o token e a conta do painel em Configurações > IA."
 msgstr "Ajoutez le token et le compte du panneau dans Paramètres > IA."
 
-#: src/app.rs:13992 src/app.rs:14004
+#: src/app.rs:14054 src/app.rs:14066
 msgid "A chave do provedor está sendo lida. Tente de novo em instantes."
 msgstr ""
 "La clé du fournisseur est en cours de lecture. Réessayez dans un instant."
 
-#: src/app.rs:13998
+#: src/app.rs:14060
 msgid "Salve a chave do provedor em Configurações > IA."
 msgstr "Enregistrez la clé du fournisseur dans Paramètres > IA."
 
-#: src/app.rs:14010
+#: src/app.rs:14072
 msgid "Escolha o provedor de IA em Configurações > IA."
 msgstr "Choisissez le fournisseur d’IA dans Paramètres > IA."
 
-#: src/app.rs:14180
+#: src/app.rs:14242
 msgid "Este provedor não usa chave."
 msgstr "Ce fournisseur n’utilise pas de clé."
 
-#: src/app.rs:14188
+#: src/app.rs:14250
 msgid "Digite a chave do provedor primeiro."
 msgstr "Saisissez d’abord la clé du fournisseur."
 
-#: src/app.rs:14270 src/app.rs:15027
+#: src/app.rs:14332 src/app.rs:15089
 msgid "Não foi possível concluir a tarefa do chaveiro."
 msgstr "Impossible de terminer l’opération sur le trousseau de clés."
 
-#: src/app.rs:14301
+#: src/app.rs:14363
 msgid "Chave salva."
 msgstr "Clé enregistrée."
 
-#: src/app.rs:14311
+#: src/app.rs:14373
 msgid "Chave removida."
 msgstr "Clé supprimée."
 
-#: src/app.rs:14743
+#: src/app.rs:14805
 msgid "Escolha um arquivo de personalidade primeiro."
 msgstr "Choisissez d’abord un fichier de personnalité."
 
-#: src/app.rs:14752
+#: src/app.rs:14814
 msgid "O arquivo de personalidade não foi encontrado."
 msgstr "Le fichier de personnalité est introuvable."
 
-#: src/app.rs:14771 src/app.rs:18047
+#: src/app.rs:14833 src/app.rs:18109
 msgid "Personalidade removida."
 msgstr "Personnalité supprimée."
 
-#: src/app.rs:14791 src/app.rs:14884
+#: src/app.rs:14853 src/app.rs:14946
 msgid "O caminho escolhido não pôde ser salvo."
 msgstr "Le chemin choisi n’a pas pu être enregistré."
 
-#: src/app.rs:14831
+#: src/app.rs:14893
 msgid "Não foi possível ler a personalidade."
 msgstr "Impossible de lire la personnalité."
 
-#: src/app.rs:14911
+#: src/app.rs:14973
 #, rust-format
 msgid "Modelo de personalidade salvo em {path}."
 msgstr "Modèle de personnalité enregistré dans {path}."
 
-#: src/app.rs:14960
+#: src/app.rs:15022
 #, rust-format
 msgid "Personalidade salva em {path} ({count} caracteres)."
 msgstr "Personnalité enregistrée dans {path} ({count} caractères)."
 
-#: src/app.rs:15065
+#: src/app.rs:15127
 msgid "Token salvo."
 msgstr "Token enregistré."
 
-#: src/app.rs:15080
+#: src/app.rs:15142
 msgid "Token removido."
 msgstr "Token supprimé."
 
-#: src/app.rs:15115
+#: src/app.rs:15177
 msgid "O link de conexão não é válido."
 msgstr "Le lien de connexion n’est pas valide."
 
-#: src/app.rs:15122
+#: src/app.rs:15184
 msgid "Digite o token do painel primeiro."
 msgstr "Saisissez d’abord le token du panneau."
 
-#: src/app.rs:15249
+#: src/app.rs:15311
 msgid "Abra uma conversa antes de usar o assistente."
 msgstr "Ouvrez une conversation avant d’utiliser l’assistant."
 
-#: src/app.rs:15262
+#: src/app.rs:15324
 msgid "O texto é longo demais para o assistente (máximo 4000 caracteres)."
 msgstr "Le texte est trop long pour l’assistant (4000 caractères maximum)."
 
-#: src/app.rs:15296
+#: src/app.rs:15358
 msgid "Abra uma conversa antes de pedir uma resposta."
 msgstr "Ouvrez une conversation avant de demander une réponse."
 
-#: src/app.rs:15353
+#: src/app.rs:15415
 msgid ""
 "Ative o assistente de IA em Configurações > IA para gerar a personalidade."
 msgstr ""
 "Activez l’assistant IA dans Paramètres > IA pour générer la personnalité."
 
-#: src/app.rs:15363 src/app.rs:15411
+#: src/app.rs:15425 src/app.rs:15473
 msgid ""
 "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > "
 "IA."
@@ -3436,106 +3448,106 @@ msgstr ""
 "La génération de la personnalité d’une conversation utilise uniquement l’IA "
 "directe dans Paramètres > IA."
 
-#: src/app.rs:15373 src/app.rs:15383
+#: src/app.rs:15435 src/app.rs:15445
 msgid "Abra uma conversa individual antes de gerar a personalidade."
 msgstr "Ouvrez une conversation individuelle avant de générer la personnalité."
 
-#: src/app.rs:15393
+#: src/app.rs:15455
 msgid "A personalidade é gerada apenas de conversas individuais."
 msgstr ""
 "La personnalité est générée uniquement à partir de conversations "
 "individuelles."
 
-#: src/app.rs:15461
+#: src/app.rs:15523
 msgid "A prévia está vazia; não há o que salvar."
 msgstr "L’aperçu est vide ; il n’y a rien à enregistrer."
 
-#: src/app.rs:15775
+#: src/app.rs:15837
 msgid "O assistente de IA está desligado nas configurações."
 msgstr "L’assistant IA est désactivé dans les paramètres."
 
-#: src/app.rs:15782
+#: src/app.rs:15844
 msgid "Esse comando não existe."
 msgstr "Cette commande n’existe pas."
 
-#: src/app.rs:15789
+#: src/app.rs:15851
 msgid "Abra uma conversa antes de usar um comando."
 msgstr "Ouvrez une conversation avant d’utiliser une commande."
 
-#: src/app.rs:15796
+#: src/app.rs:15858
 msgid "Uso: /pesquisa <termo>"
 msgstr "Utilisation : /pesquisa <terme>"
 
-#: src/app.rs:15809 src/app.rs:17853
+#: src/app.rs:15871 src/app.rs:17915
 msgid "Uso: /link <endereço>"
 msgstr "Utilisation : /link <adresse>"
 
-#: src/app.rs:15822 src/app.rs:17961
+#: src/app.rs:15884 src/app.rs:18023
 msgid "Não há texto nesta conversa para usar no comando."
 msgstr ""
 "Cette conversation ne contient aucun texte à utiliser dans la commande."
 
-#: src/app.rs:15901
+#: src/app.rs:15963
 msgid ""
 "A transcrição de áudio está desativada nas configurações do assistente de IA."
 msgstr ""
 "La transcription audio est désactivée dans les paramètres de l’assistant IA."
 
-#: src/app.rs:15927
+#: src/app.rs:15989
 msgid "Nenhum áudio nesta conversa."
 msgstr "Aucun audio dans cette conversation."
 
-#: src/app.rs:15941
+#: src/app.rs:16003
 #, rust-format
 msgid "Auto-resposta pausada nesta conta. Chat: {mode}."
 msgstr "Réponses automatiques en pause sur ce compte. Discussion : {mode}."
 
-#: src/app.rs:15944
+#: src/app.rs:16006
 #, rust-format
 msgid "Auto-resposta neste chat: {mode}."
 msgstr "Réponses automatiques dans cette discussion : {mode}."
 
-#: src/app.rs:15957
+#: src/app.rs:16019
 msgid "Em grupos, o envio automático precisa ser liberado no seletor do chat."
 msgstr ""
 "Dans les groupes, l’envoi automatique doit être autorisé dans le sélecteur "
 "de la discussion."
 
-#: src/app.rs:15967
+#: src/app.rs:16029
 msgid "Uso: /auto <off|draft|auto_send|pausar|retomar|status>"
 msgstr "Utilisation : /auto <off|draft|auto_send|pausar|retomar|status>"
 
-#: src/app.rs:15984 src/app.rs:16039
+#: src/app.rs:16046 src/app.rs:16101
 msgid "Nenhuma personalidade configurada."
 msgstr "Aucune personnalité configurée."
 
-#: src/app.rs:15999
+#: src/app.rs:16061
 msgid "Personalidade recarregada."
 msgstr "Personnalité rechargée."
 
-#: src/app.rs:16005
+#: src/app.rs:16067
 msgid "Uso: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 msgstr "Utilisation : /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 
-#: src/app.rs:16015
+#: src/app.rs:16077
 msgid "Lendo a personalidade…"
 msgstr "Lecture de la personnalité…"
 
-#: src/app.rs:16022
+#: src/app.rs:16084
 #, rust-format
 msgid "Personalidade: {path} ({count} caracteres)."
 msgstr "Personnalité : {path} ({count} caractères)."
 
-#: src/app.rs:16032
+#: src/app.rs:16094
 #, rust-format
 msgid "Personalidade configurada em {path}, ainda não lida."
 msgstr "Personnalité configurée dans {path}, pas encore lue."
 
-#: src/app.rs:16468
+#: src/app.rs:16530
 msgid "Copied image"
 msgstr "Image copiée"
 
-#: src/app.rs:16471 src/app.rs:16476
+#: src/app.rs:16533 src/app.rs:16538
 msgid "Failed to copy image"
 msgstr "Impossible de copier l'image"
 
@@ -5003,7 +5015,7 @@ msgstr[1] "{} votes"
 msgid "Participant details are not available yet"
 msgstr "Les détails des participants ne sont pas encore disponibles"
 
-#: src/ui/schedule.rs:65 src/ui/schedule.rs:207 src/ui/schedule.rs:210
+#: src/ui/schedule.rs:65 src/ui/schedule.rs:208 src/ui/schedule.rs:211
 msgid "File"
 msgstr "Fichier"
 
@@ -5023,19 +5035,19 @@ msgstr "Envoi en cours"
 msgid "Failed"
 msgstr "Échec"
 
-#: src/ui/schedule.rs:293
+#: src/ui/schedule.rs:302
 msgid "In 15 minutes"
 msgstr "Dans 15 minutes"
 
-#: src/ui/schedule.rs:307
+#: src/ui/schedule.rs:317
 msgid "In 1 hour"
 msgstr "Dans 1 heure"
 
-#: src/ui/schedule.rs:321
+#: src/ui/schedule.rs:332
 msgid "Tomorrow at 9:00"
 msgstr "Demain à 9:00"
 
-#: src/ui/schedule.rs:375
+#: src/ui/schedule.rs:387
 msgid ""
 "Messages are sent while ZapWell is open. If it is closed at that time, the "
 "message is sent when it opens again."
@@ -5043,28 +5055,28 @@ msgstr ""
 "Les messages sont envoyés lorsque ZapWell est ouvert. S'il est fermé à ce "
 "moment-là, le message est envoyé à sa prochaine ouverture."
 
-#: src/ui/schedule.rs:399
+#: src/ui/schedule.rs:411
 msgid "Schedule"
 msgstr "Programmer"
 
-#: src/ui/schedule.rs:434
+#: src/ui/schedule.rs:446
 msgid "Nothing scheduled in this chat"
 msgstr "Rien n'est programmé dans cette conversation"
 
-#: src/ui/schedule.rs:442
+#: src/ui/schedule.rs:454
 msgid "Hold Send or use the clock beside it to choose a time."
 msgstr ""
 "Maintenez Envoyer enfoncé ou utilisez l'horloge à côté pour choisir une "
 "heure."
 
-#: src/ui/schedule.rs:510
+#: src/ui/schedule.rs:522
 #, rust-format
 msgid "{count} message"
 msgid_plural "{count} messages"
 msgstr[0] "{count} message"
 msgstr[1] "{count} messages"
 
-#: src/ui/schedule.rs:545
+#: src/ui/schedule.rs:557
 msgid "This message is already being sent."
 msgstr "Ce message est déjà en cours d'envoi."
 

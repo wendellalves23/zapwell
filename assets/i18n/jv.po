@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: ZapWell\n"
 "Report-Msgid-Bugs-To: https://github.com/wendellalves23/zapwell/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-02 21:19-0300\n"
+"POT-Creation-Date: 2026-12-03 16:05-0300\n"
 "PO-Revision-Date: 2026-11-16 15:55+0700\n"
 "Last-Translator: ZapWell contributors\n"
 "Language-Team: Javanese\n"
@@ -70,147 +70,147 @@ msgstr ""
 "{names} ora bisa ditambahake menyang grup. Setelan privasine mbokmenawa ora "
 "ngidini."
 
-#: src/model.rs:444 src/model.rs:481
+#: src/model.rs:455 src/model.rs:492
 msgid "All"
 msgstr "Kabeh"
 
-#: src/model.rs:445 src/a11y.rs:112 src/a11y.rs:697
+#: src/model.rs:456 src/a11y.rs:112 src/a11y.rs:697
 msgid "Unread"
 msgstr "Durung diwaca"
 
-#: src/model.rs:446
+#: src/model.rs:457
 msgid "Private"
 msgstr "Pribadi"
 
-#: src/model.rs:447 src/ui/picker.rs:1292
+#: src/model.rs:458 src/ui/picker.rs:1292
 msgid "Favorites"
 msgstr "Favorit"
 
-#: src/model.rs:448 src/settings.rs:383
+#: src/model.rs:459 src/settings.rs:383
 msgid "Groups"
 msgstr "Grup"
 
-#: src/model.rs:449
+#: src/model.rs:460
 msgid "Channels"
 msgstr "Saluran"
 
-#: src/model.rs:482
+#: src/model.rs:493
 msgid "Missed"
 msgstr "Kelewat"
 
-#: src/model.rs:2031 src/ui/conversation.rs:3224 src/ui/image_preview.rs:1062
-#: src/ui/info.rs:1540 src/ui/schedule.rs:61 src/ui/schedule.rs:202
+#: src/model.rs:2042 src/ui/conversation.rs:3224 src/ui/image_preview.rs:1062
+#: src/ui/info.rs:1540 src/ui/schedule.rs:61 src/ui/schedule.rs:203
 #: src/a11y.rs:199
 msgid "Photo"
 msgstr "Foto"
 
-#: src/model.rs:2032 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
+#: src/model.rs:2043 src/ui/image_preview.rs:1060 src/ui/info.rs:1538
 #: src/a11y.rs:211
 msgid "Video"
 msgstr "Video"
 
-#: src/model.rs:2033 src/ui/picker.rs:142 src/a11y.rs:207
+#: src/model.rs:2044 src/ui/picker.rs:142 src/a11y.rs:207
 msgid "GIF"
 msgstr "GIF"
 
-#: src/model.rs:2034 src/a11y.rs:209
+#: src/model.rs:2045 src/a11y.rs:209
 msgid "Video message"
 msgstr "Pesen video"
 
-#: src/model.rs:2035 src/app.rs:13004 src/a11y.rs:221
+#: src/model.rs:2046 src/app.rs:13066 src/a11y.rs:221
 msgid "Voice message"
 msgstr "Pesen swara"
 
-#: src/model.rs:2036 src/ui/conversation.rs:12868 src/a11y.rs:223
+#: src/model.rs:2047 src/ui/conversation.rs:12868 src/a11y.rs:223
 msgid "Audio"
 msgstr "Audio"
 
-#: src/model.rs:2037 src/ui/schedule.rs:63 src/ui/schedule.rs:215
-#: src/ui/schedule.rs:218 src/a11y.rs:228
+#: src/model.rs:2048 src/ui/schedule.rs:63 src/ui/schedule.rs:216
+#: src/ui/schedule.rs:219 src/a11y.rs:228
 msgid "Document"
 msgstr "Dokumen"
 
-#: src/model.rs:2038 src/a11y.rs:232
+#: src/model.rs:2049 src/a11y.rs:232
 msgid "Sticker"
 msgstr "Stiker"
 
-#: src/model.rs:2039 src/ui/dialogs.rs:1350 src/a11y.rs:234
+#: src/model.rs:2050 src/ui/dialogs.rs:1350 src/a11y.rs:234
 msgid "Sticker pack"
 msgstr "Paket stiker"
 
-#: src/model.rs:2040 src/ui/conversation.rs:9652 src/a11y.rs:239
+#: src/model.rs:2051 src/ui/conversation.rs:9652 src/a11y.rs:239
 msgid "Location"
 msgstr "Lokasi"
 
-#: src/model.rs:2041 src/ui/conversation.rs:9699 src/ui/conversation.rs:9922
+#: src/model.rs:2052 src/ui/conversation.rs:9699 src/ui/conversation.rs:9922
 #: src/a11y.rs:243 src/a11y.rs:275
 msgid "Live location"
 msgstr "Lokasi langsung"
 
-#: src/model.rs:2042 src/ui/conversation.rs:9697 src/a11y.rs:262
+#: src/model.rs:2053 src/ui/conversation.rs:9697 src/a11y.rs:262
 msgid "Live location ended"
 msgstr "Lokasi langsung wis rampung"
 
-#: src/model.rs:2043 src/a11y.rs:245
+#: src/model.rs:2054 src/a11y.rs:245
 msgid "Contact"
 msgstr "Kontak"
 
-#: src/model.rs:2044
+#: src/model.rs:2055
 msgid "Poll"
 msgstr "Polling"
 
-#: src/model.rs:2045 src/ui/conversation.rs:9174 src/a11y.rs:267
+#: src/model.rs:2056 src/ui/conversation.rs:9174 src/a11y.rs:267
 #: src/a11y.rs:695
 msgid "This message was deleted"
 msgstr "Pesen iki wis dibusak"
 
-#: src/model.rs:2046
+#: src/model.rs:2057
 msgid "Unsupported message"
 msgstr "Pesen ora didhukung"
 
-#: src/model.rs:2047 src/a11y.rs:279
+#: src/model.rs:2058 src/a11y.rs:279
 msgid "View once photo"
 msgstr "Foto sepisan delok"
 
-#: src/model.rs:2048 src/a11y.rs:280
+#: src/model.rs:2059 src/a11y.rs:280
 msgid "View once video"
 msgstr "Video sepisan delok"
 
-#: src/model.rs:2049 src/a11y.rs:281
+#: src/model.rs:2060 src/a11y.rs:281
 msgid "View once voice message"
 msgstr "Pesen swara sepisan rungu"
 
-#: src/model.rs:2050 src/a11y.rs:282
+#: src/model.rs:2061 src/a11y.rs:282
 msgid "View once audio"
 msgstr "Audio sepisan rungu"
 
-#: src/model.rs:2051 src/a11y.rs:287
+#: src/model.rs:2062 src/a11y.rs:287
 msgid "View once message"
 msgstr "Pesen sepisan bukak"
 
-#: src/model.rs:2052 src/a11y.rs:288
+#: src/model.rs:2063 src/a11y.rs:288
 msgid "Message on your phone"
 msgstr "Pesen ing HP-mu"
 
-#: src/model.rs:2053 src/ui/calls.rs:100
+#: src/model.rs:2064 src/ui/calls.rs:100
 msgid "Missed voice call"
 msgstr "Telpon swara kelewat"
 
-#: src/model.rs:2054 src/ui/calls.rs:101
+#: src/model.rs:2065 src/ui/calls.rs:101
 msgid "Missed video call"
 msgstr "Telpon video kelewat"
 
-#: src/model.rs:2055 src/ui/conversation.rs:861 src/ui/conversation.rs:1078
+#: src/model.rs:2066 src/ui/conversation.rs:861 src/ui/conversation.rs:1078
 #: src/ui/conversation.rs:6339 src/ui/calls.rs:104 src/ui/calls.rs:390
 msgid "Voice call"
 msgstr "Telpon swara"
 
-#: src/model.rs:2056 src/ui/conversation.rs:862 src/ui/conversation.rs:1106
+#: src/model.rs:2067 src/ui/conversation.rs:862 src/ui/conversation.rs:1106
 #: src/ui/conversation.rs:6356 src/ui/calls.rs:105 src/ui/calls.rs:388
 msgid "Video call"
 msgstr "Telpon video"
 
-#: src/model.rs:2066 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
+#: src/model.rs:2077 src/util.rs:303 src/ui/info.rs:567 src/a11y.rs:265
 msgid "Disappearing messages"
 msgstr "Pesen sementara"
 
@@ -458,7 +458,7 @@ msgstr "{hours} jam"
 msgid "{hours} h {minutes} min"
 msgstr "{hours} jam {minutes} mnt"
 
-#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:5107
+#: src/ui/chats.rs:188 src/ui/chats.rs:523 src/app.rs:5167
 msgid "Starred"
 msgstr "Dibintangi"
 
@@ -494,7 +494,7 @@ msgstr "Durung ana favorit"
 msgid "Locked chats"
 msgstr "Obrolan dikunci"
 
-#: src/ui/chats.rs:1415 src/app.rs:4112
+#: src/ui/chats.rs:1415 src/app.rs:4172
 msgid "Message yourself"
 msgstr "Kirim pesen menyang awakmu dhewe"
 
@@ -688,7 +688,7 @@ msgstr "Tandhani \"Idini ing grup iki\" supaya asisten mangsuli ing kene"
 msgid "Auto-resposta neste chat"
 msgstr "Wangsulan otomatis ing obrolan iki"
 
-#: src/ui/conversation.rs:841 src/ui/schedule.rs:423
+#: src/ui/conversation.rs:841 src/ui/schedule.rs:435
 msgid "Scheduled messages"
 msgstr "Pesen sing dijadwalake"
 
@@ -781,7 +781,7 @@ msgstr "Coret"
 msgid "Monospace"
 msgstr "Monospace"
 
-#: src/ui/conversation.rs:2797 src/ui/schedule.rs:164
+#: src/ui/conversation.rs:2797 src/ui/schedule.rs:165
 msgid "Schedule message"
 msgstr "Jadwalake pesen"
 
@@ -877,7 +877,7 @@ msgstr[1] "{} pesen durung diwaca"
 #: src/ui/conversation.rs:4740 src/ui/conversation.rs:4877
 #: src/ui/conversation.rs:4934 src/ui/conversation.rs:5859
 #: src/ui/conversation.rs:8106 src/ui/call.rs:1395 src/app/calls.rs:137
-#: src/app.rs:4094 src/app.rs:4113
+#: src/app.rs:4154 src/app.rs:4173
 msgid "You"
 msgstr "Kowe"
 
@@ -1058,7 +1058,7 @@ msgstr "Dianyari {time}"
 msgid "Open WhatsApp on your phone to follow it."
 msgstr "Bukak WhatsApp ing HP-mu kanggo ngetutake."
 
-#: src/ui/conversation.rs:9776 src/app.rs:3223
+#: src/ui/conversation.rs:9776 src/app.rs:3265
 msgid "Chat"
 msgstr "Obrolan"
 
@@ -1233,7 +1233,7 @@ msgstr "Pilih salah siji"
 #: src/ui/dialogs.rs:1386 src/ui/locations.rs:27 src/ui/message_info.rs:28
 #: src/ui/labels.rs:361 src/ui/info.rs:311 src/ui/mod.rs:1007
 #: src/ui/new_group.rs:74 src/ui/polls.rs:27 src/ui/polls.rs:506
-#: src/ui/schedule.rs:35 src/ui/schedule.rs:449 src/ui/schedule.rs:561
+#: src/ui/schedule.rs:35 src/ui/schedule.rs:461 src/ui/schedule.rs:573
 msgid "Close"
 msgstr "Tutup"
 
@@ -1290,8 +1290,8 @@ msgstr "Bukak obrolan dikunci"
 #: src/ui/dialogs.rs:1903 src/ui/dialogs.rs:1969 src/ui/dialogs.rs:2060
 #: src/ui/dialogs.rs:2245 src/ui/locations.rs:82 src/ui/settings.rs:1259
 #: src/ui/settings.rs:1962 src/ui/lock.rs:142 src/ui/accounts.rs:377
-#: src/ui/info.rs:2324 src/ui/polls.rs:153 src/ui/schedule.rs:386
-#: src/ui/schedule.rs:535
+#: src/ui/info.rs:2324 src/ui/polls.rs:153 src/ui/schedule.rs:398
+#: src/ui/schedule.rs:547
 msgid "Cancel"
 msgstr "Batal"
 
@@ -1436,7 +1436,7 @@ msgstr ""
 msgid "Delete chat?"
 msgstr "Busak obrolan?"
 
-#: src/ui/dialogs.rs:1183 src/ui/dialogs.rs:1625 src/ui/schedule.rs:533
+#: src/ui/dialogs.rs:1183 src/ui/dialogs.rs:1625 src/ui/schedule.rs:545
 msgid "Delete"
 msgstr "Busak"
 
@@ -1873,8 +1873,8 @@ msgstr ""
 msgid "Wallpaper"
 msgstr "Latar mburi"
 
-#: src/ui/settings.rs:460 src/app.rs:4641 src/ui/image_preview.rs:248
-#: src/ui/schedule.rs:201
+#: src/ui/settings.rs:460 src/app.rs:4701 src/ui/image_preview.rs:248
+#: src/ui/schedule.rs:202
 msgid "Image"
 msgstr "Gambar"
 
@@ -2648,7 +2648,7 @@ msgstr "Ora bisa nyambung"
 msgid "No answer"
 msgstr "Ora ana wangsulan"
 
-#: src/ui/call.rs:507 src/ui/calls.rs:126 src/app.rs:6442
+#: src/ui/call.rs:507 src/ui/calls.rs:126 src/app.rs:6502
 msgid "Connection lost"
 msgstr "Sambungan pedhot"
 
@@ -2868,7 +2868,7 @@ msgstr ""
 "Telpon siji wong nganggo swara utawa video, utawa pilih telpon ing daftar "
 "kanggo ndelok."
 
-#: src/app/calls.rs:118 src/app.rs:13001
+#: src/app/calls.rs:118 src/app.rs:13063
 msgid "Locked chat"
 msgstr "Obrolan dikunci"
 
@@ -2979,7 +2979,7 @@ msgstr "Nomer iki ora kadhaftar ing WhatsApp"
 msgid "Not connected to WhatsApp"
 msgstr "Ora nyambung menyang WhatsApp"
 
-#: src/app.rs:1319 src/app.rs:10881
+#: src/app.rs:1319 src/app.rs:10942
 msgid "Enter a valid international phone number"
 msgstr "Lebokna nomer HP internasional sing bener"
 
@@ -2991,7 +2991,7 @@ msgstr "Pilih wektu antarane 10 menit lan 14 dina saka saiki."
 msgid "This chat is no longer available."
 msgstr "Obrolan iki wis ora kasedhiya."
 
-#: src/app.rs:1354 src/ui/schedule.rs:365
+#: src/app.rs:1354 src/ui/schedule.rs:377
 msgid "You can no longer send messages in this chat."
 msgstr "Sampeyan ora bisa ngirim pesen maneh ing obrolan iki."
 
@@ -2999,7 +2999,7 @@ msgstr "Sampeyan ora bisa ngirim pesen maneh ing obrolan iki."
 msgid "You left this group."
 msgstr "Sampeyan wis metu saka grup iki."
 
-#: src/app.rs:1362 src/app.rs:7168 src/app.rs:8964
+#: src/app.rs:1362 src/app.rs:7228 src/app.rs:9024
 msgid "Unblock this contact to send messages."
 msgstr "Bukak blokir kontak iki kanggo ngirim pesen."
 
@@ -3031,55 +3031,67 @@ msgstr ""
 "ZapWell ditutup nalika ngirim pesen iki. Priksa obrolan sadurunge nyoba "
 "maneh."
 
-#: src/app.rs:1905
+#: src/app.rs:1917 src/app.rs:3391
 msgid "More unread chats"
 msgstr "Isih ana obrolan durung diwaca"
 
-#: src/app.rs:4004
+#: src/app.rs:1945
+msgid "Show or hide ZapWell"
+msgstr "Tampilna utawa dhelikna ZapWell"
+
+#: src/app.rs:1949
+msgid "Lock ZapWell"
+msgstr "Kunci ZapWell"
+
+#: src/app.rs:1951
+msgid "Quit"
+msgstr "Metu"
+
+#: src/app.rs:4064
 #, rust-format
 msgid "A label named “{name}” already exists."
 msgstr "Label kanthi jeneng “{name}” wis ana."
 
-#: src/app.rs:4093
+#: src/app.rs:4153
 #, rust-format
 msgid "{name} (You)"
 msgstr "{name} (Kowe)"
 
-#: src/app.rs:4710
+#: src/app.rs:4770
 msgid "Media cache cleared"
 msgstr "Cache media wis diresiki"
 
-#: src/app.rs:4786
+#: src/app.rs:4846
 #, rust-format
 msgid "Teste do modelo: {model} respondeu em {latency} ms."
 msgstr "Tes model: {model} mangsuli ing {latency} ms."
 
-#: src/app.rs:4792
+#: src/app.rs:4852
 msgid "O modelo não respondeu. Confira o painel."
 msgstr "Model ora mangsuli. Priksa panel."
 
-#: src/app.rs:4821
+#: src/app.rs:4881
 msgid "O texto mudou enquanto o assistente respondia. Tente de novo."
 msgstr "Teks owah nalika asisten mangsuli. Coba maneh."
 
-#: src/app.rs:4915
+#: src/app.rs:4975
 msgid ""
 "Não há mensagens suas de texto nesta conversa para gerar a personalidade."
 msgstr "Ora ana pesen teks saka kowe ing obrolan iki kanggo nggawe persona."
 
-#: src/app.rs:5109
+#: src/app.rs:5169
 msgid "Star removed"
 msgstr "Bintang dicopot"
 
-#: src/app.rs:5145
+#: src/app.rs:5205
 msgid "Pinned for 7 days"
 msgstr "Disematake suwene 7 dina"
 
-#: src/app.rs:5147
+#: src/app.rs:5207
 msgid "Pin removed"
 msgstr "Sematan dicopot"
 
-#: src/app.rs:5437
+#: src/app.rs:5497
 #, rust-format
 msgid ""
 "Saved {path}. Messages: {messages}; attachments: {files}; unavailable: "
@@ -3088,36 +3100,36 @@ msgstr ""
 "Kasimpen ing {path}. Pesen: {messages}; lampiran: {files}; ora kasedhiya: "
 "{missing}."
 
-#: src/app.rs:5811
+#: src/app.rs:5871
 msgid "Loading chat history"
 msgstr "Ngemuat riwayat obrolan"
 
-#: src/app.rs:5905
+#: src/app.rs:5965
 msgid "Could not use this image"
 msgstr "Ora bisa nggunakake gambar iki"
 
-#: src/app.rs:5963
+#: src/app.rs:6023
 msgid "Could not use this picture."
 msgstr "Ora bisa nggunakake foto iki."
 
-#: src/app.rs:6210
+#: src/app.rs:6270
 #, rust-format
 msgid "Scheduled for {when}"
 msgstr "Dijadwalake kanggo {when}"
 
-#: src/app.rs:6238
+#: src/app.rs:6298
 msgid "Scheduled message cancelled"
 msgstr "Pesen sing dijadwalake dibatalake"
 
-#: src/app.rs:6243
+#: src/app.rs:6303
 msgid "It is already being sent."
 msgstr "Pesen iki lagi dikirim."
 
-#: src/app.rs:6270 src/app.rs:10693
+#: src/app.rs:6330 src/app.rs:10753
 msgid "This chat already has three pinned messages"
 msgstr "Obrolan iki wis duwe telung pesen sing disematake"
 
-#: src/app.rs:6275
+#: src/app.rs:6335
 msgid ""
 "WhatsApp hasn't turned on group calls from a computer for your account yet. "
 "Ask someone in the group to call it, and answer here."
@@ -3125,65 +3137,65 @@ msgstr ""
 "WhatsApp durung nguripake telpon grup saka komputer kanggo akunmu. Jalukna "
 "wong ing grup kuwi kanggo nelpon, banjur wangsulana ing kene."
 
-#: src/app.rs:6280 src/app.rs:9637
+#: src/app.rs:6340 src/app.rs:9697
 msgid "ZapWell can't join group calls yet: open the link on your phone."
 msgstr "ZapWell durung bisa gabung telpon grup: bukak tautane ing HP-mu."
 
-#: src/app.rs:6286
+#: src/app.rs:6346
 msgid "Connect to WhatsApp to change disappearing messages."
 msgstr "Sambungna menyang WhatsApp kanggo ngganti pesen sementara."
 
-#: src/app.rs:6292
+#: src/app.rs:6352
 msgid "Could not change disappearing messages."
 msgstr "Ora bisa ngganti pesen sementara."
 
-#: src/app.rs:6297
+#: src/app.rs:6357
 msgid "Only admins can change disappearing messages."
 msgstr "Mung admin sing bisa ngganti pesen sementara."
 
-#: src/app.rs:6303 src/app.rs:11030 src/app.rs:11070 src/app.rs:11106
+#: src/app.rs:6363 src/app.rs:11091 src/app.rs:11131 src/app.rs:11167
 #: src/ui/labels.rs:495
 msgid "WhatsApp labels are not ready yet. Try again once they finish syncing."
 msgstr "Label WhatsApp durung siyap. Coba maneh yen sinkronisasi wis rampung."
 
-#: src/app.rs:6308
+#: src/app.rs:6368
 msgid "Could not change a WhatsApp label."
 msgstr "Label WhatsApp ora bisa diowahi."
 
-#: src/app.rs:6345
+#: src/app.rs:6405
 msgid "Connect to WhatsApp to archive this chat"
 msgstr "Sambungna menyang WhatsApp kanggo ngarsipake obrolan iki"
 
-#: src/app.rs:6349
+#: src/app.rs:6409
 msgid "Connect to WhatsApp to unarchive this chat"
 msgstr "Sambungna menyang WhatsApp kanggo nyopot obrolan iki saka arsip"
 
-#: src/app.rs:6352
+#: src/app.rs:6412
 msgid "Could not read this chat. Try again"
 msgstr "Ora bisa maca obrolan iki. Coba maneh"
 
-#: src/app.rs:6356
+#: src/app.rs:6416
 msgid "Could not confirm archiving on WhatsApp. Try again"
 msgstr "Ora bisa ngonfirmasi pangarsipan ing WhatsApp. Coba maneh"
 
-#: src/app.rs:6360
+#: src/app.rs:6420
 msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "Ora bisa ngonfirmasi pambatalan arsip ing WhatsApp. Coba maneh"
 
-#: src/app.rs:6364
+#: src/app.rs:6424
 msgid "WhatsApp updated this chat, but ZapWell could not save the change"
 msgstr ""
 "WhatsApp nganyari obrolan iki, nanging ZapWell ora bisa nyimpen owah-owahane"
 
-#: src/app.rs:6452
+#: src/app.rs:6512
 msgid "Connecting"
 msgstr "Nyambungake"
 
-#: src/app.rs:7172
+#: src/app.rs:7232
 msgid "Not sent: ZapWell is not connected to WhatsApp."
 msgstr "Ora kekirim: ZapWell ora nyambung menyang WhatsApp."
 
-#: src/app.rs:7176
+#: src/app.rs:7236
 msgid ""
 "Not sent: the message you’re replying to isn’t available on this computer. "
 "Cancel the reply to send without a quote."
@@ -3191,289 +3203,289 @@ msgstr ""
 "Ora kekirim: pesen sing kokwangsuli ora kasedhiya ing komputer iki. Batalna "
 "wangsulan kanggo ngirim tanpa kutipan."
 
-#: src/app.rs:7180 src/app.rs:8303
+#: src/app.rs:7240 src/app.rs:8363
 msgid "Not sent: view-once mode is available for one photo at a time."
 msgstr ""
 "Ora kekirim: mode sepisan delok mung kasedhiya kanggo siji foto saben wektu."
 
-#: src/app.rs:9838
+#: src/app.rs:9898
 msgid "A selected chat is no longer writable"
 msgstr "Obrolan sing dipilih wis ora bisa dikirimi pesen"
 
-#: src/app.rs:10441
+#: src/app.rs:10501
 msgid "Added to favorites"
 msgstr "Ditambahake menyang favorit"
 
-#: src/app.rs:10518
+#: src/app.rs:10578
 msgid "Sending the sticker pack…"
 msgstr "Ngirim paket stiker…"
 
-#: src/app.rs:11015 src/ui/labels.rs:478
+#: src/app.rs:11076 src/ui/labels.rs:478
 #, rust-format
 msgid "You have {limit} WhatsApp labels, the most WhatsApp keeps."
 msgstr ""
 "Kowe duwe {limit} label WhatsApp, jumlah paling akeh sing disimpen WhatsApp."
 
-#: src/app.rs:11020 src/ui/labels.rs:483
+#: src/app.rs:11081 src/ui/labels.rs:483
 #, rust-format
 msgid "You have {limit} labels on this computer, the most ZapWell keeps."
 msgstr ""
 "Kowe duwe {limit} label ing komputer iki, jumlah paling akeh sing disimpen "
 "ZapWell."
 
-#: src/app.rs:11082 src/app.rs:11121
+#: src/app.rs:11143 src/app.rs:11182
 msgid "This WhatsApp label cannot be changed here."
 msgstr "Label WhatsApp iki ora bisa diowahi ing kene."
 
-#: src/app.rs:11260
+#: src/app.rs:11321
 msgid "No chat open"
 msgstr "Ora ana obrolan sing dibukak"
 
-#: src/app.rs:11288
+#: src/app.rs:11349
 msgid "Loading the replied message"
 msgstr "Ngemuat pesen sing diwangsuli"
 
-#: src/app.rs:11614
+#: src/app.rs:11676
 msgid "Invite link copied"
 msgstr "Tautan undangan disalin"
 
 #. Translators: an announcement from an account that is not on screen:
 #. the account's name, then what it announced.
-#: src/app.rs:11934
+#: src/app.rs:11996
 #, rust-format
 msgid "{}: {}"
 msgstr "{}: {}"
 
-#: src/app.rs:12056
+#: src/app.rs:12118
 msgid "The old link no longer works. Here is a new one."
 msgstr "Tautan lawas wis ora fungsi. Iki sing anyar."
 
-#: src/app.rs:12117 src/ui/new_group.rs:507
+#: src/app.rs:12179 src/ui/new_group.rs:507
 #, rust-format
 msgid "{count} person added to the group"
 msgid_plural "{count} people added to the group"
 msgstr[0] "{count} wong ditambahake menyang grup"
 msgstr[1] "{count} wong ditambahake menyang grup"
 
-#: src/app.rs:12229
+#: src/app.rs:12291
 msgid "This file is no longer on this computer. Download it again."
 msgstr "Berkas iki wis ora ana ing komputer iki. Undhuh maneh."
 
-#: src/app.rs:12700
+#: src/app.rs:12762
 msgid "App lock password saved"
 msgstr "Tembung sandi kunci aplikasi kasimpen"
 
-#: src/app.rs:12708
+#: src/app.rs:12770
 msgid "App lock turned off"
 msgstr "Kunci aplikasi dipateni"
 
-#: src/app.rs:12842
+#: src/app.rs:12904
 msgid "This video opens in your system player"
 msgstr "Video iki dibukak ing pamuter sistemmu"
 
-#: src/app.rs:13194 src/app.rs:13254
+#: src/app.rs:13256 src/app.rs:13316
 msgid "Replied message not found"
 msgstr "Pesen sing diwangsuli ora ditemokake"
 
-#: src/app.rs:13984
+#: src/app.rs:14046
 msgid "Adicione o token e a conta do painel em Configurações > IA."
 msgstr "Tambahna token lan akun panel ing Setelan > AI."
 
-#: src/app.rs:13992 src/app.rs:14004
+#: src/app.rs:14054 src/app.rs:14066
 msgid "A chave do provedor está sendo lida. Tente de novo em instantes."
 msgstr "Kunci panyedhiya lagi diwaca. Coba maneh sedhela."
 
-#: src/app.rs:13998
+#: src/app.rs:14060
 msgid "Salve a chave do provedor em Configurações > IA."
 msgstr "Simpen kunci panyedhiya ing Setelan > AI."
 
-#: src/app.rs:14010
+#: src/app.rs:14072
 msgid "Escolha o provedor de IA em Configurações > IA."
 msgstr "Pilih panyedhiya AI ing Setelan > AI."
 
-#: src/app.rs:14180
+#: src/app.rs:14242
 msgid "Este provedor não usa chave."
 msgstr "Panyedhiya iki ora nganggo kunci."
 
-#: src/app.rs:14188
+#: src/app.rs:14250
 msgid "Digite a chave do provedor primeiro."
 msgstr "Lebokna kunci panyedhiya dhisik."
 
-#: src/app.rs:14270 src/app.rs:15027
+#: src/app.rs:14332 src/app.rs:15089
 msgid "Não foi possível concluir a tarefa do chaveiro."
 msgstr "Ora bisa ngrampungake tugas keyring."
 
-#: src/app.rs:14301
+#: src/app.rs:14363
 msgid "Chave salva."
 msgstr "Kunci kasimpen."
 
-#: src/app.rs:14311
+#: src/app.rs:14373
 msgid "Chave removida."
 msgstr "Kunci dibusak."
 
-#: src/app.rs:14743
+#: src/app.rs:14805
 msgid "Escolha um arquivo de personalidade primeiro."
 msgstr "Pilih berkas persona dhisik."
 
-#: src/app.rs:14752
+#: src/app.rs:14814
 msgid "O arquivo de personalidade não foi encontrado."
 msgstr "Berkas persona ora ditemokake."
 
-#: src/app.rs:14771 src/app.rs:18047
+#: src/app.rs:14833 src/app.rs:18109
 msgid "Personalidade removida."
 msgstr "Persona dibusak."
 
-#: src/app.rs:14791 src/app.rs:14884
+#: src/app.rs:14853 src/app.rs:14946
 msgid "O caminho escolhido não pôde ser salvo."
 msgstr "Path sing dipilih ora bisa disimpen."
 
-#: src/app.rs:14831
+#: src/app.rs:14893
 msgid "Não foi possível ler a personalidade."
 msgstr "Ora bisa maca persona."
 
-#: src/app.rs:14911
+#: src/app.rs:14973
 #, rust-format
 msgid "Modelo de personalidade salvo em {path}."
 msgstr "Model persona kasimpen ing {path}."
 
-#: src/app.rs:14960
+#: src/app.rs:15022
 #, rust-format
 msgid "Personalidade salva em {path} ({count} caracteres)."
 msgstr "Persona kasimpen ing {path} ({count} aksara)."
 
-#: src/app.rs:15065
+#: src/app.rs:15127
 msgid "Token salvo."
 msgstr "Token kasimpen."
 
-#: src/app.rs:15080
+#: src/app.rs:15142
 msgid "Token removido."
 msgstr "Token dibusak."
 
-#: src/app.rs:15115
+#: src/app.rs:15177
 msgid "O link de conexão não é válido."
 msgstr "Tautan sambungan ora bener."
 
-#: src/app.rs:15122
+#: src/app.rs:15184
 msgid "Digite o token do painel primeiro."
 msgstr "Lebokna token panel dhisik."
 
-#: src/app.rs:15249
+#: src/app.rs:15311
 msgid "Abra uma conversa antes de usar o assistente."
 msgstr "Bukak obrolan sadurunge nggunakake asisten."
 
-#: src/app.rs:15262
+#: src/app.rs:15324
 msgid "O texto é longo demais para o assistente (máximo 4000 caracteres)."
 msgstr "Teks kakehan kanggo asisten (paling akeh 4000 aksara)."
 
-#: src/app.rs:15296
+#: src/app.rs:15358
 msgid "Abra uma conversa antes de pedir uma resposta."
 msgstr "Bukak obrolan sadurunge njaluk wangsulan."
 
-#: src/app.rs:15353
+#: src/app.rs:15415
 msgid ""
 "Ative o assistente de IA em Configurações > IA para gerar a personalidade."
 msgstr "Uripna asisten AI ing Setelan > AI kanggo nggawe persona."
 
-#: src/app.rs:15363 src/app.rs:15411
+#: src/app.rs:15425 src/app.rs:15473
 msgid ""
 "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > "
 "IA."
 msgstr "Nggawe persona saka obrolan mung nganggo AI Langsung ing Setelan > AI."
 
-#: src/app.rs:15373 src/app.rs:15383
+#: src/app.rs:15435 src/app.rs:15445
 msgid "Abra uma conversa individual antes de gerar a personalidade."
 msgstr "Bukak obrolan pribadi sadurunge nggawe persona."
 
-#: src/app.rs:15393
+#: src/app.rs:15455
 msgid "A personalidade é gerada apenas de conversas individuais."
 msgstr "Persona mung bisa digawe saka obrolan pribadi."
 
-#: src/app.rs:15461
+#: src/app.rs:15523
 msgid "A prévia está vazia; não há o que salvar."
 msgstr "Pratinjau kosong; ora ana sing bisa disimpen."
 
-#: src/app.rs:15775
+#: src/app.rs:15837
 msgid "O assistente de IA está desligado nas configurações."
 msgstr "Asisten AI dipateni ing setelan."
 
-#: src/app.rs:15782
+#: src/app.rs:15844
 msgid "Esse comando não existe."
 msgstr "Printah iki ora ana."
 
-#: src/app.rs:15789
+#: src/app.rs:15851
 msgid "Abra uma conversa antes de usar um comando."
 msgstr "Bukak obrolan sadurunge nggunakake printah."
 
-#: src/app.rs:15796
+#: src/app.rs:15858
 msgid "Uso: /pesquisa <termo>"
 msgstr "Gunakake: /pesquisa <tembung>"
 
-#: src/app.rs:15809 src/app.rs:17853
+#: src/app.rs:15871 src/app.rs:17915
 msgid "Uso: /link <endereço>"
 msgstr "Gunakake: /link <alamat>"
 
-#: src/app.rs:15822 src/app.rs:17961
+#: src/app.rs:15884 src/app.rs:18023
 msgid "Não há texto nesta conversa para usar no comando."
 msgstr "Ora ana teks ing obrolan iki kanggo printah."
 
-#: src/app.rs:15901
+#: src/app.rs:15963
 msgid ""
 "A transcrição de áudio está desativada nas configurações do assistente de IA."
 msgstr "Transkripsi audio dipateni ing setelan asisten AI."
 
-#: src/app.rs:15927
+#: src/app.rs:15989
 msgid "Nenhum áudio nesta conversa."
 msgstr "Ora ana audio ing obrolan iki."
 
-#: src/app.rs:15941
+#: src/app.rs:16003
 #, rust-format
 msgid "Auto-resposta pausada nesta conta. Chat: {mode}."
 msgstr "Wangsulan otomatis dimandhegake ing akun iki. Obrolan: {mode}."
 
-#: src/app.rs:15944
+#: src/app.rs:16006
 #, rust-format
 msgid "Auto-resposta neste chat: {mode}."
 msgstr "Wangsulan otomatis ing obrolan iki: {mode}."
 
-#: src/app.rs:15957
+#: src/app.rs:16019
 msgid "Em grupos, o envio automático precisa ser liberado no seletor do chat."
 msgstr "Ing grup, ngirim otomatis kudu diidini ing pamilih obrolan."
 
-#: src/app.rs:15967
+#: src/app.rs:16029
 msgid "Uso: /auto <off|draft|auto_send|pausar|retomar|status>"
 msgstr "Gunakake: /auto <off|draft|auto_send|pausar|retomar|status>"
 
-#: src/app.rs:15984 src/app.rs:16039
+#: src/app.rs:16046 src/app.rs:16101
 msgid "Nenhuma personalidade configurada."
 msgstr "Durung ana persona sing diatur."
 
-#: src/app.rs:15999
+#: src/app.rs:16061
 msgid "Personalidade recarregada."
 msgstr "Persona dimuat maneh."
 
-#: src/app.rs:16005
+#: src/app.rs:16067
 msgid "Uso: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 msgstr "Gunakake: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 
-#: src/app.rs:16015
+#: src/app.rs:16077
 msgid "Lendo a personalidade…"
 msgstr "Maca persona…"
 
-#: src/app.rs:16022
+#: src/app.rs:16084
 #, rust-format
 msgid "Personalidade: {path} ({count} caracteres)."
 msgstr "Persona: {path} ({count} aksara)."
 
-#: src/app.rs:16032
+#: src/app.rs:16094
 #, rust-format
 msgid "Personalidade configurada em {path}, ainda não lida."
 msgstr "Persona diatur ing {path}, durung diwaca."
 
-#: src/app.rs:16468
+#: src/app.rs:16530
 msgid "Copied image"
 msgstr "Gambar disalin"
 
-#: src/app.rs:16471 src/app.rs:16476
+#: src/app.rs:16533 src/app.rs:16538
 msgid "Failed to copy image"
 msgstr "Gagal nyalin gambar"
 
@@ -4905,7 +4917,7 @@ msgstr[1] "{} swara"
 msgid "Participant details are not available yet"
 msgstr "Rincian peserta durung kasedhiya"
 
-#: src/ui/schedule.rs:65 src/ui/schedule.rs:207 src/ui/schedule.rs:210
+#: src/ui/schedule.rs:65 src/ui/schedule.rs:208 src/ui/schedule.rs:211
 msgid "File"
 msgstr "Berkas"
 
@@ -4925,19 +4937,19 @@ msgstr "Ngirim"
 msgid "Failed"
 msgstr "Gagal"
 
-#: src/ui/schedule.rs:293
+#: src/ui/schedule.rs:302
 msgid "In 15 minutes"
 msgstr "Ing 15 menit"
 
-#: src/ui/schedule.rs:307
+#: src/ui/schedule.rs:317
 msgid "In 1 hour"
 msgstr "Ing 1 jam"
 
-#: src/ui/schedule.rs:321
+#: src/ui/schedule.rs:332
 msgid "Tomorrow at 9:00"
 msgstr "Sesuk jam 9.00"
 
-#: src/ui/schedule.rs:375
+#: src/ui/schedule.rs:387
 msgid ""
 "Messages are sent while ZapWell is open. If it is closed at that time, the "
 "message is sent when it opens again."
@@ -4945,26 +4957,26 @@ msgstr ""
 "Pesen dikirim nalika ZapWell mbukak. Yen ZapWell ditutup ing wektu iku, "
 "pesen dikirim nalika ZapWell mbukak maneh."
 
-#: src/ui/schedule.rs:399
+#: src/ui/schedule.rs:411
 msgid "Schedule"
 msgstr "Jadwalake"
 
-#: src/ui/schedule.rs:434
+#: src/ui/schedule.rs:446
 msgid "Nothing scheduled in this chat"
 msgstr "Ora ana sing dijadwalake ing obrolan iki"
 
-#: src/ui/schedule.rs:442
+#: src/ui/schedule.rs:454
 msgid "Hold Send or use the clock beside it to choose a time."
 msgstr "Tahan Kirim utawa gunakake jam ing sandhuwure kanggo milih wektu."
 
-#: src/ui/schedule.rs:510
+#: src/ui/schedule.rs:522
 #, rust-format
 msgid "{count} message"
 msgid_plural "{count} messages"
 msgstr[0] "{count} pesen"
 msgstr[1] "{count} pesen"
 
-#: src/ui/schedule.rs:545
+#: src/ui/schedule.rs:557
 msgid "This message is already being sent."
 msgstr "Pesen iki lagi dikirim."
 

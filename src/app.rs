@@ -1917,11 +1917,12 @@ fn tray_config_named(
         MenuItem::action(TRAY_MORE, crate::i18n::gettext(locale, "More unread chats"))
             .visible(false),
     );
+    let [show, lock, quit] = tray_fixed_entries(locale).map(|(_, label)| label);
     menu.extend([
-        MenuItem::action(TRAY_SHOW, "Show or hide ZapWell"),
-        MenuItem::action(TRAY_LOCK, "Lock ZapWell").visible(lockable),
+        MenuItem::action(TRAY_SHOW, show),
+        MenuItem::action(TRAY_LOCK, lock).visible(lockable),
         MenuItem::Separator,
-        MenuItem::action(TRAY_QUIT, "Quit"),
+        MenuItem::action(TRAY_QUIT, quit),
     ]);
     fastframe_tray::Config {
         id,
@@ -1933,6 +1934,22 @@ fn tray_config_named(
         themed_icon: false,
         menu,
     }
+}
+
+/// The tray menu's fixed entries in `locale`: show, lock and quit. Their ids
+/// stay in English because the tray hands them back as `&'static str`.
+fn tray_fixed_entries(locale: Locale) -> [(&'static str, String); 3] {
+    [
+        (
+            TRAY_SHOW,
+            crate::i18n::gettext(locale, "Show or hide ZapWell").into_owned(),
+        ),
+        (
+            TRAY_LOCK,
+            crate::i18n::gettext(locale, "Lock ZapWell").into_owned(),
+        ),
+        (TRAY_QUIT, crate::i18n::gettext(locale, "Quit").into_owned()),
+    ]
 }
 
 /// Whether the tray item should be made now. Turning the setting off leaves
@@ -3358,6 +3375,24 @@ impl App {
             tray.update_entries(&changes);
         }
         self.tray_unread = view;
+    }
+
+    /// Rewrites the tray menu's localized entries after the interface
+    /// language changes, so the menu does not keep the old language until a
+    /// restart.
+    fn refresh_tray_labels(&mut self) {
+        let locale = self.locale;
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        tray.set_label(TRAY_PRIVATE, crate::notify::hidden_line(locale));
+        tray.set_label(
+            TRAY_MORE,
+            crate::i18n::gettext(locale, "More unread chats").into_owned(),
+        );
+        for (id, label) in tray_fixed_entries(locale) {
+            tray.set_label(id, label);
+        }
     }
 
     /// Offers "Lock ZapWell" in the tray exactly while an app lock password
@@ -11428,6 +11463,7 @@ impl App {
             Action::SetInterfaceLanguage(choice) => {
                 self.settings.interface_language = choice;
                 self.locale = crate::i18n::resolve(choice);
+                self.refresh_tray_labels();
                 self.mark_settings_dirty();
             }
             Action::SetCustomTheme(filename) => {
@@ -26754,6 +26790,34 @@ mod tests {
             ]);
             assert_eq!(super::tray_config(lockable, Locale::English).menu, menu);
         }
+    }
+
+    /// Every catalog translates the tray's fixed entries, and the menu takes
+    /// them from the catalog instead of keeping English.
+    #[test]
+    fn the_tray_menu_follows_the_interface_language() {
+        let english = super::tray_fixed_entries(Locale::English);
+        for locale in Locale::ALL {
+            for (index, (id, label)) in super::tray_fixed_entries(locale).into_iter().enumerate() {
+                let source = &english[index].1;
+                if locale == Locale::English {
+                    assert_eq!(&label, source, "{id} keeps its English source");
+                } else {
+                    assert_ne!(&label, source, "{id} is translated for {locale:?}");
+                }
+            }
+        }
+        let menu = super::tray_config(true, Locale::PortugueseBrazil).menu;
+        let labels: Vec<_> = menu
+            .iter()
+            .filter_map(|item| match item {
+                fastframe_tray::MenuItem::Action { id, label, .. } => Some((*id, label.as_str())),
+                fastframe_tray::MenuItem::Separator => None,
+            })
+            .collect();
+        assert!(labels.contains(&(super::TRAY_SHOW, "Mostrar ou ocultar o ZapWell")));
+        assert!(labels.contains(&(super::TRAY_LOCK, "Bloquear o ZapWell")));
+        assert!(labels.contains(&(super::TRAY_QUIT, "Sair")));
     }
 
     /// The tray offers "Lock ZapWell" as soon as a password is set and stops
