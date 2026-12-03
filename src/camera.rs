@@ -10,6 +10,10 @@
 //! platforms' capture objects are not all `Send`.
 
 /// A pixel layout this module converts from.
+///
+/// The camera backends use the first seven; the packed 32-bit layouts are what
+/// a screen capture hands over, and live here so both capture paths share one
+/// conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pixel {
     I420,
@@ -17,7 +21,11 @@ pub enum Pixel {
     Yuyv,
     Mjpeg,
     Rgb,
+    Rgbx,
     Bgr,
+    Bgrx,
+    Xbgr,
+    Bgra,
     Gray,
 }
 
@@ -193,6 +201,9 @@ pub fn choose_mode(modes: &[Mode], budget: (usize, usize), fps: u32) -> Option<M
         .copied()
 }
 
+/// The largest a shared screen is converted at, either way round.
+pub const STAGE_PICTURE: (usize, usize) = (1280, 720);
+
 /// Scales `size` to the largest even size with the same shape that fits
 /// `bounds` either way round, never upscaling.
 pub fn fit_even(size: (usize, usize), bounds: (usize, usize)) -> (usize, usize) {
@@ -236,6 +247,34 @@ impl I420 {
     }
 }
 
+/// Scales one tightly packed YUV 4:2:0 picture into another, both sides
+/// measured in samples. The screen capture already delivers YUV 4:2:0, so it
+/// scales the planes without unpacking them back into RGB first.
+pub fn scale_i420(from: &[u8], from_size: (usize, usize), to: &mut [u8], to_size: (usize, usize)) {
+    let (from_w, from_h) = from_size;
+    let (to_w, to_h) = to_size;
+    if from_w < 2 || from_h < 2 || to_w < 2 || to_h < 2 {
+        return;
+    }
+    let from_y = from_w * from_h;
+    let from_chroma = (from_w / 2) * (from_h / 2);
+    let to_y = to_w * to_h;
+    let to_chroma = (to_w / 2) * (to_h / 2);
+    let Some(picture) = from.get(..from_y + 2 * from_chroma) else {
+        return;
+    };
+    let Some(out) = to.get_mut(..to_y + 2 * to_chroma) else {
+        return;
+    };
+    let (from_luma, from_chroma_planes) = picture.split_at(from_y);
+    let (from_u, from_v) = from_chroma_planes.split_at(from_chroma);
+    let (to_luma, to_chroma_planes) = out.split_at_mut(to_y);
+    let (to_u, to_v) = to_chroma_planes.split_at_mut(to_chroma);
+    sample(from_luma, (from_w, from_h), to_luma, (to_w, to_h));
+    sample(from_u, (from_w / 2, from_h / 2), to_u, (to_w / 2, to_h / 2));
+    sample(from_v, (from_w / 2, from_h / 2), to_v, (to_w / 2, to_h / 2));
+}
+
 /// Copies one plane at another size, taking the nearest sample.
 ///
 /// The source column of every output column is worked out once per plane rather than once per
@@ -266,8 +305,9 @@ fn sample(from: &[u8], from_size: (usize, usize), to: &mut [u8], to_size: (usize
     }
 }
 
-/// Converts one camera frame to YUV 4:2:0, dropping an odd last row or
-/// column. YU12 requires even dimensions. `None` when the data does not hold a whole frame.
+/// Converts one camera or screen frame to YUV 4:2:0, dropping an odd last row
+/// or column. YU12 requires even dimensions. `None` when the data does not hold
+/// a whole frame.
 pub fn to_i420(pixel: Pixel, data: &[u8], width: usize, height: usize) -> Option<I420> {
     match pixel {
         Pixel::I420 => planar_to_i420(data, width, height, width),
@@ -278,10 +318,15 @@ pub fn to_i420(pixel: Pixel, data: &[u8], width: usize, height: usize) -> Option
                 image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?;
             let picture = picture.to_rgb8();
             let (width, height) = (picture.width() as usize, picture.height() as usize);
-            rgb_to_i420(picture.as_raw(), width, height, false)
+            packed_to_i420(picture.as_raw(), width, height, 3, (0, 1, 2))
         }
-        Pixel::Rgb => rgb_to_i420(data, width, height, false),
-        Pixel::Bgr => rgb_to_i420(data, width, height, true),
+        Pixel::Rgb => packed_to_i420(data, width, height, 3, (0, 1, 2)),
+        Pixel::Rgbx => packed_to_i420(data, width, height, 4, (0, 1, 2)),
+        Pixel::Bgr => packed_to_i420(data, width, height, 3, (2, 1, 0)),
+        Pixel::Bgrx => packed_to_i420(data, width, height, 4, (2, 1, 0)),
+        // xBGR names its bytes in order: padding, blue, green, red.
+        Pixel::Xbgr => packed_to_i420(data, width, height, 4, (3, 2, 1)),
+        Pixel::Bgra => packed_to_i420(data, width, height, 4, (2, 1, 0)),
         Pixel::Gray => {
             let (even_w, even_h) = (width & !1, height & !1);
             if even_w == 0 || even_h == 0 || data.len() < width * height {
@@ -396,19 +441,28 @@ fn nv12_to_i420(data: &[u8], width: usize, height: usize) -> Option<I420> {
 }
 
 /// BT.601 studio range, which is what H.264 decoders assume by default.
-fn rgb_to_i420(data: &[u8], width: usize, height: usize, bgr: bool) -> Option<I420> {
+///
+/// `bytes` is the packed pixel width and `order` the byte offsets of red, green
+/// and blue, so one conversion serves 24-bit RGB/BGR and the packed 32-bit
+/// layouts a screen capture hands over. Alpha or padding is never read.
+fn packed_to_i420(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    bytes: usize,
+    order: (usize, usize, usize),
+) -> Option<I420> {
     let (even_w, even_h) = (width & !1, height & !1);
-    if even_w == 0 || even_h == 0 || data.len() < width * height * 3 {
+    if even_w == 0 || even_h == 0 || data.len() < width.checked_mul(height)?.checked_mul(bytes)? {
         return None;
     }
     let pixel = |x: usize, y: usize| {
-        let at = (y * width + x) * 3;
-        let (r, g, b) = (
-            i32::from(data[at]),
-            i32::from(data[at + 1]),
-            i32::from(data[at + 2]),
-        );
-        if bgr { (b, g, r) } else { (r, g, b) }
+        let at = (y * width + x) * bytes;
+        (
+            i32::from(data[at + order.0]),
+            i32::from(data[at + order.1]),
+            i32::from(data[at + order.2]),
+        )
     };
     let luma = |(r, g, b): (i32, i32, i32)| ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
     let mut y = Vec::with_capacity(even_w * even_h);
@@ -469,6 +523,10 @@ mod backend {
             Pixel::Rgb => b"RGB3",
             Pixel::Bgr => b"BGR3",
             Pixel::Gray => b"GREY",
+            // Packed 32-bit layouts are the screen capture's, never a camera's.
+            Pixel::Rgbx | Pixel::Bgrx | Pixel::Xbgr | Pixel::Bgra => {
+                unreachable!("a camera does not open a packed 32-bit layout")
+            }
         })
     }
 
@@ -689,6 +747,10 @@ mod backend {
             Pixel::Rgb => 3,
             Pixel::Bgr => 4,
             Pixel::Gray => 5,
+            // Packed 32-bit layouts are the screen capture's, never a camera's.
+            Pixel::Rgbx | Pixel::Bgrx | Pixel::Xbgr | Pixel::Bgra => {
+                unreachable!("a camera does not open a packed 32-bit layout")
+            }
         };
         &READABLE[at]
     }

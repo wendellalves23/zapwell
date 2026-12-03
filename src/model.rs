@@ -2684,6 +2684,11 @@ pub enum Dialog {
         token: String,
         video: bool,
     },
+    /// Confirms sharing this computer's screen in a group video call. Carries the generation the
+    /// dialog was opened for, so a call that ended in the meantime is not shared into.
+    ConfirmScreenShare {
+        generation: u64,
+    },
 }
 
 /// One recipient's receipts for one of our group messages.
@@ -2870,6 +2875,15 @@ pub enum Action {
     SetCallMuted(bool),
     /// Turns the current call's camera on or off.
     SetCallCamera(bool),
+    /// Asks to share this computer's screen on the current group video call. Opens the
+    /// confirmation; the share starts only from [`Action::ConfirmScreenShare`].
+    ShareScreen,
+    /// Starts the screen share the confirmation dialog named, for that call generation.
+    ConfirmScreenShare {
+        generation: u64,
+    },
+    /// Stops sharing this computer's screen on the current call.
+    StopScreenShare,
     /// Rebinds the current call's microphone; `None` is the system default.
     SetCallMicrophone(Option<String>),
     /// Rebinds the current call's speaker; `None` is the system default.

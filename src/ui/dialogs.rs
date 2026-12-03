@@ -80,7 +80,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::AddGroupMembers(_) => 420.0,
                 Dialog::ConfirmResetInviteLink(_)
                 | Dialog::ConfirmRemoveMember { .. }
-                | Dialog::ConfirmJoinCallLink { .. } => 380.0,
+                | Dialog::ConfirmJoinCallLink { .. }
+                | Dialog::ConfirmScreenShare { .. } => 380.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
             match dialog {
@@ -152,6 +153,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmJoinCallLink { token, video } => {
                     confirm_join_call_link(app, ui, token, video)
+                }
+                Dialog::ConfirmScreenShare { generation } => {
+                    confirm_screen_share(app, ui, generation)
                 }
             }
         });
@@ -1747,6 +1751,47 @@ fn confirm_reset_invite_link(app: &mut App, ui: &mut egui::Ui, chat: &str) {
 
 /// Asks before joining a call link: the message, button or preview that
 /// held it may have said anything, and joining turns on the microphone.
+/// Asks before sharing this computer's screen in the current group video call.
+fn confirm_screen_share(app: &mut App, ui: &mut egui::Ui, generation: u64) {
+    let palette = app.palette;
+    let locale = app.locale;
+    title(
+        ui,
+        app,
+        crate::i18n::gettext(locale, "Share your screen?").as_ref(),
+    );
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            locale,
+            "Everyone in the call will see this computer's screen. On Linux the system's \
+             screen picker asks what to share; on Windows and macOS the main display is shared. \
+             Your camera stops while the screen is shared.",
+        ),
+        theme::regular(13.5),
+        palette.text,
+    );
+    ui.add_space(10.0);
+    let cancel = crate::i18n::gettext(locale, "Cancel");
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if theme::pill_button(
+                ui,
+                &palette,
+                crate::i18n::gettext(locale, "Share").as_ref(),
+                true,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::ConfirmScreenShare { generation });
+            }
+            if theme::pill_button(ui, &palette, cancel.as_ref(), false).clicked() {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
+}
+
 fn confirm_join_call_link(app: &mut App, ui: &mut egui::Ui, token: String, video: bool) {
     let palette = app.palette;
     let locale = app.locale;

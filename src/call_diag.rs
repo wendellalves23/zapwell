@@ -12,7 +12,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// The environment variable that names the folder a call's video is dumped to.
 pub const DUMP_VARIABLE: &str = "ZAPWELL_CALL_VIDEO_DUMP";
@@ -162,6 +162,9 @@ impl CallVideo {
 /// One direction of a call's video, written as raw H.264, when [`DUMP_VARIABLE`] asks for it.
 pub struct Dump {
     file: Mutex<Option<std::io::BufWriter<std::fs::File>>>,
+    /// How many access units were handed to [`Dump::write`], even when no dump is configured.
+    /// Tests use it to prove which direction a frame was allowed into.
+    writes: AtomicUsize,
 }
 
 impl Dump {
@@ -173,6 +176,7 @@ impl Dump {
             .and_then(|folder| Self::create(Path::new(&folder), call_id, direction));
         Self {
             file: Mutex::new(file),
+            writes: AtomicUsize::new(0),
         }
     }
 
@@ -201,6 +205,7 @@ impl Dump {
 
     /// Appends one access unit. A failed write stops the dump rather than the call.
     pub fn write(&self, access_unit: &[u8]) {
+        self.writes.fetch_add(1, Ordering::Relaxed);
         let mut file = self.file.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(writer) = file.as_mut()
             && let Err(error) = writer.write_all(access_unit)
@@ -208,6 +213,11 @@ impl Dump {
             log::warn!("[CALL] the video dump stopped: {error}");
             *file = None;
         }
+    }
+
+    /// How many access units were handed to [`Dump::write`], whether or not a file was open.
+    pub fn writes(&self) -> usize {
+        self.writes.load(Ordering::Relaxed)
     }
 }
 
@@ -308,6 +318,7 @@ mod tests {
         let file = Dump::create(folder.path(), "call", "sent").expect("created");
         let dump = Dump {
             file: Mutex::new(Some(file)),
+            writes: AtomicUsize::new(0),
         };
         dump.write(&keyframe());
         drop(dump);

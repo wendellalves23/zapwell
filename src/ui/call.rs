@@ -12,7 +12,7 @@ use std::time::Instant;
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, TextureOptions, Vec2, vec2};
 
 use crate::app::{App, CallPerson};
-use crate::calls::{CallOutcome, CallPhase, CallUpdate, PeerAudio, SilenceReason};
+use crate::calls::{CallOutcome, CallPhase, CallUpdate, LocalScreen, PeerAudio, SilenceReason};
 use crate::i18n::{Locale, gettext};
 use crate::model::Action;
 use crate::theme::{self, Icon, Palette};
@@ -293,9 +293,32 @@ fn live(
 /// wording a screen reader reads too.
 fn sharing_note(ui: &mut egui::Ui, locale: Locale, palette: &Palette) {
     let label = gettext(locale, "Sharing their screen").into_owned();
+    monitor_note(ui, &label, palette.accent);
+}
+
+/// Says what this side is doing with its screen, with the monitor sign, in the
+/// wording a screen reader reads too.
+fn screen_status(ui: &mut egui::Ui, locale: Locale, screen: LocalScreen, palette: &Palette) {
+    if let Some(label) = screen_status_text(locale, screen) {
+        monitor_note(ui, &label, palette.accent);
+    }
+}
+
+/// What this side's share says while it starts and runs; nothing once it is idle.
+fn screen_status_text(locale: Locale, screen: LocalScreen) -> Option<String> {
+    match screen {
+        LocalScreen::Idle => None,
+        LocalScreen::Starting => Some(gettext(locale, "Starting screen share…").into_owned()),
+        LocalScreen::Sharing => Some(gettext(locale, "Sharing your screen").into_owned()),
+    }
+}
+
+/// A centered line with the monitor sign, as wide as the text needs: the whole
+/// row is one accessible image named by the words.
+fn monitor_note(ui: &mut egui::Ui, label: &str, color: Color32) {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.clone(), theme::medium(12.5), palette.accent);
+        .layout_no_wrap(label.to_owned(), theme::medium(12.5), color);
     let icon = 15.0;
     let gap = 6.0;
     let width = icon + gap + galley.size().x;
@@ -303,17 +326,17 @@ fn sharing_note(ui: &mut egui::Ui, locale: Locale, palette: &Palette) {
         vec2(ui.available_width(), galley.size().y.max(icon)),
         egui::Sense::hover(),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
     let left = rect.center().x - width / 2.0;
     let icon_rect = Rect::from_center_size(
         egui::pos2(left + icon / 2.0, rect.center().y),
         Vec2::splat(icon),
     );
-    theme::paint_icon(ui, Icon::Monitor, icon_rect, icon, palette.accent);
+    theme::paint_icon(ui, Icon::Monitor, icon_rect, icon, color);
     ui.painter().galley(
         egui::pos2(left + icon + gap, rect.center().y - galley.size().y / 2.0),
         galley,
-        palette.accent,
+        color,
     );
 }
 
@@ -504,6 +527,10 @@ fn status_color(call: &CallUpdate, palette: &Palette) -> Color32 {
 /// What moved under the call: a device that went away, or the peer's audio
 /// not arriving, said rather than swallowed.
 fn notes(ui: &mut egui::Ui, locale: Locale, call: &CallUpdate, palette: &Palette) {
+    if call.screen != LocalScreen::Idle {
+        ui.add_space(4.0);
+        screen_status(ui, locale, call.screen, palette);
+    }
     for lost in &call.lost_devices {
         ui.add_space(4.0);
         let template = match lost.kind {
@@ -557,6 +584,54 @@ fn elapsed(started: Instant) -> String {
     crate::util::call_duration(started.elapsed().as_secs())
 }
 
+/// What the local screen-share control offers for a call.
+///
+/// The library starts a screen share only on a group video call whose local video plane is up, and
+/// has no one-to-one equivalent, so a person's call and a group voice call get no control at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShareControl {
+    Hidden,
+    Idle,
+    Starting,
+    Sharing,
+}
+
+/// The share control a call offers: none outside a group video call, and only once connected.
+pub(crate) fn share_control(call: &CallUpdate) -> ShareControl {
+    if !(call.group.is_some() && call.video && call.phase.is_connected()) {
+        return ShareControl::Hidden;
+    }
+    match call.screen {
+        LocalScreen::Idle => ShareControl::Idle,
+        LocalScreen::Starting => ShareControl::Starting,
+        LocalScreen::Sharing => ShareControl::Sharing,
+    }
+}
+
+/// What the screen-share control says in each stage.
+pub(crate) fn share_control_label(locale: Locale, control: ShareControl) -> Option<String> {
+    match control {
+        ShareControl::Hidden => None,
+        ShareControl::Idle => Some(gettext(locale, "Share your screen").into_owned()),
+        ShareControl::Starting => Some(gettext(locale, "Starting screen share…").into_owned()),
+        ShareControl::Sharing => Some(gettext(locale, "Stop sharing").into_owned()),
+    }
+}
+
+/// The action a press on the screen-share control sends, if the control is actionable.
+pub(crate) fn share_action(control: ShareControl) -> Option<Action> {
+    match control {
+        ShareControl::Idle => Some(Action::ShareScreen),
+        ShareControl::Sharing => Some(Action::StopScreenShare),
+        ShareControl::Hidden | ShareControl::Starting => None,
+    }
+}
+
+/// Whether the camera control and its picker apply: a share owns the one video plane.
+pub(crate) fn camera_available(call: &CallUpdate) -> bool {
+    call.phase.is_connected() && call.screen == LocalScreen::Idle
+}
+
 /// One round control; a control that does not apply yet still reads as one.
 fn control(
     ui: &mut egui::Ui,
@@ -578,7 +653,7 @@ fn control(
     .inner
 }
 
-/// Mute, the device pickers, and hang up.
+/// The call's round controls: mute, the camera, sharing, devices, and hang up.
 fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
     let locale = app.locale;
     let live = call.phase.is_live();
@@ -586,7 +661,14 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
     // library refuses to turn a group's voice call into one, so no button
     // offers it.
     let camera = call.group.is_none() || call.video;
-    let buttons = if camera { 4.0 } else { 3.0 };
+    let share = share_control(call);
+    let buttons = 3.0
+        + if camera { 1.0 } else { 0.0 }
+        + if share == ShareControl::Hidden {
+            0.0
+        } else {
+            1.0
+        };
     {
         ui.spacing_mut().item_spacing.x = CONTROL_GAP;
         let width = buttons * CONTROL + (buttons - 1.0) * CONTROL_GAP;
@@ -613,7 +695,9 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         }
 
         // The camera: starts video on a voice call, and stops or starts
-        // sending our picture on a video call.
+        // sending our picture on a video call. A screen share parks the
+        // camera on the same plane, so the control waits until the share ends.
+        let camera_ready = camera_available(call);
         let (icon, tip, fill, tint) = if !call.video {
             (
                 Icon::Video,
@@ -636,8 +720,35 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
                 palette.window,
             )
         };
-        if camera && control(ui, icon, fill, tint, &tip, call.phase.is_connected()).clicked() {
+        let tip = if call.screen != LocalScreen::Idle {
+            gettext(locale, "Camera unavailable while sharing your screen")
+        } else {
+            tip
+        };
+        if camera && control(ui, icon, fill, tint, &tip, camera_ready).clicked() {
             app.actions.push(Action::SetCallCamera(!call.camera_on));
+        }
+
+        // Sharing this computer's screen, on a group video call only.
+        if let Some(label) = share_control_label(locale, share) {
+            let (fill, tint) = if share == ShareControl::Sharing {
+                (palette.accent, palette.on_accent)
+            } else {
+                (palette.surface_active, palette.text)
+            };
+            if control(
+                ui,
+                Icon::Monitor,
+                fill,
+                tint,
+                &label,
+                share != ShareControl::Starting,
+            )
+            .clicked()
+                && let Some(action) = share_action(share)
+            {
+                app.actions.push(action);
+            }
         }
 
         let open = app.call_devices_open;
@@ -718,16 +829,25 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
         .show(ui, &mut actions, Action::SetCallSpeaker);
         if call.video {
             ui.add_space(16.0);
-            Picker {
-                salt: "call-camera",
-                icon: Icon::Video,
-                title: &gettext(locale, "Camera"),
-                default_label: &gettext(locale, "First camera"),
-                current: call.camera.as_deref(),
-                devices: &cameras,
-                palette,
-            }
-            .show(ui, &mut actions, Action::SetCallCameraDevice);
+            // The share owns the one video plane, so the camera picker waits with the camera.
+            let camera_ready = camera_available(call);
+            let title = if call.screen == LocalScreen::Idle {
+                gettext(locale, "Camera")
+            } else {
+                gettext(locale, "Camera (unavailable while sharing)")
+            };
+            ui.add_enabled_ui(camera_ready, |ui| {
+                Picker {
+                    salt: "call-camera",
+                    icon: Icon::Video,
+                    title: &title,
+                    default_label: &gettext(locale, "First camera"),
+                    current: call.camera.as_deref(),
+                    devices: &cameras,
+                    palette,
+                }
+                .show(ui, &mut actions, Action::SetCallCameraDevice);
+            });
         }
     }
     app.actions.extend(actions);
@@ -771,8 +891,8 @@ impl Picker<'_> {
                 theme::icon(ui, self.icon, 13.0, self.palette.secondary);
                 theme::text(ui, self.title, theme::medium(12.0), self.palette.secondary);
             });
-            egui::ComboBox::from_id_salt(self.salt)
-                .selected_text(label)
+            let combo = egui::ComboBox::from_id_salt(self.salt)
+                .selected_text(label.clone())
                 .width(PICKER)
                 .truncate()
                 .show_ui(ui, |ui| {
@@ -791,6 +911,12 @@ impl Picker<'_> {
                         }
                     }
                 });
+            combo.response.widget_info(|| {
+                let mut info =
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), self.title);
+                info.current_text_value = Some(label.clone());
+                info
+            });
         });
     }
 }
@@ -1208,10 +1334,11 @@ fn group_live(
         bottom -= notes_height + 8.0;
     }
 
-    // Those in the call first, then our own camera while it runs, then those
-    // only asked to it; past the most a grid holds, the last tile counts the
-    // rest.
-    let camera = (call.video && call.camera_on)
+    // Those in the call first, then our own camera or shared screen while it
+    // runs, then those only asked to it; past the most a grid holds, the last
+    // tile counts the rest.
+    let sharing = call.screen == LocalScreen::Sharing;
+    let local = (call.video && (call.camera_on || sharing))
         .then(|| app.call_local_frame.clone())
         .flatten();
     // The member whose shared screen takes the stage; every other sharer keeps a tile with a
@@ -1232,10 +1359,13 @@ fn group_live(
         .filter(|person| stage.is_none_or(|stage| stage.id != person.id))
         .map(Tile::Person)
         .collect();
-    // Our own tile, in a voice call as in a video one: our camera while it
-    // runs, else our photo.
-    match (camera, who.me) {
-        (Some(image), _) => tiles.push(Tile::Me(image)),
+    // Our own tile, in a voice call as in a video one: our camera or shared
+    // screen while it runs, else our photo.
+    match (local, who.me) {
+        (Some(image), _) => tiles.push(Tile::Me {
+            image,
+            screen: sharing,
+        }),
         (None, Some(me)) => tiles.push(Tile::MyPhoto(me)),
         (None, None) => {}
     }
@@ -1286,15 +1416,31 @@ fn group_live(
                 None => person_tile(ui, locale, palette, person, rect),
             },
             // Our own camera takes a tile of its own beside the others rather
-            // than floating over one of them.
-            Tile::Me(image) => {
+            // than floating over one of them. While the screen is shared, the
+            // same tile carries the screen and says so.
+            Tile::Me { image, screen } => {
                 let texture = call_texture(
                     ui,
                     &mut app.call_local_texture,
                     "zapwell-call-local",
                     &image,
                 );
-                video_tile(ui, &you, texture, image_size(&image), rect);
+                let label = if screen {
+                    gettext(locale, "Your screen").into_owned()
+                } else {
+                    you.clone()
+                };
+                video_tile(ui, &label, texture, image_size(&image), rect);
+                let response = ui.interact(
+                    rect,
+                    ui.scope_id()
+                        .with(("zapwell-call-self", rect.min.x.to_bits())),
+                    egui::Sense::hover(),
+                );
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
+                if screen {
+                    screen_badge(ui, palette, rect);
+                }
                 if call.muted {
                     muted_badge(ui, palette, rect);
                 }
@@ -1323,8 +1469,11 @@ fn group_live(
 /// One tile of a group call's grid.
 enum Tile<'a> {
     Person(&'a CallPerson),
-    /// Our own camera's picture.
-    Me(std::sync::Arc<egui::ColorImage>),
+    /// Our own camera's picture, or our screen while it is shared.
+    Me {
+        image: std::sync::Arc<egui::ColorImage>,
+        screen: bool,
+    },
     /// Ourselves while our camera is off, or on a voice call.
     MyPhoto(&'a CallPerson),
     /// How many more are on the call than the grid holds.
@@ -1364,7 +1513,9 @@ fn tile_fill(palette: &Palette) -> Color32 {
 
 /// The room the notes under a call take, so a group call's tiles leave it.
 fn notes_height(call: &CallUpdate) -> f32 {
-    let lines = call.lost_devices.len() + usize::from(call.peer_audio.is_some());
+    let lines = call.lost_devices.len()
+        + usize::from(call.peer_audio.is_some())
+        + usize::from(call.screen != LocalScreen::Idle);
     lines as f32 * 22.0
 }
 
@@ -1653,5 +1804,147 @@ mod tests {
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1100.0, 600.0));
         let (_, strip) = stage_layout(area, 0, TILE_GAP);
         assert!(strip.is_empty());
+    }
+
+    fn screen_call(phase: CallPhase, video: bool, group: bool, screen: LocalScreen) -> CallUpdate {
+        let mut call = CallUpdate::placing(1, "chat".to_owned(), video);
+        call.phase = phase;
+        call.screen = screen;
+        if group {
+            call.group = Some(crate::calls::GroupCall::default());
+        }
+        call
+    }
+
+    /// The local share belongs to a connected group video call only: a person's call and a group
+    /// voice call never show the control, and neither does a call still ringing or placing.
+    #[test]
+    fn only_a_connected_group_video_call_offers_a_local_share() {
+        for phase in [
+            CallPhase::Placing,
+            CallPhase::Dialing,
+            CallPhase::Ringing,
+            CallPhase::Incoming,
+            CallPhase::Ended,
+        ] {
+            assert_eq!(
+                share_control(&screen_call(phase, true, true, LocalScreen::Idle)),
+                ShareControl::Hidden,
+                "{phase:?} is not connected"
+            );
+        }
+        assert_eq!(
+            share_control(&screen_call(
+                CallPhase::Active,
+                true,
+                false,
+                LocalScreen::Idle
+            )),
+            ShareControl::Hidden,
+            "a one-to-one call has no local share"
+        );
+        assert_eq!(
+            share_control(&screen_call(
+                CallPhase::Active,
+                false,
+                true,
+                LocalScreen::Idle
+            )),
+            ShareControl::Hidden,
+            "a group voice call cannot share"
+        );
+        for phase in [
+            CallPhase::Connecting,
+            CallPhase::Accepted,
+            CallPhase::Active,
+        ] {
+            assert_eq!(
+                share_control(&screen_call(phase, true, true, LocalScreen::Idle)),
+                ShareControl::Idle,
+                "{phase:?} may offer the share"
+            );
+        }
+        assert_eq!(
+            share_control(&screen_call(
+                CallPhase::Active,
+                true,
+                true,
+                LocalScreen::Starting
+            )),
+            ShareControl::Starting
+        );
+        assert_eq!(
+            share_control(&screen_call(
+                CallPhase::Active,
+                true,
+                true,
+                LocalScreen::Sharing
+            )),
+            ShareControl::Sharing
+        );
+    }
+
+    /// Each share stage says what it is, and only the idle and sharing stages do something.
+    #[test]
+    fn the_share_control_names_its_stage_and_action() {
+        let locale = Locale::English;
+        assert_eq!(
+            share_control_label(locale, ShareControl::Idle).as_deref(),
+            Some("Share your screen")
+        );
+        assert_eq!(
+            share_control_label(locale, ShareControl::Starting).as_deref(),
+            Some("Starting screen share…")
+        );
+        assert_eq!(
+            share_control_label(locale, ShareControl::Sharing).as_deref(),
+            Some("Stop sharing")
+        );
+        assert_eq!(share_control_label(locale, ShareControl::Hidden), None);
+        assert_eq!(share_action(ShareControl::Idle), Some(Action::ShareScreen));
+        assert_eq!(
+            share_action(ShareControl::Sharing),
+            Some(Action::StopScreenShare)
+        );
+        assert_eq!(share_action(ShareControl::Starting), None);
+        assert_eq!(share_action(ShareControl::Hidden), None);
+    }
+
+    /// The camera and its picker wait while the screen owns the one video picture.
+    #[test]
+    fn a_screen_share_takes_the_camera_and_its_picker() {
+        assert!(camera_available(&screen_call(
+            CallPhase::Active,
+            true,
+            true,
+            LocalScreen::Idle
+        )));
+        for screen in [LocalScreen::Starting, LocalScreen::Sharing] {
+            assert!(
+                !camera_available(&screen_call(CallPhase::Active, true, true, screen)),
+                "{screen:?}"
+            );
+        }
+        assert!(!camera_available(&screen_call(
+            CallPhase::Incoming,
+            true,
+            true,
+            LocalScreen::Idle
+        )));
+    }
+
+    /// The words under the call say which stage the local share is in.
+    #[test]
+    fn the_local_share_status_names_each_stage() {
+        let locale = Locale::English;
+        assert_eq!(screen_status_text(locale, LocalScreen::Idle), None);
+        assert_eq!(
+            screen_status_text(locale, LocalScreen::Starting).as_deref(),
+            Some("Starting screen share…")
+        );
+        assert_eq!(
+            screen_status_text(locale, LocalScreen::Sharing).as_deref(),
+            Some("Sharing your screen")
+        );
     }
 }

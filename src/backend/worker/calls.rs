@@ -11,7 +11,8 @@
 //! gave. Nothing is inferred from the button that was pressed.
 
 use super::*;
-use crate::calls::{self, Call, CallUpdate, VideoTick};
+use crate::calls::{self, Call, CallUpdate, CaptureThread, VideoTick};
+use crate::screen::ScreenFailure;
 use whatsapp_rust::types::call::IncomingCall;
 use whatsapp_rust::voip::{CallEvent, KeyframeUrgency};
 
@@ -23,6 +24,9 @@ pub(super) struct CallRuntime {
     pub(super) call: Call,
     /// Media-plane events, and the signal that the media task finished.
     pub(super) events: async_channel::Receiver<CallRuntimeEvent>,
+    /// A sender into the same queue, for tasks this worker starts itself (the staged screen
+    /// capture) without blocking the loop while they run.
+    events_tx: Option<async_channel::Sender<CallRuntimeEvent>>,
     /// Video frames for the UI.
     pub(super) frames: Option<async_channel::Receiver<VideoTick>>,
     /// Whether the media-plane watcher was started for this call's handle.
@@ -41,17 +45,23 @@ pub(super) enum CallRuntimeEvent {
     LinkJoined(Result<whatsapp_rust::voip::CallHandle, String>),
     /// The call service answered a group call we started: it is out, or why it is not.
     GroupStarted(Result<whatsapp_rust::voip::CallHandle, calls::GroupRefusal>),
+    /// A staged screen capture answered the request that opened it: ready, or why not.
+    ScreenReady {
+        request: u64,
+        result: Result<CaptureThread, ScreenFailure>,
+    },
 }
 
 impl CallRuntime {
     /// A runtime whose media plane is not watched yet: a call that is still ringing has no handle
     /// to watch, and gets one the moment it is placed or answered.
     pub(super) fn new(call: Call, frames: Option<async_channel::Receiver<VideoTick>>) -> Self {
-        let (_tx, events) = async_channel::bounded(64);
+        let (events_tx, events) = async_channel::bounded(64);
         let last = call.update();
         Self {
             call,
             events,
+            events_tx: Some(events_tx),
             frames,
             watching: false,
             last,
@@ -68,6 +78,7 @@ impl CallRuntime {
         Self {
             call,
             events,
+            events_tx: None,
             frames,
             watching: false,
             last,
@@ -85,6 +96,7 @@ impl CallRuntime {
         self.watching = true;
         let (tx, events) = async_channel::bounded(64);
         self.events = events;
+        self.events_tx = Some(tx.clone());
         // The handle's event queue has one reader, and this is it.
         let Some(mut media) = handle.take_events() else {
             log::warn!("[CALL] the call's events were already taken");
@@ -578,6 +590,16 @@ impl Worker {
     }
 
     pub(super) async fn set_call_camera(&mut self, on: bool) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.screen_active())
+        {
+            self.emit(Event::Error(
+                "Stop sharing the screen before changing the camera.".to_owned(),
+            ));
+            return;
+        }
         let outcome = match self.call.as_mut() {
             Some(runtime) => {
                 if on && !runtime.call.is_video() {
@@ -629,6 +651,16 @@ impl Worker {
     }
 
     pub(super) async fn set_call_camera_device(&mut self, device: Option<String>) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.screen_active())
+        {
+            self.emit(Event::Error(
+                "Stop sharing the screen before changing the camera.".to_owned(),
+            ));
+            return;
+        }
         // `None` is the picker's "First camera": a camera has no system default, so it is read as
         // the first camera the machine reports, the same reading a call's startup applies.
         let device = calls::default_camera(&self.call_devices, device);
@@ -646,14 +678,75 @@ impl Worker {
         }
     }
 
+    /// Starts staging a screen capture for the group video call under `generation`.
+    ///
+    /// The system's picker and the first frame can wait on a person, so the capture opens on a
+    /// blocking task of its own and answers with [`CallRuntimeEvent::ScreenReady`]; the worker
+    /// loop never waits with it. The call reads as Starting as soon as the request is accepted.
+    pub(super) async fn start_screen_share(&mut self, generation: u64) {
+        let prepared = {
+            let Some(runtime) = self.call.as_mut() else {
+                return;
+            };
+            if runtime.call.generation() != generation {
+                log::info!("[CALL] ignoring a screen share for another call");
+                return;
+            }
+            match runtime.events_tx.clone() {
+                Some(events) => match runtime.call.begin_screen_share(generation) {
+                    Ok(job) => Ok((job, events, runtime.call.update())),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Err("The call is not ready to share its screen yet.".to_owned()),
+            }
+        };
+        let (job, events, update) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.emit(Event::Error(error));
+                return;
+            }
+        };
+        let request = job.request;
+        self.emit_call(update);
+        tokio::spawn(async move {
+            let result = match tokio::task::spawn_blocking(move || job.stage()).await {
+                Ok(result) => result,
+                Err(error) => Err(ScreenFailure::Failed(format!(
+                    "the screen capture task failed: {error}"
+                ))),
+            };
+            let _ = events
+                .send(CallRuntimeEvent::ScreenReady { request, result })
+                .await;
+        });
+    }
+
+    /// Stops this side's screen share and restores the camera or video plane it replaced.
+    pub(super) async fn stop_screen_share(&mut self) {
+        let outcome = match self.call.as_mut() {
+            Some(runtime) => Some(runtime.call.stop_screen_share().await),
+            None => None,
+        };
+        if let Some((update, error)) = outcome {
+            if let Some(update) = update {
+                self.emit_call(update);
+            }
+            if let Some(error) = error {
+                self.emit(Event::Error(error));
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Backend events
     // -----------------------------------------------------------------------
 
     /// One event from the current call's media plane.
-    pub(super) fn call_runtime(&mut self, event: CallRuntimeEvent) {
+    pub(super) async fn call_runtime(&mut self, event: CallRuntimeEvent) {
         let mut refused = None;
         let mut group_refused = None;
+        let mut screen_error = None;
         let update = match self.call.as_mut() {
             Some(runtime) => match event {
                 CallRuntimeEvent::LinkJoined(joined) => {
@@ -670,6 +763,11 @@ impl Worker {
                     update
                 }
                 CallRuntimeEvent::Ended => runtime.call.media_ended(),
+                CallRuntimeEvent::ScreenReady { request, result } => {
+                    let (update, error) = runtime.call.screen_ready(request, result).await;
+                    screen_error = error;
+                    update
+                }
                 CallRuntimeEvent::Media(media) => {
                     if matches!(media, CallEvent::RelayAllocated)
                         && runtime.call.is_video()
@@ -690,6 +788,9 @@ impl Worker {
         }
         if let Some(refusal) = group_refused {
             self.emit(Event::Error(group_refusal_text(&refusal)));
+        }
+        if let Some(error) = screen_error {
+            self.emit(Event::Error(error));
         }
         if let Some(update) = update {
             self.emit_call(update);
@@ -968,6 +1069,32 @@ impl Worker {
             runtime.call.check_video_queue();
             runtime.call.budget_video_fec();
             runtime.call.log_media_stats();
+            // The call service's own screen-state map is authoritative: re-read it so a share
+            // cleared without an event does not leave a stale stage, and one announced before a
+            // roster change is not lost.
+            runtime.call.reconcile_screen_state();
+        }
+        // A screen capture that stopped on its own (a portal stream closed, a display went away,
+        // a driver gave up) is stopped properly and said so, rather than leaving a frozen stage.
+        let mut stalled_screen = None;
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.screen_stalled())
+        {
+            log::warn!("[CALL] the screen share stopped delivering frames");
+            if let Some(runtime) = self.call.as_mut() {
+                stalled_screen = Some(runtime.call.stop_screen_share().await);
+            }
+        }
+        if let Some((update, error)) = stalled_screen {
+            if let Some(update) = update {
+                self.emit_call(update);
+            }
+            self.emit(Event::Error(match error {
+                Some(error) => error,
+                None => "Screen sharing stopped because the screen capture ended.".to_owned(),
+            }));
         }
         // Discovery opens every audio device and asks every camera to name itself, so it runs on a
         // blocking thread rather than on the worker's async loop: a slow device must not hold up

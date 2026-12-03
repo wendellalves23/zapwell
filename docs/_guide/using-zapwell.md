@@ -705,8 +705,16 @@ window says **Sharing their screen** under the caller's name, with the monitor
 sign. In a group call the shared screen takes a wide stage of its own, with the
 sharer named on it, and everyone else stays in a strip of tiles underneath; a
 member who shares while another screen holds the stage wears the monitor sign on
-their tile. Watching a share works today; sharing your own screen from ZapWell
-is not available yet.
+their tile.
+
+A group video call can also share this computer's screen. The monitor control
+asks first; while the share runs the camera is off, because the screen takes the
+call's one video picture, and the call says **Sharing your screen** with our own
+tile reading **Your screen**. A one-to-one call is receive-only, and a group
+voice call cannot share. No audio is captured. On Linux the system's picker asks
+what to share, and sharing needs PipeWire and the desktop portal; on macOS the
+first share needs Screen Recording permission; on Windows the main display is
+shared. Sharing has not been verified live on a real call yet.
 
 Your picture follows the connection. A call starts at a moderate quality and
 rises to 720p at 25 frames a second while the other side reports a clean

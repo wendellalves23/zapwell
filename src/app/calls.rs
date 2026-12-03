@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use super::{App, CALL_FAREWELL, notification_sound};
 use crate::backend::{Backend, Command};
 use crate::call_tones::Tone;
-use crate::calls::{CallPhase, CallUpdate};
+use crate::calls::{CallPhase, CallUpdate, LocalScreen};
 use crate::model::{AccountId, Action, CallDirection, Chat, ChatId};
 use crate::settings::NotificationSound;
 
@@ -285,6 +285,8 @@ impl App {
         // The call the reader hung up or declined here already left the
         // screen; whatever the worker still says about it is not drawn.
         if self.call_dismissed == Some(update.generation) {
+            // The confirmation belonged to the call the reader already took down.
+            self.close_screen_share_dialog(Some(update.generation));
             return;
         }
         // An older call's update is stale, except that an incoming call takes
@@ -325,13 +327,25 @@ impl App {
         let finished = !update.phase.is_live();
         let incoming = update.direction == CallDirection::Incoming;
         let was_live = self.call_live() && !other_account;
+        // A confirmation to share the screen belongs to the call it named. An update for another
+        // call, or the end of this one, takes it down; a live update of the same call keeps it.
+        let confirms_other_call = matches!(
+            &self.dialog,
+            Some(crate::model::Dialog::ConfirmScreenShare { generation })
+                if *generation != update.generation
+        );
+        if finished || confirms_other_call {
+            self.close_screen_share_dialog(None);
+        }
         // A peer who stopped sending video leaves no picture: the last frame
         // is not a live one, so the surface goes back to their photo. A
         // shared screen is a live picture too.
         if !(update.remote_video || update.remote_screen) || other_account {
             self.call_remote_frame = None;
         }
-        if !update.camera_on || other_account {
+        // A share keeps the local picture while it starts and runs, even though the camera is
+        // parked on the same plane.
+        if (!update.camera_on && update.screen == LocalScreen::Idle) || other_account {
             self.call_local_frame = None;
         }
         // Likewise a member whose video or screen stopped, or who left: their
@@ -438,11 +452,23 @@ impl App {
         self.call_placed = Some(Instant::now());
     }
 
+    /// Closes a screen-share confirmation when it no longer belongs to the live call.
+    /// `None` closes any, as ending or dismissing the call does.
+    fn close_screen_share_dialog(&mut self, generation: Option<u64>) {
+        if let Some(crate::model::Dialog::ConfirmScreenShare { generation: asking }) = &self.dialog
+            && generation.is_none_or(|generation| generation == *asking)
+        {
+            self.dialog = None;
+        }
+    }
+
     /// Takes down the call the reader hung up or declined here at once: they
     /// know how it ended, so there is no farewell to wait through. Its
     /// notification goes with it, and the worker's last updates about it are
     /// not drawn again.
     fn dismiss_call(&mut self) {
+        // The confirmation was for this call, whatever its generation number.
+        self.close_screen_share_dialog(None);
         if let Some(cancel) = self.call_cancel.take() {
             // A call still being placed is not offered at all.
             cancel.store(true, Ordering::Relaxed);
@@ -706,6 +732,44 @@ impl App {
             Action::SetCallCameraDevice(device) => {
                 self.send_call_command(Command::SetCallCameraDevice(device));
             }
+            Action::ShareScreen => {
+                let (generation, refusal) = match self.call.as_ref() {
+                    Some(call)
+                        if call.group.is_some()
+                            && call.video
+                            && call.phase.is_connected()
+                            && call.screen == LocalScreen::Idle =>
+                    {
+                        (Some(call.generation), None)
+                    }
+                    Some(call) if call.screen != LocalScreen::Idle => {
+                        (None, Some("The screen is already being shared."))
+                    }
+                    _ => (
+                        None,
+                        Some("Screen sharing is only available in a group video call."),
+                    ),
+                };
+                if let Some(generation) = generation {
+                    self.dialog = Some(crate::model::Dialog::ConfirmScreenShare { generation });
+                } else if let Some(refusal) = refusal {
+                    self.toast_error(crate::i18n::gettext(self.locale, refusal));
+                }
+            }
+            Action::ConfirmScreenShare { generation } => {
+                self.dialog = None;
+                let shares = self.call.as_ref().is_some_and(|call| {
+                    call.generation == generation
+                        && call.group.is_some()
+                        && call.video
+                        && call.phase.is_connected()
+                        && call.screen == LocalScreen::Idle
+                });
+                if shares {
+                    self.send_call_command(Command::StartScreenShare { generation });
+                }
+            }
+            Action::StopScreenShare => self.send_call_command(Command::StopScreenShare),
             Action::AnswerCall => {
                 if let Some(call) = &self.call
                     && self.call_answering != Some(call.generation)
@@ -755,6 +819,7 @@ impl App {
     /// backend ends it, and the surface goes with it.
     pub(super) fn forget_call_of(&mut self, account: &AccountId) {
         if self.call_account.as_ref() == Some(account) {
+            self.close_screen_share_dialog(None);
             self.call = None;
             self.call_account = None;
             self.call_surface_until = None;
@@ -1071,6 +1136,166 @@ mod tests {
         remote.remote_screen = false;
         app.handle_call_update(remote);
         assert!(app.call_remote_frame.is_none());
+
+        // Our own picture survives the update that parks the camera for the share, and goes once
+        // the share and the camera are both off.
+        let mut local = update(3, CallPhase::Active);
+        local.video = true;
+        local.camera_on = true;
+        local.group = Some(GroupCall::default());
+        app.handle_call_update(local.clone());
+        app.handle_call_video(
+            Some(Arc::new(egui::ColorImage::filled(
+                [2, 2],
+                egui::Color32::BLACK,
+            ))),
+            None,
+            None,
+        );
+        assert!(app.call_local_frame.is_some());
+        local.camera_on = false;
+        local.screen = LocalScreen::Starting;
+        app.handle_call_update(local.clone());
+        assert!(
+            app.call_local_frame.is_some(),
+            "starting a share keeps the local picture"
+        );
+        local.screen = LocalScreen::Sharing;
+        app.handle_call_update(local.clone());
+        assert!(
+            app.call_local_frame.is_some(),
+            "a shared screen is the local picture"
+        );
+        local.screen = LocalScreen::Idle;
+        app.handle_call_update(local);
+        assert!(
+            app.call_local_frame.is_none(),
+            "a stopped share and camera leave no frozen picture"
+        );
+    }
+
+    /// A group video call's share is confirmed against the call it was opened for: the dialog
+    /// closes on a terminal update, and a fresh generation is never shared into by an old answer.
+    #[test]
+    fn sharing_a_screen_is_confirmed_for_the_call_it_names() {
+        use crate::calls::GroupCall;
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut commands) = app(directory.path());
+        let ctx = egui::Context::default();
+        let group = |generation: u64, video: bool, phase: CallPhase| {
+            let mut update = update(generation, phase);
+            update.video = video;
+            update.group = Some(GroupCall::default());
+            update
+        };
+        app.handle_call_update(group(9, true, CallPhase::Active));
+        app.apply(Action::ShareScreen, &ctx);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::ConfirmScreenShare { generation: 9 })
+        );
+        // Cancel takes the confirmation down and starts nothing.
+        app.apply(Action::CloseDialog, &ctx);
+        assert!(app.dialog.is_none(), "cancel closes the confirmation");
+        assert!(sent(&mut commands).is_empty());
+        app.apply(Action::ShareScreen, &ctx);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::ConfirmScreenShare { generation: 9 })
+        );
+        // An older confirm sends nothing and takes the dialog down.
+        app.apply(Action::ConfirmScreenShare { generation: 8 }, &ctx);
+        assert!(app.dialog.is_none());
+        assert!(sent(&mut commands).is_empty());
+        // The call's own generation sends the share command.
+        app.apply(Action::ShareScreen, &ctx);
+        app.apply(Action::ConfirmScreenShare { generation: 9 }, &ctx);
+        assert!(matches!(
+            sent(&mut commands).as_slice(),
+            [Command::StartScreenShare { generation: 9 }]
+        ));
+        app.apply(Action::StopScreenShare, &ctx);
+        assert!(matches!(
+            sent(&mut commands).as_slice(),
+            [Command::StopScreenShare]
+        ));
+        // A call that ends closes a confirmation it still owns.
+        app.handle_call_update(group(9, true, CallPhase::Active));
+        app.apply(Action::ShareScreen, &ctx);
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::ConfirmScreenShare { generation: 9 })
+        ));
+        app.handle_call_update(ended(9, CallOutcome::Answered));
+        assert!(app.dialog.is_none());
+    }
+
+    /// A confirmation is tied to the call it named: another call's update, hanging up, or losing
+    /// the account takes it down, whichever path removes the call.
+    #[test]
+    fn a_screen_share_confirmation_goes_with_its_call() {
+        use crate::calls::GroupCall;
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = app(directory.path());
+        let ctx = egui::Context::default();
+        let group = |generation: u64, phase: CallPhase| {
+            let mut update = update(generation, phase);
+            update.video = true;
+            update.group = Some(GroupCall::default());
+            update
+        };
+        app.handle_call_update(group(5, CallPhase::Active));
+        app.apply(Action::ShareScreen, &ctx);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::ConfirmScreenShare { generation: 5 })
+        );
+        // An update for another call is not the call the confirmation named.
+        app.handle_call_update(group(6, CallPhase::Active));
+        assert!(app.dialog.is_none());
+
+        app.apply(Action::ShareScreen, &ctx);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::ConfirmScreenShare { generation: 6 })
+        );
+        app.apply(Action::HangupCall, &ctx);
+        assert!(app.dialog.is_none(), "hanging up closes the confirmation");
+
+        app.handle_call_update(group(7, CallPhase::Active));
+        app.apply(Action::ShareScreen, &ctx);
+        assert_eq!(
+            app.dialog,
+            Some(Dialog::ConfirmScreenShare { generation: 7 })
+        );
+        let account = app.account().id.clone();
+        app.forget_call_of(&account);
+        assert!(
+            app.dialog.is_none(),
+            "losing the account closes the confirmation"
+        );
+    }
+
+    /// A one-to-one call and a group's voice call have no local screen share to offer.
+    #[test]
+    fn only_a_group_video_call_offers_a_screen_share() {
+        use crate::calls::GroupCall;
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut commands) = app(directory.path());
+        let ctx = egui::Context::default();
+        app.handle_call_update(update(1, CallPhase::Active));
+        app.apply(Action::ShareScreen, &ctx);
+        assert!(app.dialog.is_none(), "a one-to-one call has no local share");
+        assert!(sent(&mut commands).is_empty());
+        let mut voice = update(2, CallPhase::Active);
+        voice.group = Some(GroupCall::default());
+        app.handle_call_update(voice);
+        app.apply(Action::ShareScreen, &ctx);
+        assert!(
+            app.dialog.is_none(),
+            "a group voice call has no local share"
+        );
+        assert!(sent(&mut commands).is_empty());
     }
 
     /// A call link from a message is joined here rather than opened in the browser, and is

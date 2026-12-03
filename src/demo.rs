@@ -3169,6 +3169,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     std::sync::Arc::new(stock_frame(stock::VENUE, 720)),
                 );
             }
+            // A group video call while this computer's screen is starting: the camera holds the
+            // picture until the share is accepted, and the controls wait with it.
+            "call-group-screen-starting" => {
+                group_call_sample(app, false, true);
+                if let Some(call) = app.call.as_mut() {
+                    call.screen = crate::calls::LocalScreen::Starting;
+                    call.camera_on = true;
+                }
+            }
+            // The same call sharing this computer's screen in our own tile: the camera is off,
+            // because the screen owns the one video picture.
+            "call-group-screen-sharing" => {
+                group_call_sample(app, false, true);
+                if let Some(call) = app.call.as_mut() {
+                    call.screen = crate::calls::LocalScreen::Sharing;
+                    call.camera_on = false;
+                }
+                app.call_local_frame = Some(std::sync::Arc::new(stock_frame(stock::LAUNCH, 720)));
+            }
             // A one-to-one video call whose peer is sharing their screen.
             "call-1to1-screen" => {
                 call_sample(app, false, true);
@@ -10421,6 +10440,8 @@ mod tests {
             "call-group-active",
             "call-group-video",
             "call-group-screen",
+            "call-group-screen-starting",
+            "call-group-screen-sharing",
             "call-1to1-screen",
             "call-group-muted",
             "call-group-calling",
@@ -10654,6 +10675,10 @@ mod tests {
             ("call-group-video", narrow),
             ("call-group-screen", wide),
             ("call-group-screen", narrow),
+            ("call-group-screen-starting", wide),
+            ("call-group-screen-starting", narrow),
+            ("call-group-screen-sharing", wide),
+            ("call-group-screen-sharing", narrow),
             ("call-1to1-screen", wide),
             ("call-1to1-screen", narrow),
             ("call-group-muted", wide),
@@ -27073,6 +27098,104 @@ mod call_surface_tests {
                 "missing accessible label: {expected}"
             );
         }
+    }
+
+    /// A group video call's share control names its stage and the camera waits while the screen
+    /// owns the one video picture; a person's call and a group voice call offer no local share.
+    #[test]
+    fn a_group_video_call_offers_a_screen_share_that_the_camera_waits_for() {
+        for page in ["call-active", "call-video", "call-group-active"] {
+            let mut call = app();
+            apply_flags(&mut call, Some(page));
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            call.attach(&ctx);
+            let shown = labels(&mut call, &ctx);
+            for absent in [
+                "Share your screen",
+                "Starting screen share…",
+                "Stop sharing",
+            ] {
+                assert!(
+                    !shown.contains(&absent.to_owned()),
+                    "{page} offers no local screen share: {absent} in {shown:?}"
+                );
+            }
+        }
+
+        let mut idle = app();
+        apply_flags(&mut idle, Some("call-group-video"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        idle.attach(&ctx);
+        let shown = labelled(&mut idle, &ctx);
+        assert!(
+            shown
+                .iter()
+                .any(|(label, disabled)| label == "Share your screen" && !disabled),
+            "a connected group video call offers Share: {shown:?}"
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|(label, disabled)| label == "Turn the camera off" && !disabled),
+            "the camera works until the share starts: {shown:?}"
+        );
+
+        let mut starting = app();
+        apply_flags(&mut starting, Some("call-group-screen-starting"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        starting.attach(&ctx);
+        let shown = labelled(&mut starting, &ctx);
+        assert!(
+            shown
+                .iter()
+                .any(|(label, disabled)| label == "Starting screen share…" && *disabled),
+            "the share control reads its stage and is disabled: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|(label, disabled)| {
+                label == "Camera unavailable while sharing your screen" && *disabled
+            }),
+            "the camera is disabled while the share starts: {shown:?}"
+        );
+
+        let mut sharing = app();
+        apply_flags(&mut sharing, Some("call-group-screen-sharing"));
+        sharing.call_devices_open = true;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        sharing.attach(&ctx);
+        let shown = labelled(&mut sharing, &ctx);
+        assert!(
+            shown
+                .iter()
+                .any(|(label, disabled)| label == "Stop sharing" && !disabled),
+            "a running share offers Stop sharing: {shown:?}"
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|(label, disabled)| label == "Sharing your screen" && !disabled),
+            "the surface says the screen is shared: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|(label, _)| label == "Your screen"),
+            "our own tile names the shared screen: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|(label, disabled)| {
+                label == "Camera unavailable while sharing your screen" && *disabled
+            }),
+            "the camera is disabled while the screen is shared: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|(label, disabled)| {
+                label == "Camera (unavailable while sharing)" && *disabled
+            }),
+            "the camera picker says why it waits and is disabled: {shown:?}"
+        );
     }
 
     /// A shared screen is announced in words, not by a colour alone: the one-to-one note and the

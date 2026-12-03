@@ -8634,6 +8634,9 @@ impl App {
             | Action::SetCallMicrophone(_)
             | Action::SetCallSpeaker(_)
             | Action::SetCallCameraDevice(_)
+            | Action::ShareScreen
+            | Action::ConfirmScreenShare { .. }
+            | Action::StopScreenShare
             | Action::LeaveCallSurface
             | Action::ReturnToCall
             | Action::ToggleCallFullscreen => {}
