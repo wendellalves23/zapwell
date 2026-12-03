@@ -2405,4 +2405,50 @@ mod tests {
                 .all(|row| !row.id.starts_with("tour-"))
         );
     }
+
+    /// The dialog opens on the fifteen-minute choice, a quick time keeps its
+    /// own button lit, and picking a date by hand puts the light out.
+    #[test]
+    fn a_quick_time_stays_lit_in_the_schedule_dialog() {
+        use crate::model::{Action, SchedulePreset};
+
+        let mut app = super::super::tests::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut tour = Tour::new(None, None);
+        let chat = super::super::sample_ids()[0].to_owned();
+        app.actions.push(Action::OpenChat(chat.clone()));
+        for _ in 0..2 {
+            frame(&mut app, &mut tour, &ctx, Vec::new());
+        }
+        app.composer = "A synthetic draft".into();
+        app.actions
+            .push(Action::ShowDialog(Dialog::ScheduleMessage(chat)));
+        for _ in 0..3 {
+            frame(&mut app, &mut tour, &ctx, Vec::new());
+        }
+        let preset = |app: &App| {
+            app.account()
+                .schedule_draft
+                .as_ref()
+                .and_then(|draft| draft.preset)
+        };
+        assert_eq!(
+            preset(&app),
+            Some(SchedulePreset::In15Minutes),
+            "the dialog opens on the fifteen-minute choice"
+        );
+        click(&mut app, &mut tour, &ctx, "In 1 hour");
+        assert_eq!(preset(&app), Some(SchedulePreset::In1Hour));
+        click(&mut app, &mut tour, &ctx, "Tomorrow at 9:00");
+        assert_eq!(preset(&app), Some(SchedulePreset::TomorrowAt9));
+        click(&mut app, &mut tour, &ctx, "Tomorrow");
+        frame(&mut app, &mut tour, &ctx, Vec::new());
+        click(&mut app, &mut tour, &ctx, "Today");
+        assert_eq!(
+            preset(&app),
+            None,
+            "a hand-picked date clears the quick choice"
+        );
+    }
 }

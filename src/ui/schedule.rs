@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use egui::{Align, Layout, Margin};
 
 use crate::app::{App, Pending, ScheduleProblem};
-use crate::model::{Action, ScheduledError, ScheduledMessage, ScheduledStatus};
+use crate::model::{Action, SchedulePreset, ScheduledError, ScheduledMessage, ScheduledStatus};
 use crate::theme::{self, Icon};
 
 /// The words for a scheduled send that did not go out. An upload failure is
@@ -137,7 +137,7 @@ fn hour_label(hour: i8) -> String {
     }
 }
 
-fn set_draft_time(app: &mut App, due: i64) {
+fn set_draft_time(app: &mut App, due: i64, preset: SchedulePreset) {
     let Some(when) = crate::util::local_datetime(due) else {
         return;
     };
@@ -145,6 +145,7 @@ fn set_draft_time(app: &mut App, due: i64) {
         draft.date = when.date();
         draft.hour = when.hour();
         draft.minute = when.minute();
+        draft.preset = Some(preset);
     }
 }
 
@@ -253,6 +254,7 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                             .clicked()
                         {
                             draft.date = date;
+                            draft.preset = None;
                         }
                     }
                 });
@@ -266,6 +268,7 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                             .clicked()
                         {
                             draft.hour = hour;
+                            draft.preset = None;
                         }
                     }
                 });
@@ -279,11 +282,17 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                             .clicked()
                         {
                             draft.minute = minute;
+                            draft.preset = None;
                         }
                     }
                 });
         });
     }
+    let preset = app
+        .account()
+        .schedule_draft
+        .as_ref()
+        .and_then(|draft| draft.preset);
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         if theme::soft_button(
@@ -291,13 +300,14 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             &palette,
             None,
             &crate::i18n::gettext(locale, "In 15 minutes"),
-            false,
+            preset == Some(SchedulePreset::In15Minutes),
         )
         .clicked()
         {
             set_draft_time(
                 app,
                 crate::util::next_schedule_slot(crate::util::now(), 15 * 60, 5 * 60),
+                SchedulePreset::In15Minutes,
             );
         }
         if theme::soft_button(
@@ -305,13 +315,14 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             &palette,
             None,
             &crate::i18n::gettext(locale, "In 1 hour"),
-            false,
+            preset == Some(SchedulePreset::In1Hour),
         )
         .clicked()
         {
             set_draft_time(
                 app,
                 crate::util::next_schedule_slot(crate::util::now(), 60 * 60, 5 * 60),
+                SchedulePreset::In1Hour,
             );
         }
         if theme::soft_button(
@@ -319,7 +330,7 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             &palette,
             None,
             &crate::i18n::gettext(locale, "Tomorrow at 9:00"),
-            false,
+            preset == Some(SchedulePreset::TomorrowAt9),
         )
         .clicked()
             && let Some(draft) = app.account_mut().schedule_draft.as_mut()
@@ -329,6 +340,7 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             }
             draft.hour = 9;
             draft.minute = 0;
+            draft.preset = Some(SchedulePreset::TomorrowAt9);
         }
     });
     ui.add_space(6.0);

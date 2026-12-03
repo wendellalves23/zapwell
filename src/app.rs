@@ -18,8 +18,8 @@ use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
     Gif, GifError, InfoPanel, InfoView, Label, LabelSyncState, Media, MediaState, Message, Page,
-    PickerTab, ScheduleDraft, ScheduledError, Scroll, SidebarDisplayMode, StickerPack,
-    StickerShelf, Toast, ToastKind,
+    PickerTab, ScheduleDraft, SchedulePreset, ScheduledError, Scroll, SidebarDisplayMode,
+    StickerPack, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::{History, Location};
 use crate::paths::AppDirs;
@@ -10842,6 +10842,7 @@ impl App {
                         date: when.date(),
                         hour: when.hour(),
                         minute: when.minute(),
+                        preset: Some(SchedulePreset::In15Minutes),
                     });
                     self.backend.send(Command::LoadScheduled);
                 }

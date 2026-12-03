@@ -14,8 +14,8 @@ use crate::calls::{CallPhase, CallUpdate};
 use crate::model::CallDirection;
 use crate::model::{
     Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LinkPreview, Media,
-    MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft, ScheduledAttachment,
-    ScheduledError, ScheduledMessage, ScheduledStatus,
+    MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft, SchedulePreset,
+    ScheduledAttachment, ScheduledError, ScheduledMessage, ScheduledStatus,
 };
 use crate::settings::ThemeChoice;
 
@@ -3528,6 +3528,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         date: when.date(),
                         hour: when.hour(),
                         minute: when.minute(),
+                        preset: Some(SchedulePreset::In15Minutes),
                     });
                 }
                 app.dialog = Some(Dialog::ScheduleMessage(chat));

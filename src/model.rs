@@ -268,6 +268,14 @@ impl std::fmt::Debug for NewScheduled {
     }
 }
 
+/// The quick choice a schedule draft came from, kept lit in the dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchedulePreset {
+    In15Minutes,
+    In1Hour,
+    TomorrowAt9,
+}
+
 /// The date and time chosen in the schedule dialog for one chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduleDraft {
@@ -275,6 +283,9 @@ pub struct ScheduleDraft {
     pub date: jiff::civil::Date,
     pub hour: i8,
     pub minute: i8,
+    /// The quick choice that set this time; picking a date or time by hand
+    /// clears it.
+    pub preset: Option<SchedulePreset>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
