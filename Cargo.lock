@@ -9512,7 +9512,7 @@ dependencies = [
 
 [[package]]
 name = "zapwell"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "aes 0.9.3",
  "anyhow",
