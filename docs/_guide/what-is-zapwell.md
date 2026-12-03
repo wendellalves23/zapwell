@@ -33,6 +33,10 @@ RAM, compared with 1.13 GB for WhatsApp Web and its Chromium processes.
   reactions, forwards, pictures, files, stickers, GIFs, and recorded voice
   messages. You can add captions to attachments and send one photo as a
   WhatsApp view-once message.
+- **Schedules a message.** Write text or stage attachments and choose when
+  they go out, from 10 minutes to 14 days ahead. The queue stays on this
+  computer and sends through the normal connection.
+  [Scheduled messages](/using-zapwell/#scheduled-messages).
 - **Makes calls.** Place and answer one-to-one voice and video calls, with
   mute, camera and a choice of microphone, speaker and camera, and see every
   call, group calls included, in its chat and on the Calls page.
@@ -48,7 +52,8 @@ RAM, compared with 1.13 GB for WhatsApp Web and its Chromium processes.
   WhatsApp profile names for chats, mentions, replies, and notifications.
 - **Runs in the background.** Closing the window keeps ZapWell in the system
   tray. Notifications can show the chat picture and open the chat at the
-  message they announced. Supported desktops show the unread count on the app
+  message they announced; the tray menu's unread chats show the picture and a
+  one-line preview. Supported desktops show the unread count on the app
   icon in the taskbar or the macOS Dock; on Windows, the count appears while the window
   has a taskbar button. Muting a chat also mutes it on your phone.
 - **Keeps several numbers.** Link more than one WhatsApp number and switch

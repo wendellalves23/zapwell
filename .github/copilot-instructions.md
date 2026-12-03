@@ -35,7 +35,9 @@ review, before any line comments:
 - Flag any automation as outside the product boundaries: bots, an MCP server,
   or any API, command-line, plugin or scripting interface that reads, exports
   or sends messages for another program, and scheduled, bulk or automatic
-  replies. WhatsApp's terms forbid automated use.
+  replies. A one-off message the person writes and schedules from the composer
+  is allowed; flag anything that generates or repeats replies automatically.
+  WhatsApp's terms forbid automated use.
 
 ## Review priorities
 

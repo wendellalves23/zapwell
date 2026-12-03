@@ -19,11 +19,20 @@ On Linux:
 | Per-number settings | `~/.local/state/zapwell/accounts/<id>/settings.json` | Notifications, receipts, typing, automatic downloads, background history, the last open chat, the chat-list chip or label, and the wallpaper |
 | Stickers and packs | `~/.local/state/zapwell/accounts/<id>/stickers/` | Plain WebP files; each pack is a folder |
 | Wallpaper image | `~/.local/state/zapwell/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |
+| Scheduled attachments | `~/.local/state/zapwell/accounts/<id>/scheduled/` | Copies of attachments waiting to be sent; plain files, removed after the send or cancellation |
 | Attachments, avatars | `~/.cache/zapwell/accounts/<id>/` | Safe to delete; available files download again when viewed |
 | Speech model | `~/.local/share/zapwell/models/ggml-base-q5_1.bin` | About 57 MB, installed by the source installer and shared by every number; a packaged install keeps it under `/usr/share/zapwell/models` or beside the binary |
 | Last run's log | `~/.local/state/zapwell/zapwell.log` | `--verbose` for more |
 | The run before's log | `~/.local/state/zapwell/zapwell.previous.log` | Kept for one more start |
 | Crash log | `~/.local/state/zapwell/panic.log` | Safe to delete |
+
+`scheduled/` holds one folder for each scheduled item, with copies of its
+attachments. ZapWell makes them when you schedule the message, so moving or
+deleting the original does not break the schedule. They are ordinary files,
+like downloaded media, and are removed after the message goes out or the
+schedule is cancelled. The message text and the queue itself are stored in the
+encrypted archive. See
+[Scheduled messages](/using-zapwell/#scheduled-messages).
 
 ### Another location
 
@@ -124,10 +133,10 @@ phone. Remove the old ZapWell entry under **Linked devices** on the phone
 afterwards.
 
 Only the archive and its SQLite journal are encrypted. Session keys,
-downloaded media, profile pictures, stickers, and settings are ordinary files;
-use full-disk encryption for those, and for swap and backups. Keyring
-unlocking does not protect against software running as you while you are
-logged in.
+downloaded media, profile pictures, stickers, copies of scheduled attachments,
+and settings are ordinary files; use full-disk encryption for those, and for
+swap and backups. Keyring unlocking does not protect against software running
+as you while you are logged in.
 
 When asking for help, report the OS, the app version, whether the profile was
 moved or restored, and the error text with personal paths removed. Never
@@ -233,7 +242,8 @@ name or description, in the interface language or in English.
   sender, the text, or a picture, as behind the app lock, and plays only the
   message sound. Clicking one still opens the message. Applies to every
   account. The tray menu's unread section follows this setting and the app
-  lock; see [Notifications and the tray](/using-zapwell/#notifications-and-the-tray).
+  lock, dropping names, pictures, and previews; see
+  [Notifications and the tray](/using-zapwell/#notifications-and-the-tray).
 - **Message sound** and **Mention sound**: Pidgin's sounds, the system sound,
   none, or an audio file. On macOS, Pidgin's sounds and the system sound play
   with the notification, so Do Not Disturb, Focus, and the notification

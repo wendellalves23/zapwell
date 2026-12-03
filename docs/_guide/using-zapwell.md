@@ -1,6 +1,6 @@
 ---
 title: Using ZapWell
-description: Send messages, open chats from links, and use attachments, interactive messages, voice messages, and keyboard shortcuts.
+description: Send and schedule messages, open chats from links, and use attachments, interactive messages, voice messages, and keyboard shortcuts.
 redirect_from:
   - /using-zapfast/
   - /using-fastsapp/
@@ -165,6 +165,46 @@ original version was never stored on this computer. Keep your phone online.
 Availability depends on what the phone sends; messages deleted for you stay
 deleted. This action does not require unlinking your account or clearing the
 archive.
+
+## Scheduled messages
+
+A message can go out later instead of now. Write text or stage photos, videos,
+and documents in the composer, then click the clock beside **Send**, or hold
+**Send** for half a second. The **Schedule message** dialog offers a local date
+from today through 14 days and a time in 5-minute steps, with quick choices
+including **In 15 minutes**, **In 1 hour**, and **Tomorrow at 9:00**. The
+chosen time must be at least 10 minutes and at most 14 days ahead.
+
+When its time comes and ZapWell is running and connected, the message goes out
+through the same encrypted WhatsApp connection as a message sent now. The
+other side sees an ordinary message, with no scheduled marker.
+
+Open the chat header's **More** menu (the three dots at the top) and choose
+**Scheduled messages** to see that chat's queue. It lists waiting, sending, and
+failed items, grouped by the submission that created them. A waiting or failed
+group can be cancelled or deleted. A group already being sent cannot.
+
+If ZapWell is closed at the chosen time, the message stays in the local
+encrypted archive and is sent when ZapWell next starts and connects. If it is
+open but offline, the message waits for the connection. Delivery at the exact
+minute is not promised in either case. There is no daemon, server, bot, or
+automatic reply: the queue runs only inside ZapWell.
+
+Photos, videos, and documents are copied into the account's state folder when
+the message is scheduled, so moving or deleting the original does not break the
+send. The copies are removed after the send, or when you cancel or delete the
+schedule. The message text and queue details are in the encrypted archive; the
+copied attachments are ordinary files under the state folder, like other local
+media.
+
+A scheduled text with a link keeps the link but no link preview card. A failed
+item is not retried automatically; the queue says why, such as a quote that is
+no longer available, a chat you left or that became read-only, a blocked
+contact, a missing attachment, an upload failure, or a send interrupted by
+closing ZapWell. It
+stays in the queue until you delete it. Clearing or deleting a chat cancels
+that chat's waiting and failed scheduled messages, and the confirmation says
+how many. There is no separate setting for scheduled messages.
 
 ## Selecting messages
 
@@ -1212,16 +1252,19 @@ the next or previous number. The bell beside a number in the account switcher
 mutes all of that number's notifications while it stays connected, and leaves
 its unread chats out of the app icon's badge, as a muted chat's are.
 
-The tray menu lists the six newest unread chats by name, across every number
-whose notifications are on. Clicking one opens that chat in its number and
-brings the window up. When more unread chats remain, **More unread chats**
-opens the chat list on its **Unread** chip. Archived, locked, muted, and
-channel chats are not listed; the unread badge leaves out the same chats.
+The tray menu lists the six newest unread chats, across every number whose
+notifications are on. Each entry shows the chat picture and a one-line preview
+of its last message; an incoming group message includes the sender's first
+name. Clicking one opens that chat in its number and brings the window up.
+When more unread chats remain, **More unread chats** opens the chat list on its
+**Unread** chip. Archived, locked, muted, and channel chats are not listed;
+the unread badge leaves out the same chats.
 
 To keep messages off the screen, turn off **Show message content in
 notifications** in Settings: notifications then say only "New message", and
-the tray menu's unread section shows only "New message", with no names or
-**More unread chats**. The same happens while ZapWell is locked.
+the tray menu's unread section shows only "New message", with no names,
+pictures, previews, or **More unread chats**. The same happens while ZapWell is
+locked.
 To hear less from busy chats, set **Limit repeat notifications** in
 **Settings > Chats > Notifications** to direct messages, groups, or both: a chat then
 sends one notification, then stays quiet for 10 minutes or until you read it,

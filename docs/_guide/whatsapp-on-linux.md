@@ -55,7 +55,9 @@ walks through it.
 - **Voice and video calls.** Place and answer one-to-one calls, with your
   choice of microphone, speaker and camera.
 - **It stays running.** Closing the window keeps ZapWell in the tray, and
-  notifications open the chat at the message they announced.
+  notifications open the chat at the message they announced. The tray menu's
+  unread chats show the chat picture and a one-line preview, unless the app
+  lock or notification settings hide message content.
 - **Your desktop's look.** Light, dark or the system's, your own colour
   themes, and on Omarchy your desktop theme.
 - **Several numbers.** Link more than one WhatsApp number and switch between

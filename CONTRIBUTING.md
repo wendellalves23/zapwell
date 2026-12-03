@@ -24,8 +24,9 @@ Product boundaries and upstream responsibilities:
   party are out of scope.
 - ZapWell will never automate WhatsApp: no bots, MCP server, or API,
   command-line or scripting interface that reads or sends messages, and no
-  scheduled, bulk or automatic replies. WhatsApp's terms forbid automated
-  use and it bans accounts for it.
+  scheduled, bulk or automatic replies. A one-off message the person writes
+  and schedules from the composer is not an automatic reply. WhatsApp's terms
+  forbid automated use and it bans accounts for it.
 
 The guide's [current limitations](https://zapwell.systo.com.br/what-is-zapwell/#what-it-does-not-do-yet)
 describe what is implemented today, not permanent exclusions. Missing features,

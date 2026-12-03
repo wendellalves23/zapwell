@@ -36,12 +36,15 @@ features:
   - icon: 🎤
     title: Voice messages
     details: Play, seek, and record voice messages in the chat. OGG/Opus support is built in.
+  - icon: 🕒
+    title: Scheduled messages
+    details: Write text or stage attachments and choose when they go out, from 10 minutes to 14 days ahead. The queue stays on your computer.
   - icon: 🖼️
     title: Attachments
     details: Photos, GIFs, stickers, documents, polls, locations, and link previews appear in the chat. Add captions before sending files.
   - icon: 🔔
     title: Background mode
-    details: Closing the window keeps ZapWell linked in the tray. Notifications show the chat picture, and muted chats stay quiet.
+    details: Closing the window keeps ZapWell linked in the tray. Notifications and the tray menu show the chat picture, and the tray menu adds a one-line preview. Muted chats stay quiet.
   - icon: 👥
     title: Several numbers
     details: Link more than one WhatsApp number and switch between them from your picture at the foot of the rail beside the chat list.

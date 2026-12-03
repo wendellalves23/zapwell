@@ -32,11 +32,13 @@ separated action rows.
 No browser engine, hosted backend, telemetry, or ZapWell-operated account system.
 WhatsApp only: no other networks or protocols (Matrix, Signal, Telegram) and no bridges to them.
 No automation by default: no bots, server, or interface for other programs to
-read or send messages, and no scheduled or bulk replies. The personal assistant
-is the one exception: the reader may enable it per conversation to draft or
-send replies. It is off by default, rate-limited, pausable and never acts on a
-chat whose rule is off. WhatsApp's terms still forbid automated use, so the
-interface warns before automatic sending is enabled.
+read or send messages, and no scheduled or bulk replies. A message the reader
+writes and schedules once from the composer is not automation; it waits in the
+local encrypted queue and goes out through the normal send path. The personal
+assistant is the one exception: the reader may enable it per conversation to
+draft or send replies. It is off by default, rate-limited, pausable and never
+acts on a chat whose rule is off. WhatsApp's terms still forbid automated use,
+so the interface warns before automatic sending is enabled.
 Several WhatsApp accounts may be linked locally. Current feature limitations
 are not permanent exclusions; see the product boundaries in [AGENTS.md](AGENTS.md#product-boundaries).
 Avoid decorative dashboards and extra nested cards inside message bubbles.

@@ -15,14 +15,17 @@ protocol. These notes are for coding agents and new contributors.
 - No automation by default. ZapWell is for a person reading and writing
   their own chats by hand. It will not have bots, a server, or any API,
   command-line, plugin or scripting interface that reads, exports or sends
-  messages for another program, nor scheduled or bulk replies. The one
-  exception is the personal assistant: the reader may enable it per
-  conversation to draft or send replies. It is off by default, has a global
-  pause, a cooldown and an hourly limit, and nothing outside ZapWell can
-  drive it. WhatsApp's terms forbid automated use and it bans accounts for
-  it, so the interface warns before automatic sending is enabled. Opening a
-  chat from a link or `zapwell <number>`, which only shows the chat to the
-  person, is not automation.
+  messages for another program, nor scheduled or bulk replies. A message
+  the person writes and schedules once from the composer is not automation:
+  it waits in the local encrypted queue and goes out through the normal send
+  path, with no generated text and no repeating rule. The one exception is
+  the personal assistant: the reader may enable it per conversation to draft
+  or send replies. It is off by default, has a global pause, a cooldown and
+  an hourly limit, and nothing outside ZapWell can drive it. WhatsApp's terms
+  forbid automated use and it bans accounts for it, so the interface warns
+  before automatic sending is enabled. Opening a chat from a link or
+  `zapwell <number>`, which only shows the chat to the person, is not
+  automation.
 - Do not copy dependency source into this repository. For a dependency fix,
   use a fork under `github.com/crmne/` or `github.com/wendellalves23/` pinned to
   a commit and contribute the fix upstream; egui, winit and rodio already come
@@ -129,6 +132,15 @@ protocol. These notes are for coding agents and new contributors.
   size (#839). Archive transactions are `archive::Batch`es, savepoints that
   nest inside such a batch, never `unchecked_transaction` on the worker's
   connection. `write_batching::history_write_bench` (ignored) measures it.
+- Scheduled messages are local rows in the encrypted archive
+  (`scheduled_messages`), with attachments copied into
+  `state/accounts/<id>/scheduled/` when the person schedules them. Accept only
+  10 minutes to 14 days ahead; a due part goes out through the ordinary send
+  path. A sent part's row and copies are removed; a failed part stays in the
+  queue for the person to delete, and a cancellation removes either. Recovery
+  is at most once: a part left mid-send is marked interrupted at the next
+  start and never retried. There is no daemon, so a closed app sends the queue
+  at its next start and connection.
 - `src/model.rs` holds the app's own types. Views never touch a protobuf;
   the worker translates in `classify()` and `parse_conversation()`.
 - A motion photo is a photo plus a short clip sent as a second message in an
@@ -624,6 +636,10 @@ protocol. These notes are for coding agents and new contributors.
   fastframe-tray (ksni on Linux, tray-icon on Windows and macOS; on macOS
   made with the first window and pumped by `fastframe_tray::idle` while none
   exists), and `src/macos.rs` hands its menu events to `fastframe_tray::claim_menu_event` first.
+  The tray's unread entries are rewritten in one pass to show the chat picture
+  (`src/tray_avatars.rs`, decoded off the interface thread) and a short
+  last-message preview, and fall back to plain "New message" under the app lock
+  or when notification content is off.
   The process Dock icon and unread badge use fastframe-dock; a Cargo run
   gets the embedded icon, while a packaged app keeps its bundle icon. The
   unread-chat count stays in ZapWell and survives window replacement.
