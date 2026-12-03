@@ -7,13 +7,13 @@ arch=('x86_64' 'aarch64')
 url="https://zapwell.systo.com.br"
 license=('MIT' 'GPL-2.0-only')
 install="${pkgname}.install"
-# Nothing beyond libc is linked directly; winit and glutin dlopen these at
-# startup, and this is a GUI-only application, so all of them have to be
-# there for it to run at all.
-depends=('alsa-lib' 'libpipewire' 'libglvnd' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr')
+# ALSA, PipeWire and libdbus are linked; winit and glutin dlopen the rest at
+# startup. This is a GUI-only application, so all of them have to be there for
+# it to run at all.
+depends=('alsa-lib' 'libpipewire' 'dbus' 'libglvnd' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr')
 optdepends=('org.freedesktop.secrets: archive encryption key storage'
             'noto-fonts-emoji: colour emoji in messages and reactions'
-            'xdg-desktop-portal: the file picker for attachments')
+            'xdg-desktop-portal: the file picker for attachments and screen sharing')
 provides=('zapwell' 'fastsapp' 'zapfast')
 conflicts=('zapwell' 'zapwell-git' 'zapfast' 'zapfast-bin' 'zapfast-git' 'fastsapp' 'fastsapp-bin' 'fastsapp-git')
 replaces=('fastsapp-bin' 'zapfast-bin')

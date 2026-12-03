@@ -62,6 +62,8 @@
                 ++ lib.optionals isLinux [
                   alsa-lib
                   pipewire
+                  # dbus-1 for scap's screen-sharing bindings.
+                  dbus
                   libxkbcommon
                   wayland
                   libGL
@@ -151,6 +153,8 @@
               [
                 alsa-lib
                 pipewire
+                # dbus-1 for scap's screen-sharing bindings.
+                dbus
                 libGL
                 libx11
               ]

@@ -25,9 +25,15 @@ class FlatpakPackaging(unittest.TestCase):
         self.assertIn("--persist=.local/state", source["finish-args"])
         self.assertIn("--talk-name=org.freedesktop.secrets", source["finish-args"])
         self.assertIn("--talk-name=org.freedesktop.Notifications", source["finish-args"])
+        # Screen sharing asks the ScreenCast portal and reads the stream from
+        # the session PipeWire socket. The portal's backend stays behind
+        # xdg-desktop-portal, so the app asks for no impl name.
+        self.assertIn("--talk-name=org.freedesktop.portal.Desktop", source["finish-args"])
+        self.assertFalse(any("org.freedesktop.impl.portal" in arg for arg in source["finish-args"]))
         # Video calls read the camera through Video4Linux.
         self.assertIn("--device=all", source["finish-args"])
-        self.assertFalse(any(arg.startswith("--filesystem=") for arg in source["finish-args"]))
+        filesystems = [arg for arg in source["finish-args"] if arg.startswith("--filesystem=")]
+        self.assertEqual(filesystems, ["--filesystem=xdg-run/pipewire-0"])
         meta = ET.parse(HERE / f"{APP_ID}.metainfo.xml").getroot()
         self.assertEqual(meta.findtext("id"), APP_ID)
         self.assertEqual(meta.findtext("launchable"), f"{APP_ID}.desktop")

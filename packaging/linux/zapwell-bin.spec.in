@@ -30,6 +30,9 @@ Requires:       libXrandr.so.2()(64bit)
 Requires:       libwebp.so.7()(64bit)
 Requires:       libwebpdemux.so.2()(64bit)
 Requires:       libwebpmux.so.3()(64bit)
+# Screen sharing links libdbus for the XDG ScreenCast portal. Name the soname
+# explicitly, as the rest of this list does; Fedora's dbus-libs provides it.
+Requires:       libdbus-1.so.3()(64bit)
 Recommends:     google-noto-color-emoji-fonts
 Recommends:     xdg-desktop-portal
 Provides:       fastsapp = %{version}-%{release}

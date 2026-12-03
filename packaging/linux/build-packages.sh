@@ -11,6 +11,9 @@
 # tarball carries: nothing compiles here. dpkg-deb and rpmbuild are Debian 12
 # packages; appimagetool and its runtime are downloaded at pinned versions and
 # checked against the SHA-256 values below before they run.
+#
+# The tarball's binary was linked elsewhere against libpipewire and libdbus;
+# the DEB and RPM declare both.
 set -euo pipefail
 
 readonly APPIMAGE_TOOL_VERSION=1.9.1

@@ -31,6 +31,11 @@ finish-args:
   - --socket=pulseaudio
   # WhatsApp and attachment downloads.
   - --share=network
+  # Screen sharing: the XDG ScreenCast portal, and the session's PipeWire
+  # socket that scap reads the stream from. No portal backend name is needed;
+  # xdg-desktop-portal talks to its own backend.
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --filesystem=xdg-run/pipewire-0
   # Archive key and status notifier tray.
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher

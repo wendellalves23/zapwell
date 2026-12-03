@@ -9,13 +9,15 @@ FROM rust:1.98.0-slim-bookworm
 # cmake builds libopus; clang and libclang run bindgen for ALSA and PipeWire;
 # openh264 compiles its C++ with the host compiler; perl is for OpenSSL's
 # vendored build; git for cargo's git dependencies (the egui and winit forks);
-# DejaVu Sans covers Hebrew and Arabic for the right-to-left layout tests.
+# libdbus-1-dev supplies the dbus-1 pkg-config metadata scap's dbus crate
+# links against; DejaVu Sans covers Hebrew and Arabic for the right-to-left
+# layout tests.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates git build-essential pkg-config cmake perl \
         clang libclang-dev \
         libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
-        libasound2-dev libpipewire-0.3-dev \
+        libasound2-dev libpipewire-0.3-dev libdbus-1-dev \
         fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 

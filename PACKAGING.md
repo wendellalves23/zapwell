@@ -120,14 +120,42 @@ in Debian 12 so glibc 2.36 is the floor, and fetch the model with
 size and SHA-256. Set `BINARY` when the binary is not
 `target/release/zapwell`.
 
+Build that binary in Debian 12 with the development packages the CI container
+installs: `build-essential`, `pkg-config`, `cmake`, `perl`, `clang`,
+`libclang-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libgl1-mesa-dev`,
+`libasound2-dev`, `libpipewire-0.3-dev` and `libdbus-1-dev`. The root
+`Dockerfile` is that environment. Build in a target directory of its own so
+the container never reuses host output:
+
+```sh
+docker build -t zapwell-build .
+docker run --rm -v "$PWD":/src -w /src \
+  -e CARGO_TARGET_DIR=target/debian-12 zapwell-build cargo build --release --locked
+```
+
+The binary is `target/debian-12/release/zapwell`; pass it as `BINARY` to
+`build-release.sh`.
+
 The binary needs glibc 2.36 or newer, so the packages install on Debian 12,
 Ubuntu 22.10, Fedora 37 and newer. Ubuntu 22.04 is not supported: its
 libpipewire is older than the 0.3.53 fastframe-audio's PipeWire output builds
-against. DEB and RPM declare runtime-loaded Wayland, X11 and EGL libraries as
-well as ALSA (`libasound2t64 | libasound2`, the package's name before and after
-the 64-bit time transition) and libpipewire (`libpipewire-0.3-0t64 |
-libpipewire-0.3-0`). Sound goes to PipeWire or PulseAudio directly, so ALSA's
-PulseAudio plugin is not needed.
+against. DEB and RPM declare the Wayland, X11 and EGL libraries the app loads
+at runtime, as well as ALSA (`libasound2t64 | libasound2`, the package's name
+before and after the 64-bit time transition), libpipewire
+(`libpipewire-0.3-0t64 | libpipewire-0.3-0`) and libdbus (`libdbus-1-3`; the
+RPM requires `libdbus-1.so.3()(64bit)`, which Fedora's `dbus-libs` provides).
+Sound goes to PipeWire or PulseAudio directly, so ALSA's PulseAudio plugin is
+not needed. libdbus is linked, not loaded later: screen sharing's `scap` crate
+reaches the XDG ScreenCast portal through the `dbus` crate, whose
+`libdbus-sys` build script finds `dbus-1` with pkg-config and links the system
+library.
+
+Screen sharing uses the same PipeWire Rust bindings as fastframe: the pinned
+`scap` fork runs on the `pipewire` 0.10 line, so there is no second copy and no
+second bindgen pass. It connects to the default PipeWire server rather than the
+fd the portal's `OpenPipeWireRemote` returns, so the Flatpak grants that socket.
+`libpipewire-0.3-dev` (or Fedora's `pipewire-devel`, Arch's `pipewire`) covers
+the headers, and the binary links one `libpipewire-0.3.so.0`.
 
 On the architecture it runs on, the script writes that architecture's names
 and `checksums.txt`:
@@ -242,8 +270,14 @@ with this identity.
 sources generated from the selected revision's lockfile. The adjacent bundle
 manifest reuses the Linux release binary, as in Spotifast. Both grant Wayland/X11,
 GPU, audio, network, keyring and tray access; attachments chosen by the user use
-portals. No home-directory permission is granted. `--persist=.local/state` keeps
-the archive and session on Flatpak versions without `XDG_STATE_HOME`.
+portals. Screen sharing grants the XDG ScreenCast portal
+(`--talk-name=org.freedesktop.portal.Desktop`) and the session's PipeWire
+socket (`--filesystem=xdg-run/pipewire-0`), the one filesystem permission,
+because scap connects to the default PipeWire server rather than the fd the
+portal's `OpenPipeWireRemote` returns. No portal backend name is granted:
+xdg-desktop-portal, not the sandboxed app, talks to its backend. No
+home-directory permission is granted. `--persist=.local/state` keeps the
+archive and session on Flatpak versions without `XDG_STATE_HOME`.
 
 Generate a pinned Flathub checkout (Python needs `aiohttp`, `tomlkit` and `PyYAML`):
 

@@ -129,14 +129,16 @@ and `nix run .#zapwell` builds and runs it.
 ### Runtime libraries
 
 {{ app }} needs glibc 2.36 or newer (Debian 12, Ubuntu 22.10, Fedora 37 and
-newer), the standard egui libraries, ALSA and libpipewire 0.3.53 or newer:
-`libglvnd`, `libxkbcommon`, `wayland`, `libx11`, `alsa-lib` and `libpipewire` (on
-Debian or Ubuntu: `libasound2t64`, `libpipewire-0.3-0t64`, `libgl1`,
-`libxkbcommon0`, `libwayland-client0`). Sound goes to PipeWire itself, else to
-PulseAudio, else to ALSA.
+newer), the standard egui libraries, ALSA, libpipewire 0.3.53 or newer and
+libdbus: `libglvnd`, `libxkbcommon`, `wayland`, `libx11`, `alsa-lib`,
+`libpipewire` and `libdbus` (on Debian or Ubuntu: `libasound2t64`,
+`libpipewire-0.3-0t64`, `libdbus-1-3`, `libgl1`, `libxkbcommon0`,
+`libwayland-client0`). Sound goes to PipeWire itself, else to PulseAudio, else
+to ALSA. Screen sharing needs a running PipeWire server.
 Emoji come from the desktop's colour emoji font when one is installed
 (`noto-fonts-emoji`, `fonts-noto-color-emoji` on Debian), else from the copy
-{{ app }} bundles. The file picker uses `xdg-desktop-portal`.
+{{ app }} bundles. The file picker and screen sharing use
+`xdg-desktop-portal`.
 
 ## macOS
 

@@ -13,6 +13,11 @@ finish-args:
   - --device=all
   - --socket=pulseaudio
   - --share=network
+  # Screen sharing: the XDG ScreenCast portal, and the session's PipeWire
+  # socket that scap reads the stream from. No portal backend name is needed;
+  # xdg-desktop-portal talks to its own backend.
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --filesystem=xdg-run/pipewire-0
   # Archive encryption key.
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher

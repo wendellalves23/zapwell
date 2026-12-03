@@ -35,22 +35,22 @@ source build has no launcher integration.
 
 The build needs a C/C++ toolchain, CMake, and Perl (for the bundled
 OpenSSL); `rust-toolchain.toml` pins the Rust version. On Linux it also needs
-egui's development libraries, ALSA, and PipeWire with clang (the PipeWire
-output's bindings are generated at build time). libopus and the H.264 decoder
-build from source. On Arch Linux:
+egui's development libraries, ALSA, PipeWire and libdbus, with clang (the
+PipeWire output's bindings are generated at build time). libopus and the H.264
+decoder build from source. On Arch Linux:
 
 ```sh
-sudo pacman -S --needed alsa-lib pipewire clang libxkbcommon wayland cmake perl
+sudo pacman -S --needed alsa-lib pipewire dbus clang libxkbcommon wayland cmake perl
 ```
 
 On Debian 13, Ubuntu 24.04 or newer:
 
 ```sh
-sudo apt install build-essential cmake perl clang libclang-dev libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+sudo apt install build-essential cmake perl clang libclang-dev libasound2-dev libpipewire-0.3-dev libdbus-1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 ```
 
-With Nix, `nix develop` provides the toolchain and every native dependency,
-and `nix run .#zapwell` builds and runs it.
+With Nix, `nix develop` provides the toolchain and every native dependency
+(including `dbus` and `pipewire`), and `nix run .#zapwell` builds and runs it.
 
 The packaged desktop entry is `packaging/applications/zapwell.desktop`;
 `packaging/install-user.sh` derives the user copy above from it.

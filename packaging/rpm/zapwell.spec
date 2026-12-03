@@ -29,11 +29,12 @@ BuildRequires:  gcc-c++
 BuildRequires:  perl
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  pkgconfig(libpipewire-0.3)
+BuildRequires:  pkgconfig(dbus-1)
 # ZapWell opens these libraries while running (OpenGL, the window system and
 # the keyboard), so rpmbuild cannot see them. They are required by library
 # name, which Fedora and openSUSE share, not by package name, which they do
-# not (libX11 and libX11-6). rpmbuild adds the linked ones (sound, the C++
-# runtime) itself. Both architectures are 64-bit.
+# not (libX11 and libX11-6). rpmbuild adds the linked ones (sound, libdbus,
+# the C++ runtime) itself. Both architectures are 64-bit.
 Requires:       libGL.so.1()(64bit)
 Requires:       libEGL.so.1()(64bit)
 Requires:       libxkbcommon.so.0()(64bit)
