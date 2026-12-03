@@ -168,9 +168,15 @@ pub fn preflight(path: &Path) -> Result<(), ModelProblem> {
 
 /// Finds the included model and says why it is unusable when it is.
 pub fn status(data: &Path) -> WhisperModel {
-    let searched = candidates(data);
+    status_of(&candidates(data))
+}
+
+/// The same search over an explicit list, so tests need not see a model the
+/// host may have installed.
+fn status_of(paths: &[PathBuf]) -> WhisperModel {
+    let searched = paths.to_vec();
     let mut damaged = None;
-    for path in &searched {
+    for path in paths {
         match preflight(path) {
             Ok(()) => return WhisperModel::Ready(path.clone()),
             Err(ModelProblem::NotAFile) => {}
@@ -381,7 +387,7 @@ mod tests {
             Err(ModelProblem::TooSmall(1024))
         ));
         assert!(matches!(
-            status(dir.path()),
+            status_of(std::slice::from_ref(&path)),
             WhisperModel::Damaged {
                 problem: ModelProblem::TooSmall(1024),
                 ..
