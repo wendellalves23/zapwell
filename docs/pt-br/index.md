@@ -7,7 +7,7 @@ seo:
   title: "WhatsApp para Linux: um app nativo"
 alternates:
   - lang: en
-    url: /whatsapp-on-linux/
+    url: /en/
   - lang: pt-BR
     url: /pt-br/
 ---
@@ -34,6 +34,8 @@ do WhatsApp Web com os processos do Chromium.
 
 A maior parte do app já está em português do Brasil, e ele segue o idioma
 do seu sistema.
+
+A documentação completa está em inglês. [Abra a documentação em inglês](/en/).
 
 ## Como instalar
 

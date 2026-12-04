@@ -154,10 +154,16 @@ export CLOUDFLARE_API_TOKEN=...   # never commit this value
 scripts/deploy-docs.sh
 ```
 
-The script builds the site with Jekyll in Docker, copies `docs/_headers` into
-the output because Jekyll ignores underscore-prefixed files, creates the Pages
-project if needed and deploys. The custom domain is attached once in the Pages
-project; the zone's `docs.zapwell` CNAME points to `zapwell-docs.pages.dev`.
+The script builds the site with Jekyll in Docker, copies `docs/_headers` and
+`docs/_redirects` into the output because Jekyll ignores underscore-prefixed
+files, creates the Pages project if needed and deploys. The custom domain is
+attached once in the Pages project; the zone's `docs.zapwell` CNAME points to
+`zapwell-docs.pages.dev`.
+
+The docs open in Portuguese: `docs/_redirects` sends `/` to `/pt-br/`. The
+English home moved to `/en/`, and the full guides stay at their English paths,
+linked from the Portuguese page. Keep the root redirect when the docs are
+rebuilt; `scripts/deploy-docs.sh` installs it into `_site`.
 
 The docs add basic security headers but no CSP, because the Jekyll theme uses
 inline scripts and styles. The zone's HSTS and TLS settings apply. The docs

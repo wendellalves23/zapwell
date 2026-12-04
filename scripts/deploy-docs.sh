@@ -61,14 +61,16 @@ docker run --rm --user "$(id -u):$(id -g)" \
   ruby:3.4 \
   bash -c "gem install bundler --no-document >/dev/null && bundle install >/dev/null && bundle exec jekyll build"
 
-[[ -f docs/_site/index.html ]] || {
-  echo "error: Jekyll did not produce docs/_site/index.html" >&2
+[[ -f docs/_site/pt-br/index.html && -f docs/_site/en/index.html ]] || {
+  echo "error: Jekyll did not produce the Portuguese and English docs homes" >&2
   exit 1
 }
 
 # Jekyll ignores underscore-prefixed files, so the Pages configuration is
-# copied into the output after the build.
+# copied into the output after the build. The root redirect opens the
+# Portuguese page first; the full guides remain English.
 install -m644 docs/_headers docs/_site/_headers
+install -m644 docs/_redirects docs/_site/_redirects
 
 commit=$(git rev-parse --short HEAD)
 wrangler=${WRANGLER_VERSION:-4.171.0}

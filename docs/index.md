@@ -4,7 +4,13 @@ title: ZapWell
 description: ZapWell is a lightweight WhatsApp client for Linux, macOS, and Windows, written in Rust with no browser engine. Opens in under a second, about 200 MB of RAM.
 seo:
   title: Native WhatsApp Client for Linux, macOS and Windows
-permalink: /
+permalink: /en/
+lang: en-US
+alternates:
+  - lang: en
+    url: /en/
+  - lang: pt-BR
+    url: /pt-br/
 hero:
   name: ZapWell
   text: WhatsApp, native and fast
