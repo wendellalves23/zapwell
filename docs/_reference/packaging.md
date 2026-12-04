@@ -10,7 +10,7 @@ from the pinned [native-packages](https://github.com/crmne/native-packages)
 gem, installed with `gem install native-packages --version 0.11.0`.
 
 Releases are built and published by hand. GitHub Actions is disabled for this
-private repository, so no hosted runner builds, signs or publishes anything.
+repository, so no hosted runner builds, signs or publishes anything.
 Run `scripts/ci.sh` before tagging, and the same script on macOS and Windows
 when those assets are built. `packaging/linux/build-release.sh` builds the
 Linux assets from a release binary and the speech model: the portable

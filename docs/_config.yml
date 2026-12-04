@@ -1,5 +1,5 @@
 title: ZapWell
-zapwell_version: "0.24.1"
+zapwell_version: "0.24.2"
 release_asset_prefix: zapwell
 release_app_name: ZapWell
 description: A fast, lightweight WhatsApp app for Linux, macOS, and Windows.

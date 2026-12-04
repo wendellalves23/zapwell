@@ -803,7 +803,7 @@ release branches speculatively.
 
 ## Local CI and CD
 
-The repository is private, and GitHub Actions is disabled in its settings so
+The repository is public, and GitHub Actions is disabled in its settings so
 no billed hosted minutes are spent. Every check and every release build runs
 on the maintainer's machines. The workflow files stay in the tree as
 reference; they do not run. Do not re-enable one without the maintainer's

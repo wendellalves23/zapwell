@@ -1,6 +1,6 @@
 # Packaging
 
-ZapWell is a standalone, private project. Its releases are built on the
+ZapWell is a standalone project. Its releases are built on the
 maintainer's machines and published by hand as GitHub release assets, which
 users install by hand; nothing in this repository pushes to AUR, Homebrew,
 winget or another public registry.
@@ -45,7 +45,7 @@ AppImage and Flatpak bundle, and `checksums.txt`. Build the Windows and macOS
 packages on their own machines with native-packages. Publish the result with
 `gh release create`. No hosted process publishes packages, recipes or updates
 to a registry. The workflow files stay in the repository as reference; this
-private repository has GitHub Actions disabled, so none of them runs.
+repository has GitHub Actions disabled, so none of them runs.
 
 Review or publish an existing native-packages build with the same installed CLI
 when a future public release needs it:
@@ -298,9 +298,8 @@ runtime and SDK named by the manifest. The bundle is included in
 
 ## Fedora COPR and openSUSE OBS
 
-These are public distribution channels and are not used by this private
-repository: neither service can read the private source or release assets.
-They remain documented for a future public release. The `packaging/rpm/zapwell.spec`
+These are public distribution channels and are not used by this repository
+yet. They remain documented for a future publication. The `packaging/rpm/zapwell.spec`
 file builds ZapWell from its release source for the
 [paolino/zapwell](https://copr.fedorainfracloud.org/coprs/paolino/zapwell/) COPR
 and the `home:paolino` OBS project. Fill in `@VERSION@` and `@DATE@` (in RPM
@@ -322,9 +321,9 @@ copr-cli build paolino/zapwell ~/rpmbuild/SRPMS/zapwell-X.Y.Z-1.*.src.rpm
 
 ## winget
 
-This is a public distribution channel and is not used by this private
-repository. The MSI is published as a release asset only. The manifests remain
-documented for a future public release.
+This is a public distribution channel and is not used by this repository yet.
+The MSI is published as a release asset only. The manifests remain documented
+for a future publication.
 
 `packaging/winget/` holds the manifests for the `wendellalves23.ZapWell` package in
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). They install

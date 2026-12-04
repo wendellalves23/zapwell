@@ -15,41 +15,26 @@ ZapWell is a standalone project, not a fork of ZapFast. It continues the app
 formerly called ZapFast, and before that FastsApp, so a copy of either moves
 its session and local data on first start; quit the other app before upgrading.
 
-The current version is **v{{ v }}**. Every release publishes DEB, RPM and
-AppImage packages for Linux x86_64 and aarch64, a Flatpak bundle, the portable
-tarballs, Windows zip and MSI packages, and the macOS DMG. SHA-256 checksums
-for every asset are in [checksums.txt]({{ base }}/checksums.txt). Older
-versions are on the
-[repository's Releases tab](https://github.com/wendellalves23/zapwell/releases).
+The current version is **v{{ v }}**. Releases are public: download any asset
+directly from the links on this page, or open the
+[Releases page](https://github.com/wendellalves23/zapwell/releases). SHA-256
+checksums for every published asset are in
+[checksums.txt]({{ base }}/checksums.txt). Older versions are on the same
+Releases page. Not every release includes every platform; the release notes
+list the assets in each version.
 
-ZapWell's releases live in a **private** GitHub repository. Open the
-[ZapWell repository on GitHub](https://github.com/wendellalves23/zapwell) and
-use the **Releases** tab. The commands below need the
-[GitHub CLI](https://cli.github.com) signed in once with an account that can
-read it:
-
-```sh
-gh auth login
-```
-
-Automatic updates are unavailable while the repository is private: the in-app
-updater cannot read private releases, update checks stay off, and each new
-version is installed by hand the same way. There is no signed update metadata
-in these releases. To check downloads, fetch every asset into one directory and
+Automatic updates remain unavailable: {{ app }} publishes no signed update
+metadata, update checks stay off, and each new version is installed by hand.
+To check downloads, put the assets and `checksums.txt` in one directory and
 run `sha256sum --check checksums.txt` there.
-
-Until a release is published, build from source (below); the same commands
-work unchanged after the first tag.
 
 ## Linux
 
 ### Packages from a release
 
-Download every asset, or only the one you need with `--pattern`:
-
-```sh
-gh release download --repo wendellalves23/zapwell --dir ~/Downloads
-```
+Download the package you need from the links below, or open the
+[Releases page](https://github.com/wendellalves23/zapwell/releases) and pick the
+matching file. Save it in `~/Downloads`.
 
 On Debian, Ubuntu and their derivatives, install the `.deb`; apt fetches the
 libraries it needs:
@@ -103,15 +88,16 @@ microphone for calls), the keyring and notifications, but not your files,
 which you attach through the system's file picker:
 
 ```sh
-gh release download --repo wendellalves23/zapwell --pattern '*.flatpak' --dir ~/Downloads
 flatpak install --user ~/Downloads/{{ name }}-v{{ v }}-x86_64.flatpak
 ```
 
 - [{{ name }}-v{{ v }}-x86_64.flatpak]({{ base }}/{{ name }}-v{{ v }}-x86_64.flatpak)
 
-These packages do not add a repository, and {{ app }} cannot check a private
-repository for updates. Watch the Releases tab in the repository and install
-each new package the same way. {{ app }} is not on Flathub.
+These packages do not add a repository. {{ app }} publishes no signed update
+metadata and does not check for updates itself, so watch the
+[Releases page](https://github.com/wendellalves23/zapwell/releases) and install
+each new version by hand. {{ app }} is not on Flathub yet; a Flathub
+submission is being prepared.
 
 ### Build from source
 
@@ -144,10 +130,10 @@ Emoji come from the desktop's colour emoji font when one is installed
 
 ## macOS
 
-One download for both Apple Silicon and Intel:
+One download for both Apple Silicon and Intel. Download the DMG from the link
+below, then open it:
 
 ```sh
-gh release download --repo wendellalves23/zapwell --pattern '*.dmg' --dir ~/Downloads
 open ~/Downloads/{{ name }}-v{{ v }}-macos-universal.dmg
 ```
 
@@ -174,12 +160,7 @@ after installing ZapWell.
 
 The installer is a Windows Installer package (`.msi`). It adds {{ app }} to
 the Start menu and needs no administrator rights. Choose x86_64 for most PCs
-or aarch64 for Windows on ARM:
-
-```powershell
-gh release download --repo wendellalves23/zapwell --pattern '*.msi' --dir $HOME\Downloads
-Start-Process msiexec.exe -ArgumentList '/i', (Get-ChildItem $HOME\Downloads\zapwell-*-x86_64-pc-windows-msvc.msi).FullName
-```
+or aarch64 for Windows on ARM, and download the file from the link below:
 
 - [{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.msi]({{ base }}/{{ name }}-v{{ v }}-x86_64-pc-windows-msvc.msi)
 - [{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.msi]({{ base }}/{{ name }}-v{{ v }}-aarch64-pc-windows-msvc.msi)

@@ -1,16 +1,17 @@
 # Update signatures
 
-## Private releases, manual installation
+## Manual releases, no update signature
 
-ZapWell is a standalone, private project, not a fork of ZapFast. Its releases
-are published from the private `wendellalves23/zapwell` repository and are
-private assets for manual installation.
+ZapWell is a standalone project, not a fork of ZapFast. Its releases are
+published from the public `wendellalves23/zapwell` repository and are installed
+manually.
 
-The in-app updater reads the public GitHub releases API without authentication,
-so it cannot see a private repository's releases. Automatic update checks stay
-off and are not supported for these releases. Do not put a GitHub token in the
-client to work around this: the token would ship in every binary, and anyone
-holding the binary could read the repository.
+The in-app updater reads the public GitHub releases API, but these releases
+carry no signed update metadata and the build trusts no publisher key.
+Automatic update checks stay off and are not supported. Do not add a GitHub
+token to the client, and do not add an unsigned fallback: the token would ship
+in every binary, and an unsigned update path would defeat the updater's
+verification.
 
 Every release publishes these assets:
 
@@ -22,7 +23,7 @@ Every release publishes these assets:
 - `checksums.txt`, a plain SHA-256 list of every asset.
 
 There is no `checksums.txt.sig` and no updater manifest. Nothing in this
-private setup signs update metadata or reads `ZAPWELL_UPDATE_SIGNING_KEY`, and
+setup signs update metadata or reads `ZAPWELL_UPDATE_SIGNING_KEY`, and
 there is no claim that an automatic update is available. Download the assets,
 then check them from the directory that holds them:
 
@@ -35,7 +36,7 @@ encrypted archive stay outside the package.
 
 ## How the updater verifies a release
 
-This private build trusts no publisher key. Its
+This build trusts no publisher key. Its
 [fastframe-update](https://github.com/crmne/fastframe/tree/main/crates/fastframe-update)
 configuration has `publisher_key: None` and no additional keys, so it cannot
 verify an automatic update. Update checks stay off and the user installs each
@@ -44,7 +45,7 @@ or a key fetched from a release. Do not add an unsigned fallback to make the
 updater work.
 
 This describes the verification format for a future release that enables
-automatic updates. It is not used by the private releases above.
+automatic updates. It is not used by these releases.
 
 ZapWell verifies `checksums.txt.sig`, a raw 64-byte Ed25519 signature over the
 exact bytes of `checksums.txt`, before parsing checksums or downloading a
@@ -55,15 +56,14 @@ runtime key override, or key fetched from the release being verified. Exact
 filenames bind each signed checksum to its version and platform.
 
 Do not reuse the ZapFast key, and do not configure the upstream secret in this
-repository. These private releases publish no signature, so there is nothing
-for an updater to verify. That is the intended state while the repository is
-private.
+repository. These releases publish no signature, so there is nothing for an
+updater to verify. That is the intended state.
 
 ## Enabling signed releases later
 
-Only enable signing after the repository is public, or after moving publication
-to a public repository, and after the app has been rebuilt with a public key
-this project generated and controls. Generate a new key; do not import the
+Enable signing only when the project decides to support automatic updates, and
+only after the app has been rebuilt with a public key this project generated
+and controls. Generate a new key; do not import the
 ZapFast key. The local release process does not sign update metadata today.
 
 A future public release can use the `release-signing` environment with
@@ -73,9 +73,7 @@ signing and publishing step may use it, never pull request builds or
 compilation. Approve the candidate's exact commit and build results before
 allowing that step to run. Do not bypass the approval gate.
 
-GitHub does not enforce environment secrets and protection rules for private
-repositories on the Free plan. A repository secret is not an acceptable
-substitute for an offline key while the repository stays private.
+A repository secret is not an acceptable substitute for an offline key.
 
 In that future public setup, the pinned `native-packages` `sign-release` action
 can generate the manifest, check that the secret matches the embedded public
@@ -112,7 +110,7 @@ GitHub and its access controls, unlike a genuinely offline signing authority.
 
 ## Artifact attestations
 
-This private setup publishes no GitHub artifact attestations: no hosted build
+This setup publishes no GitHub artifact attestations: no hosted build
 attests the repository, pipeline and commit behind each file. `checksums.txt`
 is the verification. An attestation would not replace a publisher signature or
 prove the source is safe.

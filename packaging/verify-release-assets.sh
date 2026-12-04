@@ -5,7 +5,7 @@
 #
 # DIST_DIR holds the merged artifacts. This checks that every expected asset
 # for the version is present, that no signed updater metadata is published by
-# this private project, and writes and verifies checksums.txt over everything
+# this project, and writes and verifies checksums.txt over everything
 # that will be uploaded.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ test -d "$dist" || die "no such directory: $dist"
 cd "$dist"
 
 test ! -e checksums.txt.sig ||
-  die "checksums.txt.sig must not be published: these private releases are manual installations, not signed automatic updates"
+  die "checksums.txt.sig must not be published: these releases are manual installations, not signed automatic updates"
 
 expected=(
   "zapwell-v${version}-x86_64-unknown-linux-gnu.tar.gz"

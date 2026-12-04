@@ -26,7 +26,7 @@ companion device through
 [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) and has no browser
 engine. In our Linux test it opens in under a second and uses about 200 MB of
 idle RAM, against 1.13 GB for WhatsApp Web.
-[See the measurements](https://zapwell.systo.com.br/benchmarks/).
+[See the measurements](https://docs.zapwell.systo.com.br/benchmarks/).
 
 > **ZapWell is an independent project based on
 > [ZapFast](https://github.com/crmne/zapfast)**, the WhatsApp client by
@@ -34,7 +34,7 @@ idle RAM, against 1.13 GB for WhatsApp Web.
 > affiliated with or endorsed by ZapFast, WhatsApp LLC or Meta. The original
 > project is MIT licensed; see [LICENSE](LICENSE). The in-app updater is off
 > by default, because this project's releases are not signed with ZapFast's
-> publisher key. Documentation lives at `zapwell.systo.com.br`; the pages
+> publisher key. Documentation lives at `docs.zapwell.systo.com.br`; the pages
 > under `docs/` are the same guide.
 
 The interface is available in English, Chinese (Simplified and Traditional),
@@ -70,22 +70,26 @@ https://github.com/user-attachments/assets/a70bc969-b686-43a4-b1ca-3516138c7a66
 
 ## Install
 
-The releases live in a private GitHub repository, so the GitHub CLI must be
-signed in once. Download the newest release, or build from source:
+The repository and its releases are public. Download the newest release from
+the [Releases page](https://github.com/wendellalves23/zapwell/releases/latest),
+or build from source. Each release publishes `checksums.txt`; check the files
+from the directory that holds them:
 
 ```sh
-gh auth login
-gh release download --repo wendellalves23/zapwell --dir ~/Downloads
+sha256sum --check checksums.txt
 ```
+
+Packages are built on each platform's own machine, so not every release
+includes every platform. The release notes list the assets in each version.
 
 | Platform | Installation |
 |---|---|
-| **macOS** | Open the `.dmg` from the release and drag **ZapWell** to Applications, or build it with `packaging/macos/bundle.sh` (see [Download](https://zapwell.systo.com.br/download/#macos)). |
+| **macOS** | Open the `.dmg` from the release and drag **ZapWell** to Applications, or build it with `packaging/macos/bundle.sh` (see [Download](https://docs.zapwell.systo.com.br/download/#macos)). |
 | **Debian, Ubuntu** | `sudo apt install ~/Downloads/zapwell_*_amd64.deb` |
 | **Fedora, openSUSE** | `sudo dnf install ~/Downloads/zapwell-*-x86_64.rpm` |
-| **Any Linux** | Run the `.AppImage`, or install the tarball (see [Download](https://zapwell.systo.com.br/download/#linux)). |
+| **Any Linux** | Run the `.AppImage`, or install the tarball (see [Download](https://docs.zapwell.systo.com.br/download/#linux)). |
 | **Windows** | Run the `.msi` from the release; the install may finish without a wizard, so start ZapWell from the Start menu. |
-| **From source** | `git clone https://github.com/wendellalves23/zapwell && cd zapwell && cargo build --release --locked`, then `packaging/install-user.sh` on Linux. See [Getting started](https://zapwell.systo.com.br/getting-started/) for dependencies. |
+| **From source** | `git clone https://github.com/wendellalves23/zapwell && cd zapwell && cargo build --release --locked`, then `packaging/install-user.sh` on Linux. See [Getting started](https://docs.zapwell.systo.com.br/getting-started/) for dependencies. |
 
 ## Link your phone
 
@@ -98,23 +102,23 @@ gh release download --repo wendellalves23/zapwell --dir ~/Downloads
 
 The link survives restarts, and your phone does not need to stay online to
 read what ZapWell has already stored. See
-[Getting started](https://zapwell.systo.com.br/getting-started/) for the full
-walkthrough and [How it links](https://zapwell.systo.com.br/how-it-links/) for the
+[Getting started](https://docs.zapwell.systo.com.br/getting-started/) for the full
+walkthrough and [How it links](https://docs.zapwell.systo.com.br/how-it-links/) for the
 details.
 
 ## Guides and help
 
-The complete guide lives at **[zapwell.systo.com.br](https://zapwell.systo.com.br/)**.
+The complete guide lives at **[docs.zapwell.systo.com.br](https://docs.zapwell.systo.com.br/)**.
 
 | You want to… | Read |
 |---|---|
-| Know what ZapWell does and does not do yet | [What is ZapWell?](https://zapwell.systo.com.br/what-is-zapwell/) |
-| Link your phone or build from source | [Getting started](https://zapwell.systo.com.br/getting-started/) |
-| Learn messages, stickers, polls, and shortcuts | [Using ZapWell](https://zapwell.systo.com.br/using-zapwell/) |
-| Find settings, stored files, encryption, the app lock, and updates | [Settings and files](https://zapwell.systo.com.br/settings-and-files/) |
-| Make your own theme | [Making a theme](https://zapwell.systo.com.br/themes/) |
-| Understand what stays on this computer | [How it links](https://zapwell.systo.com.br/how-it-links/) |
-| Understand account risk | [Account safety](https://zapwell.systo.com.br/what-is-zapwell/#account-safety) |
+| Know what ZapWell does and does not do yet | [What is ZapWell?](https://docs.zapwell.systo.com.br/what-is-zapwell/) |
+| Link your phone or build from source | [Getting started](https://docs.zapwell.systo.com.br/getting-started/) |
+| Learn messages, stickers, polls, and shortcuts | [Using ZapWell](https://docs.zapwell.systo.com.br/using-zapwell/) |
+| Find settings, stored files, encryption, the app lock, and updates | [Settings and files](https://docs.zapwell.systo.com.br/settings-and-files/) |
+| Make your own theme | [Making a theme](https://docs.zapwell.systo.com.br/themes/) |
+| Understand what stays on this computer | [How it links](https://docs.zapwell.systo.com.br/how-it-links/) |
+| Understand account risk | [Account safety](https://docs.zapwell.systo.com.br/what-is-zapwell/#account-safety) |
 | Report a bug or propose a feature | Read [Contributing](CONTRIBUTING.md), then use the [issue forms](https://github.com/wendellalves23/zapwell/issues/new/choose). |
 
 ## Contributing

@@ -5,7 +5,7 @@
 //! it and rolls back if it does not start. ZapWell keeps its names, its
 //! proxy and its interface.
 //!
-//! This private build publishes no signed automatic updates, so it trusts no
+//! This build publishes no signed automatic updates, so it trusts no
 //! publisher key: update checks stay off, and a release is downloaded and
 //! installed by hand.
 
@@ -26,7 +26,7 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
         executable_names: &[],
         legacy_bundle_names: &["FastsApp.app", "ZapFast.app"],
     },
-    // This private build publishes no signed automatic updates: releases are
+    // This build publishes no signed automatic updates: releases are
     // downloaded and installed by hand. A future release that publishes an
     // updater feed must add a fresh key this project controls, never the
     // ZapFast key this project grew out of.
@@ -67,11 +67,11 @@ mod tests {
     fn no_upstream_publisher_key_is_trusted() {
         assert!(
             CONFIG.publisher_key.is_none(),
-            "a private build must not ship a publisher key"
+            "a release build must not ship a publisher key"
         );
         assert!(
             CONFIG.additional_publisher_keys.is_empty(),
-            "a private build must not ship additional publisher keys"
+            "a release build must not ship additional publisher keys"
         );
     }
 

@@ -27,8 +27,8 @@ Tags:
 ReleaseNotesUrl: https://github.com/wendellalves23/zapwell/releases/tag/v@VERSION@
 Documentations:
 - DocumentLabel: Getting Started
-  DocumentUrl: https://zapwell.systo.com.br/getting-started/
+  DocumentUrl: https://docs.zapwell.systo.com.br/getting-started/
 - DocumentLabel: Settings and Files
-  DocumentUrl: https://zapwell.systo.com.br/settings-and-files/
+  DocumentUrl: https://docs.zapwell.systo.com.br/settings-and-files/
 ManifestType: defaultLocale
 ManifestVersion: 1.12.0
