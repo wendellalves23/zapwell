@@ -1,7 +1,7 @@
-current: v0.24.3
+current: v0.24.4
 items:
-  - id: v0.24.3
-    title: v0.24.3
+  - id: v0.24.4
+    title: v0.24.4
     url: /download/
   - title: Changelog
     url: https://github.com/wendellalves23/zapwell/releases
