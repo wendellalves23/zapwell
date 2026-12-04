@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs>
+<linearGradient id="b" x1="0" y1="2" x2="0" y2="126" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#0a8f6f"/>
+<stop offset="1" stop-color="#04503f"/>
+</linearGradient>
+<linearGradient id="f" x1="0" y1="8" x2="0" y2="120" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#35d6b0"/>
+<stop offset="0.55" stop-color="#00a884"/>
+<stop offset="1" stop-color="#00806a"/>
+</linearGradient>
+<linearGradient id="r" x1="0" y1="8" x2="0" y2="120" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#dcfff6"/>
+<stop offset="0.5" stop-color="#6fe3c8" stop-opacity="0.35"/>
+<stop offset="1" stop-color="#00483b" stop-opacity="0.9"/>
+</linearGradient>
+</defs>
+<circle cx="64" cy="64" r="62" fill="url(#b)"/>
+<circle cx="64" cy="64" r="54.4" fill="url(#f)"/>
+<circle cx="64" cy="64" r="55" fill="none" stroke="url(#r)" stroke-width="1.2"/>
+<g>
+<path d="M47 30H81A17 17 0 0 1 98 47V67A17 17 0 0 1 81 84H62L46 97V84H47A17 17 0 0 1 30 67V47A17 17 0 0 1 47 30Z" fill="#ffffff"/>
+</g>
+<path d="M67 39 51 63H61L57 82 75 57H64Z" fill="#0a7259"/>
+</svg>

@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="https://zapwell.systo.com.br/download/"><strong>Download</strong></a> ·
-  <a href="https://zapwell.systo.com.br/getting-started/">Getting started</a> ·
-  <a href="https://zapwell.systo.com.br/using-zapwell/">User guide</a> ·
+  <a href="https://docs.zapwell.systo.com.br/getting-started/">Getting started</a> ·
+  <a href="https://docs.zapwell.systo.com.br/using-zapwell/">User guide</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 

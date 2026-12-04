@@ -5,7 +5,7 @@ release_app_name: ZapWell
 description: A fast, lightweight WhatsApp app for Linux, macOS, and Windows.
 lang: en-US
 timezone: Europe/Berlin
-url: https://zapwell.systo.com.br
+url: https://docs.zapwell.systo.com.br
 baseurl: ""
 logo: /assets/images/logo.svg
 image: /screenshot.png
@@ -101,10 +101,10 @@ jekyll_vitepress:
     pattern: "https://github.com/wendellalves23/zapwell/edit/main/docs/:path"
     text: Edit this page on GitHub
   github_star:
-    enabled: true
+    enabled: false
     repository: wendellalves23/zapwell
     text: Star
-    show_count: true
+    show_count: false
   github_sponsor:
     enabled: true
     user: crmne

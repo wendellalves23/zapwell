@@ -20,11 +20,11 @@ hero:
       text: GitHub
       link: https://github.com/wendellalves23/zapwell
   image:
-    dark: /screenshot.png
-    light: /screenshot-light.png
-    alt: "ZapWell showing the scheduled messages queue over a conversation with a photo, a voice message, and a link preview"
+    dark: /assets/images/launch-film-poster.webp
+    light: /assets/images/launch-film-poster.webp
+    alt: "ZapWell 0.24 showing a chat with a photo, a voice message, a document and a link"
     width: 1280
-    height: 800
+    height: 864
 
 features:
   - icon: ⚡
@@ -69,22 +69,20 @@ features:
 
 <p class="sibling"><strong>Want Spotify just as fast and native?</strong> <a href="https://spotifast.rocks">Spotifast</a> is ZapWell's sibling: the same native interface, for Spotify. Both are built on <a href="https://fastframe.dev">fastframe</a>, the shared foundation for native Rust apps built with <a href="https://www.egui.rs">egui</a>.</p>
 
-<video class="hero-film image-src" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="{{ '/assets/images/launch-film-poster.jpg' | relative_url }}" aria-label="ZapWell in under a minute: a film of the app, made with its built-in demo content" hidden>
+<video class="hero-film image-src" width="1280" height="864" controls muted loop playsinline preload="none" poster="{{ '/assets/images/launch-film-poster.webp' | relative_url }}" aria-label="A short tour of ZapWell 0.24: chats, media, replies, themes and scheduled messages" hidden>
   <source src="{{ '/assets/videos/launch-film.mp4' | relative_url }}" type="video/mp4">
 </video>
 
 <script>
   // The theme's hero takes a picture; the film takes its place where
-  // scripts run, and the screenshot stays where they do not.
+  // scripts run, and the screenshot stays where they do not. The film is
+  // loaded and played only when the person asks for it.
   (function () {
     var film = document.querySelector(".hero-film");
     var slot = document.querySelector(".VPHero .image-container");
     if (!film || !slot) return;
     slot.replaceChildren(film);
     film.hidden = false;
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      film.play().catch(function () {});
-    }
   })();
 </script>
 
@@ -92,7 +90,7 @@ features:
   .hero-film {
     display: block;
     /* The film's box before its metadata arrives, so nothing moves. */
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 1280 / 864;
     background: #0b141a;
   }
   .sibling {

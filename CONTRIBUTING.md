@@ -28,7 +28,7 @@ Product boundaries and upstream responsibilities:
   and schedules from the composer is not an automatic reply. WhatsApp's terms
   forbid automated use and it bans accounts for it.
 
-The guide's [current limitations](https://zapwell.systo.com.br/what-is-zapwell/#what-it-does-not-do-yet)
+The guide's [current limitations](https://docs.zapwell.systo.com.br/what-is-zapwell/#what-it-does-not-do-yet)
 describe what is implemented today, not permanent exclusions. Missing features,
 codec restrictions, and download limits do not by themselves make a report out
 of scope. Check the relevant code and reported version when a guide and a
@@ -129,7 +129,7 @@ itself edits its PO file and passes `.github/scripts/update-translations.sh
 the catalogs without gettext tools.
 
 Linux needs the development packages listed in
-[Getting started](https://zapwell.systo.com.br/getting-started/); `nix develop`
+[Getting started](https://docs.zapwell.systo.com.br/getting-started/); `nix develop`
 provides the complete development environment. When changing `Cargo.lock` or
 `flake.nix`, also run `nix build` on a Nix host. Passing the local checks is
 required, but does not replace review for correctness, product fit,

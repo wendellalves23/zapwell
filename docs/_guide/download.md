@@ -20,11 +20,13 @@ AppImage packages for Linux x86_64 and aarch64, a Flatpak bundle, the portable
 tarballs, Windows zip and MSI packages, and the macOS DMG. SHA-256 checksums
 for every asset are in [checksums.txt]({{ base }}/checksums.txt). Older
 versions are on the
-[releases page](https://github.com/wendellalves23/zapwell/releases).
+[repository's Releases tab](https://github.com/wendellalves23/zapwell/releases).
 
-ZapWell's releases live in a **private** GitHub repository, so the commands
-below need the [GitHub CLI](https://cli.github.com) signed in once with an
-account that can read it:
+ZapWell's releases live in a **private** GitHub repository. Open the
+[ZapWell repository on GitHub](https://github.com/wendellalves23/zapwell) and
+use the **Releases** tab. The commands below need the
+[GitHub CLI](https://cli.github.com) signed in once with an account that can
+read it:
 
 ```sh
 gh auth login
@@ -108,8 +110,8 @@ flatpak install --user ~/Downloads/{{ name }}-v{{ v }}-x86_64.flatpak
 - [{{ name }}-v{{ v }}-x86_64.flatpak]({{ base }}/{{ name }}-v{{ v }}-x86_64.flatpak)
 
 These packages do not add a repository, and {{ app }} cannot check a private
-repository for updates. Watch the releases page and install each new package
-the same way. {{ app }} is not on Flathub.
+repository for updates. Watch the Releases tab in the repository and install
+each new package the same way. {{ app }} is not on Flathub.
 
 ### Build from source
 

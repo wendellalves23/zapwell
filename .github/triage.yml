@@ -30,8 +30,8 @@ sources:
 - src/*.rs
 - src/backend/*.rs
 documentation:
-  docs/_guide/*.md: https://zapwell.systo.com.br/%{name}/
-  docs/_reference/*.md: https://zapwell.systo.com.br/%{name}/
+  docs/_guide/*.md: https://docs.zapwell.systo.com.br/%{name}/
+  docs/_reference/*.md: https://docs.zapwell.systo.com.br/%{name}/
 replies:
   version: Which version are you using?
   reproduction: What are the shortest steps that reproduce this?
@@ -98,7 +98,7 @@ instructions: |
   A Windows "unknown publisher", "Windows protected your PC", or "couldn't
   confirm the creator" prompt, or a macOS Gatekeeper prompt, is the operating
   system's warning for an unsigned or newly downloaded app, not an antivirus
-  detection. Select docs/_guide/download.md (https://zapwell.systo.com.br/download/),
+  detection. Select docs/_guide/download.md (https://docs.zapwell.systo.com.br/download/),
   which explains More info, then Run anyway, and do not ask for a SHA-256.
 
   When a report includes a screenshot that may show real conversations, contact
