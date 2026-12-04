@@ -706,6 +706,7 @@ pub enum Command {
         /// Whether the server refusal is permanent.
         permanent: bool,
     },
+    /// Edits a text body or a media caption.
     EditText {
         chat: ChatId,
         id: String,

@@ -1572,6 +1572,56 @@ impl Content {
         }
     }
 
+    /// Whether WhatsApp lets us edit this message: a text body, or the
+    /// caption of a photo, video, GIF or document that already has one. A
+    /// captionless attachment has nothing to edit.
+    pub fn editable(&self) -> bool {
+        self.editable_text().is_some()
+    }
+
+    /// The text an edit starts from: the body of a text, or a media caption.
+    pub fn editable_text(&self) -> Option<&str> {
+        match self {
+            Self::Text { text, .. } => Some(text),
+            Self::Image { caption, .. }
+            | Self::Video {
+                caption,
+                note: false,
+                ..
+            }
+            | Self::Document { caption, .. } => caption
+                .as_deref()
+                .filter(|caption| !caption.trim().is_empty()),
+            _ => None,
+        }
+    }
+
+    /// Replaces the body of a text or the caption of a media message,
+    /// leaving every media field untouched, and drops the text's old link
+    /// preview. A blank caption becomes no caption; a captionless attachment
+    /// does not gain one.
+    pub fn set_edited_text(&mut self, text: String) {
+        match self {
+            Self::Text {
+                text: body,
+                preview,
+            } => {
+                *body = text;
+                *preview = None;
+            }
+            Self::Image { caption, .. }
+            | Self::Document { caption, .. }
+            | Self::Video {
+                caption,
+                note: false,
+                ..
+            } if caption.is_some() => {
+                *caption = Some(text).filter(|text| !text.trim().is_empty());
+            }
+            _ => {}
+        }
+    }
+
     /// The first line of the text the archive search looks at that contains
     /// `query`, trimmed, or `None` when no line has it.
     pub fn text_matching(&self, query: &str) -> Option<String> {
@@ -4416,6 +4466,152 @@ mod tests {
         let mut new = content(None, [None, None]);
         new.keep_local_paths(&old);
         assert_eq!(new, old);
+    }
+
+    /// An edit replaces a text body or a media caption in place, keeping the
+    /// attachment and its downloaded file.
+    #[test]
+    fn editing_replaces_a_caption_and_keeps_its_media() {
+        let media = || Media {
+            mime: "image/jpeg".into(),
+            size: 1,
+            width: Some(640),
+            height: Some(480),
+            album: None,
+            path: Some(PathBuf::from("/fixture/photo.jpg")),
+            state: MediaState::Idle,
+        };
+        let mut text = Content::Text {
+            text: "Old text".into(),
+            preview: Some(LinkPreview {
+                url: "https://example.test".into(),
+                title: None,
+                description: None,
+            }),
+        };
+        assert!(text.editable());
+        assert_eq!(text.editable_text(), Some("Old text"));
+        text.set_edited_text("New text".into());
+        assert_eq!(
+            text,
+            Content::text("New text"),
+            "an edit drops the old preview"
+        );
+
+        let mut photo = Content::Image {
+            caption: Some("Old caption".into()),
+            media: media(),
+            motion: None,
+        };
+        assert!(photo.editable());
+        assert_eq!(photo.editable_text(), Some("Old caption"));
+        photo.set_edited_text("New caption".into());
+        assert_eq!(photo.editable_text(), Some("New caption"));
+        assert_eq!(
+            photo.media().unwrap().path,
+            Some(PathBuf::from("/fixture/photo.jpg"))
+        );
+        photo.set_edited_text("  ".into());
+        assert_eq!(
+            photo.editable_text(),
+            None,
+            "a blank caption becomes no caption"
+        );
+        assert!(
+            matches!(&photo, Content::Image { caption: None, .. }),
+            "a blank caption is cleared, not stored as spaces"
+        );
+
+        let mut clip = Content::Video {
+            caption: Some("Old clip".into()),
+            media: media(),
+            seconds: None,
+            gif: false,
+            note: false,
+        };
+        assert!(clip.editable());
+        assert_eq!(clip.editable_text(), Some("Old clip"));
+        clip.set_edited_text("New clip".into());
+        assert_eq!(clip.editable_text(), Some("New clip"));
+        let gif = Content::Video {
+            caption: Some("Old gif".into()),
+            media: media(),
+            seconds: None,
+            gif: true,
+            note: false,
+        };
+        assert!(gif.editable(), "a GIF caption edits like a video's");
+
+        let mut note = Content::Video {
+            caption: Some("A note".into()),
+            media: media(),
+            seconds: Some(4),
+            gif: false,
+            note: true,
+        };
+        assert!(!note.editable());
+        assert_eq!(note.editable_text(), None);
+        note.set_edited_text("New note".into());
+        assert_eq!(
+            note.editable_text(),
+            None,
+            "a round video note cannot be edited"
+        );
+        assert!(
+            matches!(&note, Content::Video { caption: Some(caption), note: true, .. } if caption == "A note"),
+            "the note's caption is left untouched"
+        );
+
+        let mut document = Content::Document {
+            media: media(),
+            file_name: "fixture.pdf".into(),
+            caption: Some("Old pages".into()),
+            pages: None,
+        };
+        assert!(document.editable());
+        assert_eq!(document.editable_text(), Some("Old pages"));
+        document.set_edited_text("New pages".into());
+        assert_eq!(document.editable_text(), Some("New pages"));
+        document.set_edited_text("   ".into());
+        assert_eq!(
+            document.editable_text(),
+            None,
+            "a blank caption becomes no caption"
+        );
+        assert!(
+            matches!(&document, Content::Document { caption: None, .. }),
+            "a blank caption is cleared, not stored as spaces"
+        );
+
+        let mut uncaptioned = Content::Image {
+            caption: None,
+            media: media(),
+            motion: None,
+        };
+        assert!(!uncaptioned.editable());
+        assert_eq!(uncaptioned.editable_text(), None);
+        uncaptioned.set_edited_text("Added".into());
+        assert_eq!(
+            uncaptioned.editable_text(),
+            None,
+            "an edit cannot add the first caption"
+        );
+        let blank = Content::Document {
+            media: media(),
+            file_name: "fixture.pdf".into(),
+            caption: Some("  ".into()),
+            pages: None,
+        };
+        assert!(!blank.editable(), "a blank caption has nothing to edit");
+
+        let mut sticker = Content::Sticker {
+            media: media(),
+            animated: false,
+        };
+        assert!(!sticker.editable());
+        assert_eq!(sticker.editable_text(), None);
+        sticker.set_edited_text("Not editable".into());
+        assert_eq!(sticker.editable_text(), None);
     }
 
     #[test]

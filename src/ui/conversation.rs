@@ -2806,6 +2806,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
+                    || app.editing_caption()
                     || (unsent_voice.is_some() && app.editing.is_none());
                 let (fill, hover, icon) = if ready {
                     (palette.accent, palette.accent_hover, palette.on_accent)
@@ -2902,7 +2903,9 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
             if (send_key || send_click)
-                && (!app.composer.trim().is_empty() || !app.pending.is_empty())
+                && (!app.composer.trim().is_empty()
+                    || !app.pending.is_empty()
+                    || app.editing_caption())
             {
                 let text = std::mem::take(&mut app.composer);
                 if app.pending.is_empty() {
@@ -8793,7 +8796,8 @@ fn context_menu(
     }
     let age = view.now - message.timestamp;
     let can_edit = message.from_me
-        && matches!(message.content, Content::Text { .. })
+        && view.chat.can_send()
+        && message.content.editable()
         && age <= crate::app::EDIT_WINDOW.as_secs() as i64;
     let can_revoke = revoke_blocker(message, view.now).is_none();
     if can_edit
@@ -15802,6 +15806,7 @@ mod reaction_tests {
             message,
             marks: Marks { starred: false },
             pinned: false,
+            read_only: false,
         };
         let labels = drawn_menu_labels(crate::i18n::Locale::English, &row);
         assert!(
@@ -15866,6 +15871,7 @@ mod reaction_tests {
         message: Message,
         marks: Marks,
         pinned: bool,
+        read_only: bool,
     }
 
     /// The accessible labels of the message menu for `row`, drawn in
@@ -15882,7 +15888,8 @@ mod reaction_tests {
             app.pins
                 .insert(message.chat.clone(), HashSet::from([message.id.clone()]));
         }
-        let chat = Chat::new(message.chat.clone(), "Ada".into());
+        let mut chat = Chat::new(message.chat.clone(), "Ada".into());
+        chat.read_only = row.read_only;
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         crate::theme::install(&ctx);
@@ -15935,6 +15942,7 @@ mod reaction_tests {
                 message,
                 marks: Marks { starred: false },
                 pinned: false,
+                read_only: false,
             }
         };
         let photo = |path: Option<PathBuf>, state| {
@@ -15949,6 +15957,7 @@ mod reaction_tests {
                 message: own,
                 marks: Marks { starred: true },
                 pinned: true,
+                read_only: false,
             },
             photo(path.clone(), Idle),
             photo(None, Idle),
@@ -15965,6 +15974,58 @@ mod reaction_tests {
                 animated: false,
             }),
         ]
+    }
+
+    #[test]
+    fn a_fresh_captioned_photo_offers_an_edit_and_an_uncaptioned_or_old_one_does_not() {
+        let media = || Media {
+            mime: "image/jpeg".into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: MediaState::Idle,
+        };
+        let captioned = || Content::Image {
+            caption: Some("With a caption".into()),
+            media: media(),
+            motion: None,
+        };
+        let mut photo = with_reactions(Vec::new());
+        photo.from_me = true;
+        photo.timestamp = crate::util::now();
+        photo.content = captioned();
+        let mut row = MenuRow {
+            message: photo,
+            marks: Marks { starred: false },
+            pinned: false,
+            read_only: false,
+        };
+        let labels = drawn_menu_words(crate::i18n::Locale::English, &row);
+        assert!(labels.iter().any(|label| label == "Edit"), "{labels:?}");
+        row.message.content = Content::Image {
+            caption: None,
+            media: media(),
+            motion: None,
+        };
+        let labels = drawn_menu_words(crate::i18n::Locale::English, &row);
+        assert!(!labels.iter().any(|label| label == "Edit"), "{labels:?}");
+        row.message.content = captioned();
+        row.message.timestamp = crate::util::now() - crate::app::EDIT_WINDOW.as_secs() as i64 - 60;
+        let labels = drawn_menu_words(crate::i18n::Locale::English, &row);
+        assert!(
+            !labels.iter().any(|label| label == "Edit"),
+            "a caption past the edit window: {labels:?}"
+        );
+        row.message.timestamp = crate::util::now();
+        row.message.content = captioned();
+        row.read_only = true;
+        let labels = drawn_menu_words(crate::i18n::Locale::English, &row);
+        assert!(
+            !labels.iter().any(|label| label == "Edit"),
+            "a read-only chat cannot send an edit: {labels:?}"
+        );
     }
 
     #[test]

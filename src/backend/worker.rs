@@ -13909,8 +13909,9 @@ impl Worker {
         let (message, content, mention_rows) =
             match self.prepare_text_edit(&chat, &id, text, mentions) {
                 Ok(prepared) => prepared,
-                Err(_) => {
-                    self.emit(Event::Error("Could not prepare the message edit".into()));
+                Err(error) => {
+                    log::warn!("could not prepare a message edit: {error}");
+                    self.emit(Event::Error(error));
                     self.emit_message(&chat, &id);
                     return;
                 }
@@ -13965,22 +13966,108 @@ impl Worker {
         id: &str,
         text: String,
         mut mentions: Vec<String>,
-    ) -> crate::archive::Result<(wa::Message, Content, Vec<MentionRef>)> {
-        let already_mentioned_everyone = self
+    ) -> Result<(wa::Message, Content, Vec<MentionRef>), String> {
+        let archived = self
             .archive
-            .message(chat, id)?
-            .is_some_and(|message| message.mentions.iter().any(crate::mentions::is_everyone));
+            .message(chat, id)
+            .map_err(|_| "Could not read the message to edit".to_owned())?
+            .ok_or_else(|| "This message is not stored on this computer".to_owned())?;
+        let already_mentioned_everyone = archived.mentions.iter().any(crate::mentions::is_everyone);
         if self.wants_mention_all(chat, &text) {
             crate::mentions::push_everyone_id(&mut mentions);
         }
-        let content = Content::text(text.clone());
         let mention_rows = self.mentions_of(&mentions);
         if already_mentioned_everyone {
             mentions.retain(|id| id != crate::mentions::ALL_ID);
         }
-        let mut message = outgoing_text(text, None, &mentions);
+        let (mut message, content) = match &archived.content {
+            Content::Text { .. } => (
+                outgoing_text(text.clone(), None, &mentions),
+                Content::text(text),
+            ),
+            content if content.editable() => {
+                let mut content = content.clone();
+                content.set_edited_text(text.clone());
+                (
+                    self.edited_media_message(chat, id, &content, &text, &mentions)?,
+                    content,
+                )
+            }
+            _ => return Err("This message cannot be edited".to_owned()),
+        };
         self.apply_ephemeral(chat, &mut message);
         Ok((message, content, mention_rows))
+    }
+
+    /// Rebuilds an archived own media message for an edit: its media field
+    /// and any quote are kept as they were, with only the caption and mention
+    /// context replaced.
+    fn edited_media_message(
+        &self,
+        chat: &str,
+        id: &str,
+        content: &Content,
+        text: &str,
+        mentions: &[String],
+    ) -> Result<wa::Message, String> {
+        let raw = self
+            .archive
+            .raw(chat, id)
+            .map_err(|_| "Could not read the message to edit".to_owned())?
+            .ok_or_else(|| "This message is not stored on this computer".to_owned())?;
+        let mut message = wa::Message::decode_from_slice(&raw)
+            .map_err(|_| "Could not read the message to edit".to_owned())?
+            .into_base_message();
+        // An edit is a fresh send, so the original's secret, padding and
+        // device metadata do not belong on it.
+        message.message_context_info = MessageField::none();
+        let caption = Some(text.to_owned()).filter(|text| !text.trim().is_empty());
+        match content {
+            Content::Image { .. } => {
+                let image = message
+                    .image_message
+                    .as_option_mut()
+                    .ok_or_else(|| "Could not read the message to edit".to_owned())?;
+                image.caption = caption;
+            }
+            Content::Video { note: false, .. } => {
+                let video = message
+                    .video_message
+                    .as_option_mut()
+                    .ok_or_else(|| "Could not read the message to edit".to_owned())?;
+                video.caption = caption;
+            }
+            Content::Document { .. } => {
+                let document = message
+                    .document_message
+                    .as_option_mut()
+                    .ok_or_else(|| "Could not read the message to edit".to_owned())?;
+                document.caption = caption;
+            }
+            _ => return Err("This message cannot be edited".to_owned()),
+        }
+        // The edit belongs to the destination chat's timer, never the source
+        // one, and group mentions are replaced by the new caption's mentions
+        // rather than carried over from the original message.
+        let (jids, mention_all) = participant_mentions(mentions);
+        let mut context = context_of(&message).cloned().unwrap_or_default();
+        context.expiration = None;
+        context.ephemeral_setting_timestamp = None;
+        context.ephemeral_shared_secret = None;
+        context.disappearing_mode = MessageField::none();
+        context.group_mentions.clear();
+        context.group_subject = None;
+        context.parent_group_jid = None;
+        context.mentioned_jid = jids;
+        context.non_jid_mentions = if mention_all {
+            Some(crate::mentions::with_flag(context.non_jid_mentions))
+        } else {
+            crate::mentions::without_flag(context.non_jid_mentions)
+        };
+        if !message.set_context_info(context) {
+            return Err("Could not read the message to edit".to_owned());
+        }
+        Ok(message)
     }
 
     /// Applies an accepted edit unless a newer one was applied already or the
@@ -13995,9 +14082,15 @@ impl Worker {
     ) {
         let edits = self.edits.get_mut(&(chat.clone(), id.clone()));
         match (accepted, edits) {
-            (Ok((content, mentions)), Some(edits)) if generation > edits.applied => {
+            (Ok((mut content, mentions)), Some(edits)) if generation > edits.applied => {
                 edits.applied = generation;
                 let old = self.archive.message(&chat, &id).ok().flatten();
+                // An attachment may have downloaded while the edit waited for
+                // WhatsApp. Keep the row's path and motion clip, not the
+                // prepare-time snapshot's empty ones.
+                if let Some(old) = &old {
+                    content.keep_local_paths(&old.content);
+                }
                 if let Ok(true) = self
                     .archive
                     .set_edited_content(&chat, &id, &content, &mentions)
@@ -17793,6 +17886,7 @@ fn clear_boundary(read: crate::archive::Result<Vec<Message>>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::MediaState;
     use std::io::Cursor;
 
     pub(crate) use receipt_tests::worker;
@@ -21795,6 +21889,240 @@ mod tests {
         }
     }
 
+    /// A media edit rebuilds the archived photo with a new caption and the
+    /// new mentions, keeping its keys, direct path, thumbnail, dimensions and
+    /// quote. The local copy keeps the downloaded file.
+    #[test]
+    fn media_edits_keep_their_media_and_replace_the_caption_and_mentions() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let chat = "123@g.us".to_owned();
+        let member = "12025550123@s.whatsapp.net".to_owned();
+        let old_member = "12025550124@s.whatsapp.net".to_owned();
+        worker.archive.ensure_chat(&chat, "Group").unwrap();
+        worker
+            .archive
+            .set_group_info(&chat, None, &[member.clone(), old_member.clone()], false)
+            .unwrap();
+
+        let mut quote = wa::ContextInfo::default();
+        quote.stanza_id = Some("quoted-message".into());
+        quote.participant = Some(old_member.clone());
+        quote.mentioned_jid = vec![old_member.clone()];
+        quote.non_jid_mentions = Some(crate::mentions::ALL_FLAG);
+        let mut image = wa::message::ImageMessage::default();
+        image.caption = Some("Old caption".into());
+        image.mimetype = Some("image/jpeg".into());
+        image.file_sha256 = Some(vec![1, 2, 3]);
+        image.media_key = Some(vec![4, 5, 6]);
+        image.direct_path = Some("/v/t62.7118-24/fixture".into());
+        image.jpeg_thumbnail = Some(vec![7, 8]);
+        image.width = Some(640);
+        image.height = Some(480);
+        image.context_info = MessageField::some(quote);
+        let mut raw = wa::Message::default();
+        raw.image_message = MessageField::some(image);
+
+        let mut original = receipt_tests::own_message("media-edit-target", 1);
+        original.chat = chat.clone();
+        original.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 3,
+                width: Some(640),
+                height: Some(480),
+                album: None,
+                path: Some("/fixture/photo.jpg".into()),
+                state: MediaState::Idle,
+            },
+            motion: None,
+        };
+        original.mentions =
+            worker.mentions_of(&[old_member.clone(), crate::mentions::ALL_ID.into()]);
+        worker
+            .archive
+            .insert_message(&original, Some(&raw.encode_to_vec()))
+            .unwrap();
+
+        let (message, content, mentions) = worker
+            .prepare_text_edit(
+                &chat,
+                &original.id,
+                "New caption @all @12025550123".into(),
+                vec![member.clone()],
+            )
+            .unwrap();
+
+        let edited = message.image_message.as_option().expect("a photo edit");
+        assert_eq!(
+            edited.caption.as_deref(),
+            Some("New caption @all @12025550123")
+        );
+        assert_eq!(edited.mimetype.as_deref(), Some("image/jpeg"));
+        assert_eq!(edited.file_sha256.as_deref(), Some(&[1, 2, 3][..]));
+        assert_eq!(edited.media_key.as_deref(), Some(&[4, 5, 6][..]));
+        assert_eq!(
+            edited.direct_path.as_deref(),
+            Some("/v/t62.7118-24/fixture")
+        );
+        assert_eq!(edited.jpeg_thumbnail.as_deref(), Some(&[7, 8][..]));
+        assert_eq!(edited.width, Some(640));
+        assert_eq!(edited.height, Some(480));
+        assert!(message.video_message.as_option().is_none());
+        assert!(message.document_message.as_option().is_none());
+        let context = edited.context_info.as_option().expect("quote context");
+        assert_eq!(context.stanza_id.as_deref(), Some("quoted-message"));
+        assert_eq!(context.participant.as_deref(), Some(old_member.as_str()));
+        assert_eq!(context.mentioned_jid, vec![member.clone()]);
+        assert_eq!(
+            context.non_jid_mentions, None,
+            "an everyone mention already there does not notify again"
+        );
+        assert_eq!(
+            mentions,
+            worker.mentions_of(&[member.clone(), crate::mentions::ALL_ID.into()])
+        );
+        match content {
+            Content::Image { caption, media, .. } => {
+                assert_eq!(caption.as_deref(), Some("New caption @all @12025550123"));
+                assert_eq!(
+                    media.path.as_deref(),
+                    Some(std::path::Path::new("/fixture/photo.jpg"))
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// A media edit with a caption that mentions nobody clears the old
+    /// mentions and the everyone bit from the outgoing context.
+    #[test]
+    fn a_media_edit_without_mentions_removes_the_old_ones() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let chat = "123@g.us".to_owned();
+        let member = "12025550123@s.whatsapp.net".to_owned();
+        worker.archive.ensure_chat(&chat, "Group").unwrap();
+        worker
+            .archive
+            .set_group_info(&chat, None, std::slice::from_ref(&member), false)
+            .unwrap();
+
+        let mut quote = wa::ContextInfo::default();
+        quote.mentioned_jid = vec![member.clone()];
+        quote.non_jid_mentions = Some(crate::mentions::ALL_FLAG);
+        quote.expiration = Some(600);
+        quote.ephemeral_setting_timestamp = Some(1_700_000_000);
+        quote.ephemeral_shared_secret = Some(vec![1, 2, 3]);
+        quote.disappearing_mode = MessageField::some(wa::DisappearingMode::default());
+        quote.group_mentions = vec![{
+            let mut mention = wa::GroupMention::default();
+            mention.group_jid = Some("old-group@g.us".into());
+            mention.group_subject = Some("Old group".into());
+            mention
+        }];
+        quote.group_subject = Some("Old subject".into());
+        quote.parent_group_jid = Some("parent@g.us".into());
+        let mut video = wa::message::VideoMessage::default();
+        video.caption = Some("Old @12025550123".into());
+        video.mimetype = Some("video/mp4".into());
+        video.media_key = Some(vec![9, 9]);
+        video.context_info = MessageField::some(quote);
+        let mut raw = wa::Message::default();
+        raw.video_message = MessageField::some(video);
+        let mut metadata = wa::MessageContextInfo::default();
+        metadata.message_secret = Some(vec![9; 32]);
+        metadata.device_list_metadata = MessageField::some(wa::DeviceListMetadata::default());
+        metadata.device_list_metadata_version = Some(1);
+        raw.message_context_info = MessageField::some(metadata);
+
+        let mut original = receipt_tests::own_message("media-edit-cleared", 1);
+        original.chat = chat.clone();
+        original.content = Content::Video {
+            caption: Some("Old @12025550123".into()),
+            media: Media {
+                mime: "video/mp4".into(),
+                size: 3,
+                width: Some(1280),
+                height: Some(720),
+                album: None,
+                path: Some("/fixture/clip.mp4".into()),
+                state: MediaState::Idle,
+            },
+            seconds: Some(3),
+            gif: false,
+            note: false,
+        };
+        original.mentions = worker.mentions_of(&[member.clone(), crate::mentions::ALL_ID.into()]);
+        worker
+            .archive
+            .insert_message(&original, Some(&raw.encode_to_vec()))
+            .unwrap();
+
+        let (message, content, mentions) = worker
+            .prepare_text_edit(&chat, &original.id, "New caption".into(), vec![])
+            .unwrap();
+        assert!(message.message_context_info.is_unset());
+        let edited = message.video_message.as_option().expect("a video edit");
+        assert_eq!(edited.caption.as_deref(), Some("New caption"));
+        assert_eq!(edited.mimetype.as_deref(), Some("video/mp4"));
+        assert_eq!(edited.media_key.as_deref(), Some(&[9, 9][..]));
+        let context = edited.context_info.as_option().expect("context");
+        assert!(context.mentioned_jid.is_empty());
+        assert_eq!(context.non_jid_mentions, None);
+        assert!(context.group_mentions.is_empty());
+        assert_eq!(context.group_subject, None);
+        assert_eq!(context.parent_group_jid, None);
+        assert_eq!(context.expiration, None);
+        assert_eq!(context.ephemeral_setting_timestamp, None);
+        assert_eq!(context.ephemeral_shared_secret, None);
+        assert!(context.disappearing_mode.is_unset());
+        assert!(mentions.is_empty());
+        match content {
+            Content::Video {
+                caption,
+                media,
+                gif,
+                note,
+                ..
+            } => {
+                assert_eq!(caption.as_deref(), Some("New caption"));
+                assert_eq!(
+                    media.path.as_deref(),
+                    Some(std::path::Path::new("/fixture/clip.mp4"))
+                );
+                assert!(!gif);
+                assert!(!note);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// A media edit whose raw protobuf is gone fails before anything is sent.
+    #[test]
+    fn a_media_edit_without_its_raw_message_fails() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let mut original = receipt_tests::own_message("media-edit-missing-raw", 1);
+        original.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 1,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+            motion: None,
+        };
+        worker.archive.insert_message(&original, None).unwrap();
+        assert!(
+            worker
+                .prepare_text_edit(&original.chat, &original.id, "New caption".into(), vec![])
+                .is_err()
+        );
+    }
+
     /// A refused edit leaves the archive alone and puts the original back in
     /// the bubble; a late answer to an older edit cannot replace a newer one,
     /// and an edit from the phone wins over one still on its way from here.
@@ -21849,6 +22177,203 @@ mod tests {
             Content::text("Newest"),
             "the phone's edit since stays"
         );
+    }
+
+    /// Once WhatsApp accepts a caption edit, the archive takes the new
+    /// caption and mentions, keeping the downloaded file and the rest of the
+    /// attachment. A document keeps its file name and page count too.
+    #[test]
+    fn a_settled_caption_edit_keeps_its_media_in_the_archive() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let chat = receipt_tests::PEER.to_owned();
+        let media = |mime: &str, path: &str| Media {
+            mime: mime.into(),
+            size: 3,
+            width: Some(640),
+            height: Some(480),
+            album: None,
+            path: Some(path.into()),
+            state: MediaState::Idle,
+        };
+
+        let mut image = wa::message::ImageMessage::default();
+        image.caption = Some("Old caption".into());
+        image.mimetype = Some("image/jpeg".into());
+        image.media_key = Some(vec![1, 2, 3]);
+        let mut photo_raw = wa::Message::default();
+        photo_raw.image_message = MessageField::some(image);
+        let mut photo = receipt_tests::own_message("settled-photo", 1);
+        photo.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: media("image/jpeg", "/fixture/photo.jpg"),
+            motion: None,
+        };
+        worker
+            .archive
+            .insert_message(&photo, Some(&photo_raw.encode_to_vec()))
+            .unwrap();
+
+        let (_, content, mentions) = worker
+            .prepare_text_edit(&chat, &photo.id, "New caption".into(), vec![chat.clone()])
+            .unwrap();
+        let generation = worker.begin_edit(&chat, &photo.id);
+        worker.edit_settled(
+            chat.clone(),
+            photo.id.clone(),
+            generation,
+            Ok((content, mentions)),
+        );
+        let stored = worker.archive.message(&chat, &photo.id).unwrap().unwrap();
+        assert!(stored.edited);
+        assert_eq!(
+            stored.mentions,
+            worker.mentions_of(std::slice::from_ref(&chat))
+        );
+        match stored.content {
+            Content::Image { caption, media, .. } => {
+                assert_eq!(caption.as_deref(), Some("New caption"));
+                assert_eq!(media.mime, "image/jpeg");
+                assert_eq!(
+                    media.path.as_deref(),
+                    Some(std::path::Path::new("/fixture/photo.jpg"))
+                );
+                assert_eq!((media.width, media.height), (Some(640), Some(480)));
+            }
+            other => panic!("the photo became {other:?}"),
+        }
+
+        let mut document = wa::message::DocumentMessage::default();
+        document.caption = Some("Old pages".into());
+        document.file_name = Some("fixture.pdf".into());
+        document.page_count = Some(4);
+        document.media_key = Some(vec![4, 5, 6]);
+        document.direct_path = Some("/v/document/fixture".into());
+        let mut document_raw = wa::Message::default();
+        document_raw.document_message = MessageField::some(document);
+        let mut file = receipt_tests::own_message("settled-document", 2);
+        file.content = Content::Document {
+            media: media("application/pdf", "/fixture/report.pdf"),
+            file_name: "fixture.pdf".into(),
+            caption: Some("Old pages".into()),
+            pages: Some(4),
+        };
+        worker
+            .archive
+            .insert_message(&file, Some(&document_raw.encode_to_vec()))
+            .unwrap();
+
+        let (message, content, mentions) = worker
+            .prepare_text_edit(&chat, &file.id, "New pages".into(), Vec::new())
+            .unwrap();
+        let prepared = message
+            .document_message
+            .as_option()
+            .expect("prepared document");
+        assert_eq!(prepared.file_name.as_deref(), Some("fixture.pdf"));
+        assert_eq!(prepared.page_count, Some(4));
+        assert_eq!(prepared.media_key.as_deref(), Some(&[4, 5, 6][..]));
+        assert_eq!(prepared.direct_path.as_deref(), Some("/v/document/fixture"));
+        let generation = worker.begin_edit(&chat, &file.id);
+        worker.edit_settled(
+            chat.clone(),
+            file.id.clone(),
+            generation,
+            Ok((content, mentions)),
+        );
+        let stored = worker.archive.message(&chat, &file.id).unwrap().unwrap();
+        assert!(stored.edited);
+        assert!(stored.mentions.is_empty(), "the old caption's mentions go");
+        match stored.content {
+            Content::Document {
+                caption,
+                media,
+                file_name,
+                pages,
+            } => {
+                assert_eq!(caption.as_deref(), Some("New pages"));
+                assert_eq!(file_name, "fixture.pdf");
+                assert_eq!(pages, Some(4));
+                assert_eq!(
+                    media.path.as_deref(),
+                    Some(std::path::Path::new("/fixture/report.pdf"))
+                );
+            }
+            other => panic!("the document became {other:?}"),
+        }
+    }
+
+    /// A download that finishes while an edit waits for WhatsApp keeps its
+    /// archived path: settling reads the row again instead of writing the
+    /// prepare-time snapshot over it.
+    #[test]
+    fn a_settled_caption_edit_keeps_a_download_that_finished_meanwhile() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let chat = receipt_tests::PEER.to_owned();
+        let mut image = wa::message::ImageMessage::default();
+        image.caption = Some("Old caption".into());
+        image.mimetype = Some("image/jpeg".into());
+        image.media_key = Some(vec![1, 2, 3]);
+        let mut raw = wa::Message::default();
+        raw.image_message = MessageField::some(image);
+
+        let mut original = receipt_tests::own_message("caption-download", 1);
+        original.chat = chat.clone();
+        original.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 3,
+                width: Some(640),
+                height: Some(480),
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+            motion: None,
+        };
+        worker
+            .archive
+            .insert_message(&original, Some(&raw.encode_to_vec()))
+            .unwrap();
+
+        // The edit is prepared before the attachment downloads.
+        let (_, content, mentions) = worker
+            .prepare_text_edit(&chat, &original.id, "New caption".into(), Vec::new())
+            .unwrap();
+        assert!(matches!(
+            &content,
+            Content::Image { media, .. } if media.path.is_none()
+        ));
+
+        // The download finishes while the edit waits for WhatsApp.
+        let path = std::path::Path::new("/fixture/photo.jpg");
+        worker
+            .archive
+            .set_media_path(&chat, &original.id, path)
+            .unwrap()
+            .expect("the archived photo");
+
+        let generation = worker.begin_edit(&chat, &original.id);
+        worker.edit_settled(
+            chat.clone(),
+            original.id.clone(),
+            generation,
+            Ok((content, mentions)),
+        );
+
+        let stored = worker
+            .archive
+            .message(&chat, &original.id)
+            .unwrap()
+            .unwrap();
+        assert!(stored.edited);
+        match stored.content {
+            Content::Image { caption, media, .. } => {
+                assert_eq!(caption.as_deref(), Some("New caption"));
+                assert_eq!(media.path.as_deref(), Some(path));
+            }
+            other => panic!("the photo became {other:?}"),
+        }
     }
 
     #[test]
@@ -24586,6 +25111,262 @@ mod receipt_tests {
                 stickers: Vec::new(),
             },
             false,
+        );
+    }
+
+    /// An edit of our own photo keeps every media field the archive's raw
+    /// protobuf carries, replacing only the caption and mention context.
+    #[test]
+    fn a_photo_edit_rewrites_the_caption_over_the_original_media() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let raw = {
+            let mut image = wa::message::ImageMessage::default();
+            image.caption = Some("Old caption".into());
+            image.mimetype = Some("image/jpeg".into());
+            image.media_key = Some(vec![1, 2, 3]);
+            image.direct_path = Some("/v/t62.7118-24/fixture".into());
+            image.jpeg_thumbnail = Some(vec![4, 5]);
+            image.width = Some(640);
+            image.height = Some(480);
+            let mut message = wa::Message::default();
+            message.image_message = MessageField::some(image);
+            message
+        };
+        let chat = PEER.to_owned();
+        file_history_entries_for(
+            &mut worker,
+            PEER,
+            vec![history_entry(
+                PEER,
+                "photo-edit",
+                true,
+                None,
+                raw,
+                Vec::new(),
+                None,
+            )],
+        );
+        let (message, content, mentions) = worker
+            .prepare_text_edit(&chat, "photo-edit", "New caption".into(), vec![PEER.into()])
+            .unwrap();
+        let edited = message.image_message.as_option().expect("a photo edit");
+        assert_eq!(edited.caption.as_deref(), Some("New caption"));
+        assert_eq!(edited.mimetype.as_deref(), Some("image/jpeg"));
+        assert_eq!(edited.media_key.as_deref(), Some(&[1, 2, 3][..]));
+        assert_eq!(
+            edited.direct_path.as_deref(),
+            Some("/v/t62.7118-24/fixture")
+        );
+        assert_eq!(edited.jpeg_thumbnail.as_deref(), Some(&[4, 5][..]));
+        assert_eq!((edited.width, edited.height), (Some(640), Some(480)));
+        let context = edited.context_info.as_option().expect("mention context");
+        assert_eq!(context.mentioned_jid, vec![PEER.to_owned()]);
+        assert_eq!(context.non_jid_mentions, None);
+        assert_eq!(mentions.len(), 1);
+        match content {
+            Content::Image { caption, media, .. } => {
+                assert_eq!(caption.as_deref(), Some("New caption"));
+                assert_eq!(media.mime, "image/jpeg");
+                assert_eq!((media.width, media.height), (Some(640), Some(480)));
+            }
+            other => panic!("the photo became {other:?}"),
+        }
+    }
+
+    /// A caption edit that newly mentions everyone notifies the group: the
+    /// worker adds the mention itself, and the archived rows record it.
+    #[test]
+    fn a_media_caption_edit_that_adds_everyone_notifies_the_group() {
+        use crate::model::{Media, MediaState};
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let chat = "123-456@g.us".to_owned();
+        let member = "12025550123@s.whatsapp.net".to_owned();
+        worker.archive.ensure_chat(&chat, "Group").unwrap();
+        worker
+            .archive
+            .set_group_info(&chat, None, std::slice::from_ref(&member), false)
+            .unwrap();
+        let raw = {
+            let mut image = wa::message::ImageMessage::default();
+            image.caption = Some("Old caption".into());
+            image.mimetype = Some("image/jpeg".into());
+            image.media_key = Some(vec![1, 2, 3]);
+            let mut message = wa::Message::default();
+            message.image_message = MessageField::some(image);
+            message
+        };
+        let mut original = own_message("photo-all-edit", 1);
+        original.chat = chat.clone();
+        original.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 3,
+                width: Some(640),
+                height: Some(480),
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+            motion: None,
+        };
+        worker
+            .archive
+            .insert_message(&original, Some(&raw.encode_to_vec()))
+            .unwrap();
+        assert!(
+            worker
+                .archive
+                .message(&chat, &original.id)
+                .unwrap()
+                .unwrap()
+                .mentions
+                .is_empty(),
+            "the original mentioned nobody"
+        );
+
+        let (message, _content, mentions) = worker
+            .prepare_text_edit(&chat, &original.id, "New caption @all".into(), Vec::new())
+            .unwrap();
+
+        let edited = message.image_message.as_option().expect("a photo edit");
+        assert_eq!(edited.caption.as_deref(), Some("New caption @all"));
+        let context = edited.context_info.as_option().expect("mention context");
+        assert!(
+            crate::mentions::flagged(context.non_jid_mentions),
+            "the edit must notify everyone it newly mentions"
+        );
+        assert!(context.mentioned_jid.is_empty());
+        assert_eq!(
+            mentions,
+            vec![crate::mentions::everyone_ref()],
+            "the archive records the everyone mention"
+        );
+    }
+
+    /// A document caption edit keeps the file's name, page count, keys and
+    /// MIME type, on the wire and in the archived content.
+    #[test]
+    fn a_document_caption_edit_keeps_the_document_and_replaces_the_caption() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let chat = PEER.to_owned();
+        let raw = {
+            let mut document = wa::message::DocumentMessage::default();
+            document.caption = Some("Old pages".into());
+            document.file_name = Some("fixture.pdf".into());
+            document.page_count = Some(4);
+            document.media_key = Some(vec![4, 5, 6]);
+            document.mimetype = Some("application/pdf".into());
+            document.file_length = Some(3);
+            let mut message = wa::Message::default();
+            message.document_message = MessageField::some(document);
+            message
+        };
+        file_history_entries_for(
+            &mut worker,
+            PEER,
+            vec![history_entry(
+                PEER,
+                "document-edit",
+                true,
+                None,
+                raw,
+                Vec::new(),
+                None,
+            )],
+        );
+
+        let (message, content, mentions) = worker
+            .prepare_text_edit(&chat, "document-edit", "New pages".into(), Vec::new())
+            .unwrap();
+
+        let edited = message
+            .document_message
+            .as_option()
+            .expect("a document edit");
+        assert_eq!(edited.caption.as_deref(), Some("New pages"));
+        assert_eq!(edited.file_name.as_deref(), Some("fixture.pdf"));
+        assert_eq!(edited.page_count, Some(4));
+        assert_eq!(edited.media_key.as_deref(), Some(&[4, 5, 6][..]));
+        assert_eq!(edited.mimetype.as_deref(), Some("application/pdf"));
+        assert!(message.image_message.as_option().is_none());
+        assert!(message.video_message.as_option().is_none());
+        assert!(mentions.is_empty());
+        match content {
+            Content::Document {
+                caption,
+                file_name,
+                pages,
+                ..
+            } => {
+                assert_eq!(caption.as_deref(), Some("New pages"));
+                assert_eq!(file_name, "fixture.pdf");
+                assert_eq!(pages, Some(4));
+            }
+            other => panic!("the document became {other:?}"),
+        }
+    }
+
+    /// A caption edit in a disappearing chat carries that chat's timer on the
+    /// media message, as `apply_ephemeral` does for every other send.
+    #[test]
+    fn a_media_caption_edit_keeps_the_chats_ephemeral_timer() {
+        use crate::model::{Media, MediaState};
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let chat = "123-456@g.us".to_owned();
+        let expiration = 604_800;
+        worker.archive.ensure_chat(&chat, "Group").unwrap();
+        worker
+            .archive
+            .set_ephemeral(&chat, expiration, 100)
+            .unwrap();
+        let raw = {
+            let mut image = wa::message::ImageMessage::default();
+            image.caption = Some("Old caption".into());
+            image.mimetype = Some("image/jpeg".into());
+            image.media_key = Some(vec![1, 2, 3]);
+            let mut message = wa::Message::default();
+            message.image_message = MessageField::some(image);
+            message
+        };
+        let mut original = own_message("ephemeral-edit", 1);
+        original.chat = chat.clone();
+        original.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 3,
+                width: Some(640),
+                height: Some(480),
+                album: None,
+                path: None,
+                state: MediaState::Idle,
+            },
+            motion: None,
+        };
+        worker
+            .archive
+            .insert_message(&original, Some(&raw.encode_to_vec()))
+            .unwrap();
+
+        let (message, _content, _mentions) = worker
+            .prepare_text_edit(&chat, &original.id, "New caption".into(), Vec::new())
+            .unwrap();
+
+        assert_eq!(
+            message.get_ephemeral_expiration(),
+            Some(expiration),
+            "the edit belongs to the chat's timer"
+        );
+        let edited = message.image_message.as_option().expect("a photo edit");
+        assert_eq!(edited.caption.as_deref(), Some("New caption"));
+        assert_eq!(
+            edited
+                .context_info
+                .as_option()
+                .and_then(|context| context.expiration),
+            Some(expiration),
+            "the media itself carries the timer"
         );
     }
 

@@ -4639,7 +4639,7 @@ impl App {
     /// Whether an outgoing message is still editable.
     pub fn can_edit(&self, message: &Message) -> bool {
         message.from_me
-            && matches!(message.content, Content::Text { .. })
+            && message.content.editable()
             && crate::util::now() - message.timestamp <= EDIT_WINDOW.as_secs() as i64
     }
 
@@ -7920,9 +7920,9 @@ impl App {
         }
     }
 
-    /// The most recent own text message in the open chat, for Arrow-Up
-    /// editing. Non-text and revoked messages cannot be edited and are
-    /// skipped.
+    /// The most recent own editable message in the open chat, for Arrow-Up
+    /// editing. Messages with nothing to edit, such as captionless media and
+    /// revoked messages, are skipped.
     pub(crate) fn previous_own_editable(&self) -> Option<String> {
         let conversation = self.conversations.get(self.open_chat.as_deref()?)?;
         conversation
@@ -8180,6 +8180,33 @@ impl App {
         self.follow_outgoing();
     }
 
+    /// Whether the composer is editing a media caption, which may be cleared.
+    pub fn editing_caption(&self) -> bool {
+        self.open_chat
+            .as_deref()
+            .is_some_and(|chat| self.editing_caption_in(chat))
+    }
+
+    /// Whether `chat` holds the message being edited and it is a captioned
+    /// photo, video or document, whose caption can be cleared.
+    fn editing_caption_in(&self, chat: &str) -> bool {
+        let Some(id) = self.editing.as_deref() else {
+            return false;
+        };
+        self.conversations
+            .get(chat)
+            .and_then(|conversation| conversation.message(id))
+            .is_some_and(|message| {
+                message.content.editable()
+                    && matches!(
+                        message.content,
+                        Content::Image { .. }
+                            | Content::Video { note: false, .. }
+                            | Content::Document { .. }
+                    )
+            })
+    }
+
     /// Dispatches composed text with its explicit quote target and restores it on refusal.
     fn send_text(
         &mut self,
@@ -8188,7 +8215,7 @@ impl App {
         quoting: Option<crate::model::ReplyTarget>,
     ) {
         let text = text.trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() && !self.editing_caption_in(&chat) {
             return;
         }
         if self.picker == Some(PickerTab::Emoji) {
@@ -8214,7 +8241,7 @@ impl App {
                 .get_mut(&chat)
                 .and_then(|conversation| conversation.message_mut(&id))
             {
-                message.content = Content::text(text.clone());
+                message.content.set_edited_text(text.clone());
                 message.edited = true;
                 message.mentions = mention_refs(&mentions);
                 if mention_everyone {
@@ -10078,24 +10105,25 @@ impl App {
             }
             Action::Edit(id) => {
                 let open = self.open_chat.clone();
-                let text =
-                    open.as_deref()
-                        .and_then(|chat| self.conversations.get(chat))
-                        .and_then(|conversation| conversation.message(&id))
-                        .and_then(|message| match &message.content {
-                            Content::Text { text, .. } => Some(text.clone()),
-                            _ => None,
-                        })
-                        .or_else(|| {
-                            let chat = open.as_deref()?;
-                            let entry = self.starred.iter().find(|entry| {
-                                entry.message.chat == chat && entry.message.id == id
-                            })?;
-                            match &entry.message.content {
-                                Content::Text { text, .. } => Some(text.clone()),
-                                _ => None,
-                            }
-                        });
+                let message = open
+                    .as_deref()
+                    .and_then(|chat| self.conversations.get(chat))
+                    .and_then(|conversation| conversation.message(&id))
+                    .or_else(|| {
+                        let chat = open.as_deref()?;
+                        self.starred
+                            .iter()
+                            .find(|entry| entry.message.chat == chat && entry.message.id == id)
+                            .map(|entry| &entry.message)
+                    })
+                    .cloned();
+                let can_send = open
+                    .as_deref()
+                    .and_then(|chat| self.chat(chat))
+                    .is_some_and(Chat::can_send);
+                let text = message
+                    .filter(|message| can_send && self.can_edit(message))
+                    .and_then(|message| message.content.editable_text().map(str::to_owned));
                 if let Some(text) = text {
                     self.editing = Some(id);
                     self.composer_tools_open = false;
@@ -20218,6 +20246,250 @@ mod tests {
         assert!(
             app.composer.is_empty(),
             "draft undo cannot restore either edited message"
+        );
+    }
+
+    /// Editing a captioned photo loads its caption and sends the new one as
+    /// an edit; the bubble keeps its media while WhatsApp settles it.
+    #[test]
+    fn a_caption_edit_stays_a_photo_and_sends_the_new_caption() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "source@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Source".into()));
+        let media = || Media {
+            mime: "image/jpeg".into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: Some("/fixture/photo.jpg".into()),
+            state: MediaState::Idle,
+        };
+        let mut photo = message(chat, "photo", crate::util::now());
+        photo.from_me = true;
+        photo.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: media(),
+            motion: None,
+        };
+        let mut uncaptioned = message(chat, "uncaptioned", crate::util::now());
+        uncaptioned.from_me = true;
+        uncaptioned.content = Content::Image {
+            caption: None,
+            media: media(),
+            motion: None,
+        };
+        assert!(app.can_edit(&photo));
+        assert!(
+            !app.can_edit(&uncaptioned),
+            "a photo with no caption has nothing to edit"
+        );
+        app.conversations.insert(
+            chat.into(),
+            Conversation {
+                messages: vec![photo, uncaptioned],
+                requested: true,
+                ..Default::default()
+            },
+        );
+        app.open_chat(chat.into());
+
+        app.apply(Action::Edit("uncaptioned".into()), &ctx);
+        assert_eq!(app.editing, None);
+        assert!(app.composer.is_empty());
+
+        app.apply(Action::Edit("photo".into()), &ctx);
+        assert_eq!(app.composer, "Old caption");
+        assert_eq!(app.editing.as_deref(), Some("photo"));
+
+        app.apply(
+            Action::SendText {
+                chat: chat.into(),
+                text: "New caption".into(),
+                quoting: None,
+            },
+            &ctx,
+        );
+        let stored = app
+            .conversations
+            .get(chat)
+            .and_then(|conversation| conversation.message("photo"))
+            .expect("the edited photo");
+        assert!(stored.edited);
+        match &stored.content {
+            Content::Image { caption, media, .. } => {
+                assert_eq!(caption.as_deref(), Some("New caption"));
+                assert_eq!(
+                    media.path.as_deref(),
+                    Some(std::path::Path::new("/fixture/photo.jpg"))
+                );
+            }
+            other => panic!("the photo became {other:?}"),
+        }
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::EditText { text, .. } if text == "New caption"
+            )),
+            "an edit is sent: {sent:?}"
+        );
+        app.chat_mut(chat).unwrap().read_only = true;
+        app.apply(Action::Edit("photo".into()), &ctx);
+        assert_eq!(app.editing, None, "a read-only chat cannot start an edit");
+    }
+
+    /// A media caption can be cleared to remove it, while an empty text edit
+    /// sends nothing and leaves the edit active.
+    #[test]
+    fn clearing_a_caption_sends_an_empty_edit_but_an_empty_text_edit_does_not() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "source@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Source".into()));
+        let media = || Media {
+            mime: "image/jpeg".into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: Some("/fixture/photo.jpg".into()),
+            state: MediaState::Idle,
+        };
+        let mut photo = message(chat, "photo", crate::util::now());
+        photo.from_me = true;
+        photo.content = Content::Image {
+            caption: Some("Old caption".into()),
+            media: media(),
+            motion: None,
+        };
+        let mut text = message(chat, "text", crate::util::now());
+        text.from_me = true;
+        text.content = Content::text("Old text");
+        app.conversations.insert(
+            chat.into(),
+            Conversation {
+                messages: vec![photo, text],
+                requested: true,
+                ..Default::default()
+            },
+        );
+        app.open_chat(chat.into());
+
+        app.apply(Action::Edit("photo".into()), &ctx);
+        assert!(app.editing_caption());
+        assert_eq!(app.composer, "Old caption");
+        app.composer.clear();
+        app.apply(
+            Action::SendText {
+                chat: chat.into(),
+                text: String::new(),
+                quoting: None,
+            },
+            &ctx,
+        );
+        let stored = app
+            .conversations
+            .get(chat)
+            .and_then(|conversation| conversation.message("photo"))
+            .expect("the edited photo");
+        assert!(stored.edited);
+        match &stored.content {
+            Content::Image { caption, media, .. } => {
+                assert_eq!(caption.as_deref(), None, "the caption was cleared");
+                assert_eq!(
+                    media.path.as_deref(),
+                    Some(std::path::Path::new("/fixture/photo.jpg"))
+                );
+            }
+            other => panic!("the photo became {other:?}"),
+        }
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(
+                |command| matches!(command, Command::EditText { text, .. } if text.is_empty())
+            ),
+            "an empty caption edit is sent: {sent:?}"
+        );
+
+        app.apply(Action::Edit("text".into()), &ctx);
+        assert!(!app.editing_caption());
+        assert_eq!(app.composer, "Old text");
+        app.composer.clear();
+        app.apply(
+            Action::SendText {
+                chat: chat.into(),
+                text: String::new(),
+                quoting: None,
+            },
+            &ctx,
+        );
+        assert_eq!(
+            app.editing.as_deref(),
+            Some("text"),
+            "an empty text edit stays open"
+        );
+        let stored = app
+            .conversations
+            .get(chat)
+            .and_then(|conversation| conversation.message("text"))
+            .expect("the text message");
+        assert!(!stored.edited);
+        assert_eq!(stored.content, Content::text("Old text"));
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::EditText { .. })),
+            "an empty text edit sends nothing: {sent:?}"
+        );
+    }
+
+    /// A media caption follows the same 15-minute window as a text body: the
+    /// last second before it closes still edits, and a second after it does
+    /// not.
+    #[test]
+    fn a_caption_is_editable_only_inside_the_edit_window() {
+        let app = app();
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            // 14:00 UTC on Wednesday 11 March 2026.
+            now: 1_773_237_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let chat = "source@s.whatsapp.net";
+        let window = EDIT_WINDOW.as_secs() as i64;
+        let photo = |age: i64| {
+            let mut photo = message(chat, "photo", crate::util::now() - age);
+            photo.from_me = true;
+            photo.content = Content::Image {
+                caption: Some("Caption".into()),
+                media: Media {
+                    mime: "image/jpeg".into(),
+                    size: 1,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: Some("/fixture/photo.jpg".into()),
+                    state: MediaState::Idle,
+                },
+                motion: None,
+            };
+            photo
+        };
+        assert!(
+            app.can_edit(&photo(window)),
+            "the closing second of the window still edits"
+        );
+        assert!(app.can_edit(&photo(window - 1)));
+        assert!(
+            !app.can_edit(&photo(window + 1)),
+            "a caption past the window is not editable"
         );
     }
 

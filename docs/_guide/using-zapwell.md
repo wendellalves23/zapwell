@@ -99,8 +99,10 @@ someone reacts to one of your messages, the chat moves to the top of the list.
 emojis and the total count. Hover for a quick list, or click the badge to see
 every person grouped by emoji. Click **You** in that list to remove your
 reaction; use React to add or change it.
-Editing uses the composer. Press Escape to cancel. If WhatsApp refuses an
-edit, the message keeps its earlier text.
+Editing uses the composer for a text message or the caption of a photo, video
+(including GIF), or document. A captionless attachment has nothing to edit,
+and clearing an edited caption removes it. Press Escape to cancel. If WhatsApp
+refuses an edit, the message keeps its earlier text or caption.
 
 **Development builds** also show when your message was delivered and read when
 you click its time or ticks, as on WhatsApp.
@@ -497,7 +499,8 @@ All screenshots use offline demo content.
 Previously unsupported messages are recovered automatically from the local
 archive when their original data is available and they have not been edited.
 Existing cards gain their supported actions too. You do not need to link again.
-Edited messages keep their current text, and downloaded images stay available.
+Edited messages keep their current text or caption, and downloaded images stay
+available.
 
 Embedded videos, documents, and templates containing only
 a reference to server-side text still need another client. A **More content in
