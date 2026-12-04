@@ -104,6 +104,12 @@ else
   fi
 fi
 
+if [[ $(uname -s) == Linux ]]; then
+  step "Release asset scripts" packaging/test-release-assets.sh
+else
+  skipped "Release asset scripts" "Linux only"
+fi
+
 step "Version references" python3 .github/scripts/check-version.py
 step "Dependency sources" python3 .github/scripts/check-dependency-sources.py
 step "No review evidence" python3 .github/scripts/check-review-evidence.py

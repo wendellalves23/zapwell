@@ -52,8 +52,9 @@ CDN when you import a Signal sticker pack. While you write a link in a new text
 message, it also contacts that link's site, and whichever site the page names
 for its picture, to build a [preview](/using-zapwell/#writing). It has no
 telemetry. It also asks
-`api.github.com` once a day whether a newer release exists; you can turn this
-off in Settings. Downloading an update fetches release files from GitHub.
+`api.github.com` when it starts and about once a day whether a newer release
+exists, sending only its version; you can turn this off in Settings.
+Downloading an update fetches release files from GitHub.
 
 Unlinking from Settings tells the phone to forget the device and deletes
 the local archive and caches.

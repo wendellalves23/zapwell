@@ -156,19 +156,22 @@ fi
 
 (
   cd "$output"
+  rm -f checksums.txt checksums.txt.sig
   assets=("$(basename "$tarball")" "$(basename "$deb")" "$(basename "$rpm")" "$(basename "$appimage")")
   if $flatpak; then
     assets+=("$(basename "$flatpak_file")")
   fi
-  sha256sum "${assets[@]}" >checksums.txt
-  sha256sum --check checksums.txt
+  printf '%s\n' "${assets[@]}" >linux-assets.txt
 )
 
 echo
 ls -lh "$output"/*.tar.gz "$output"/*.deb "$output"/*.rpm "$output"/*.AppImage \
-  "$output"/*.flatpak "$output/checksums.txt" 2>/dev/null || true
+  "$output"/*.flatpak "$output/linux-assets.txt" 2>/dev/null || true
 echo
-echo "Publish with:"
+echo "Merge every platform's assets into $output in one flat directory, then"
+echo "sign, verify and publish:"
+echo "  packaging/sign-release-assets.sh $output v$version --assets $output/linux-assets.txt"
+echo "  packaging/verify-release-assets.sh --signed $output v$version --assets $output/linux-assets.txt"
 echo "  gh release create v$version --title \"ZapWell $version\" --notes-file packaging/release-notes/v$version.md \\"
 for asset in "$tarball" "$deb" "$rpm" "$appimage"; do
   echo "    $asset \\"
@@ -176,4 +179,9 @@ done
 if $flatpak; then
   echo "    $flatpak_file \\"
 fi
-echo "    $output/checksums.txt"
+echo "    $output/checksums.txt \\"
+echo "    $output/checksums.txt.sig"
+echo
+echo "For a release with aarch64, macOS and Windows assets, merge them too,"
+echo "remove linux-assets.txt, and pass --all instead of --assets."
+echo "Upload checksums.txt and checksums.txt.sig, never linux-assets.txt."

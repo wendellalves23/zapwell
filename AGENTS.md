@@ -857,10 +857,26 @@ A release is not finished when the tag is pushed. Do these in order:
    ```
 
    It writes the portable tarball, DEB, RPM, AppImage, Flatpak bundle and
-   `checksums.txt` to `dist/`. Build the macOS and Windows assets on their
-   own machines with native-packages when the release includes them.
+   `linux-assets.txt` to `dist/`. Build the macOS and Windows assets on their
+   own machines with native-packages when the release includes them. For the
+   Linux x86_64 release, sign and verify with that list:
+
+   ```sh
+   packaging/sign-release-assets.sh dist vX.Y.Z --assets dist/linux-assets.txt
+   packaging/verify-release-assets.sh --signed dist vX.Y.Z --assets dist/linux-assets.txt
+   ```
+
+   For a release that also includes aarch64, macOS and Windows assets, merge
+   them into the same flat `dist/`, remove `dist/linux-assets.txt`, and use
+   `--all` instead of `--assets`.
+   Signing regenerates `checksums.txt`, removes any stale `checksums.txt.sig`,
+   checks the offline private key, and signs the exact checksum bytes. It signs
+   the final merged manifest, never a Linux-only intermediate. The asset list
+   is an input: it is not listed in `checksums.txt` and must not be uploaded.
+   Do not edit `checksums.txt` after signing.
 3. Tag `vX.Y.Z` and push the tag.
-4. Publish the release by hand, passing the notes file and the Linux assets:
+4. Publish the release by hand, passing the notes file, every platform's
+   assets, and both signed checksum files:
 
    ```sh
    gh release create vX.Y.Z --title "ZapWell X.Y.Z" \
@@ -868,13 +884,14 @@ A release is not finished when the tag is pushed. Do these in order:
      dist/zapwell-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz \
      dist/zapwell_X.Y.Z_amd64.deb dist/zapwell-X.Y.Z-1.x86_64.rpm \
      dist/zapwell-X.Y.Z-x86_64.AppImage dist/zapwell-vX.Y.Z-x86_64.flatpak \
-     dist/checksums.txt
+     dist/checksums.txt dist/checksums.txt.sig
    ```
 
    Add the macOS and Windows assets built on their own machines to the same
    command when the release includes them. These local releases carry no
    GitHub artifact attestations, and no hosted runner builds, signs or
-   publishes anything; `checksums.txt` is the verification.
+   publishes anything; `checksums.txt` and `checksums.txt.sig` are the
+   verification.
 5. Upload the screenshots to the release as assets with the names the notes
    link, then open the published release and check the text, every image,
    and every download link. Never leave generated placeholder notes.

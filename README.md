@@ -32,10 +32,13 @@ idle RAM, against 1.13 GB for WhatsApp Web.
 > [ZapFast](https://github.com/crmne/zapfast)**, the WhatsApp client by
 > Carmine Paolino. It is renamed and maintained by Wendell Alves, and is not
 > affiliated with or endorsed by ZapFast, WhatsApp LLC or Meta. The original
-> project is MIT licensed; see [LICENSE](LICENSE). The in-app updater is off
-> by default, because this project's releases are not signed with ZapFast's
-> publisher key. Documentation lives at `docs.zapwell.systo.com.br`; the pages
-> under `docs/` are the same guide.
+> project is MIT licensed; see [LICENSE](LICENSE). The in-app updater uses
+> ZapWell's own signed releases. The first signed build must be installed by
+> hand; from that build on, update checks and automatic downloads are on by
+> default, and either can be turned off. AppImage, portable, Windows installer,
+> and the macOS app in Applications self-update; DEB, RPM and Flatpak installs
+> are handled by their package manager. Documentation lives at
+> `docs.zapwell.systo.com.br`; the pages under `docs/` are the same guide.
 
 The interface is available in English, Chinese (Simplified and Traditional),
 Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese
@@ -66,14 +69,16 @@ https://github.com/user-attachments/assets/a70bc969-b686-43a4-b1ca-3516138c7a66
 | **Several numbers** | Link more than one WhatsApp number and switch between them in one window. |
 | **Desktop controls** | Use keyboard shortcuts, select and copy text across messages, and stay linked in the tray with notifications. The tray menu shows each unread chat's picture and a short last-message preview. |
 | **Themes** | Choose light, dark, system appearance, or custom colours. On Omarchy, follow your desktop theme. |
+| **Updates** | Check for signed releases at startup and about once a day, download them in the background, and restart when you choose. AppImages, portable copies, the Windows installer, and the macOS app in Applications self-update; DEB, RPM and Flatpak installs use their manager. |
 | **Privacy** | Hide locked chats behind a code, or the whole window behind an app lock. Nothing goes to a server of ours. |
 
 ## Install
 
 The repository and its releases are public. Download the newest release from
 the [Releases page](https://github.com/wendellalves23/zapwell/releases/latest),
-or build from source. Each release publishes `checksums.txt`; check the files
-from the directory that holds them:
+or build from source. Each signed release publishes `checksums.txt` and its
+Ed25519 signature, `checksums.txt.sig`; check the files from the directory that
+holds them:
 
 ```sh
 sha256sum --check checksums.txt

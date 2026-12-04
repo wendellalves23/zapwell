@@ -41,11 +41,33 @@ rebuilding. This is separate from the Linux release assets below, which
 Releases are built and published by hand, not by a workflow. For Linux, build
 the binary in Debian 12 so glibc 2.36 is the floor, then run
 `packaging/linux/build-release.sh`; it writes the portable tarball, DEB, RPM,
-AppImage and Flatpak bundle, and `checksums.txt`. Build the Windows and macOS
-packages on their own machines with native-packages. Publish the result with
-`gh release create`. No hosted process publishes packages, recipes or updates
-to a registry. The workflow files stay in the repository as reference; this
-repository has GitHub Actions disabled, so none of them runs.
+AppImage and Flatpak bundle, plus `dist/linux-assets.txt`. Build the Windows and
+macOS packages on their own machines with native-packages. A Linux x86_64
+release signs and verifies with that list:
+
+```sh
+packaging/sign-release-assets.sh dist vX.Y.Z --assets dist/linux-assets.txt
+packaging/verify-release-assets.sh --signed dist vX.Y.Z --assets dist/linux-assets.txt
+```
+
+For a release that also includes aarch64, macOS and Windows assets, merge them
+into the same flat `dist/`, remove `dist/linux-assets.txt`, and use `--all`
+instead of `--assets`:
+
+```sh
+packaging/sign-release-assets.sh dist vX.Y.Z --all
+packaging/verify-release-assets.sh --signed dist vX.Y.Z --all
+```
+
+`sign-release-assets.sh` calls the unsigned verifier first, writes
+`checksums.txt` over the selected assets, and signs its exact bytes into
+`checksums.txt.sig`. It signs the final merged manifest, never a Linux-only
+intermediate. The asset list is an input: it is not listed in `checksums.txt`
+and must not be uploaded. Publish with `gh release create`, uploading
+`checksums.txt` and `checksums.txt.sig` beside every package. Do not edit
+`checksums.txt` after signing. No hosted process publishes packages, recipes or
+updates to a registry. The workflow files stay in the repository as reference;
+this repository has GitHub Actions disabled, so none of them runs.
 
 Review or publish an existing native-packages build with the same installed CLI
 when a future public release needs it:
@@ -157,8 +179,8 @@ fd the portal's `OpenPipeWireRemote` returns, so the Flatpak grants that socket.
 `libpipewire-0.3-dev` (or Fedora's `pipewire-devel`, Arch's `pipewire`) covers
 the headers, and the binary links one `libpipewire-0.3.so.0`.
 
-On the architecture it runs on, the script writes that architecture's names
-and `checksums.txt`:
+On the architecture it runs on, the script writes that architecture's package
+names and a `linux-assets.txt` list:
 
 - `zapwell-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` or
   `zapwell-vX.Y.Z-aarch64-unknown-linux-gnu.tar.gz`;
@@ -194,9 +216,15 @@ packaging/linux/build-packages.sh \
 The tarball name supplies the version and architecture. Prerelease hyphens
 become tildes in DEB and RPM versions, so `v1.2.3-rc.1` sorts before `v1.2.3`.
 `packaging/linux/test-packages.sh` builds a synthetic tarball and checks all
-three formats without compiling. `packaging/verify-release-assets.sh` checks the
-expected asset names and writes `checksums.txt` before the release is
-published.
+three formats without compiling. `build-release.sh` writes `linux-assets.txt`
+with the five Linux asset names (four with `--no-flatpak`). After every
+platform's assets are merged, `packaging/sign-release-assets.sh` writes
+`checksums.txt` for the selected set and signs it into `checksums.txt.sig`; the
+default set is those five Linux assets, `--all` adds aarch64, macOS and
+Windows, and `--assets FILE` takes an explicit list. The asset list is never
+listed in `checksums.txt`. `packaging/verify-release-assets.sh --signed` checks
+a signed directory without changing it, and its `--checksums-only` mode checks
+the uploaded checksum files without the packages.
 
 `packaging/test-install.sh` installs and removes the packages in clean Ubuntu,
 Debian, Fedora and openSUSE containers. It accepts native-packages output or a

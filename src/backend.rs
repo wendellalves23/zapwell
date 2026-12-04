@@ -1685,8 +1685,11 @@ pub enum Command {
         code: String,
         result: Result<(ChatId, bool), String>,
     },
-    /// Ask GitHub whether a newer release exists.
-    CheckForUpdates,
+    /// Ask GitHub whether a newer release exists. `announce` is set only for
+    /// the first check of this run, which may open the update dialog.
+    CheckForUpdates {
+        announce: bool,
+    },
     InspectUpdate,
     DownloadUpdate {
         release: crate::updates::Release,
@@ -2187,10 +2190,12 @@ pub enum Event {
     Info(String),
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
-    /// A newer release than this build exists.
+    /// A newer release than this build exists: signed with the publisher key
+    /// and listing a download for this platform. `announce` marks the first
+    /// check of this run, which may open the update dialog.
     UpdateAvailable {
-        version: String,
-        url: String,
+        release: crate::updates::Release,
+        announce: bool,
     },
     UpdateSupport(Result<crate::updates::Installation, String>),
     UpdateProgress {

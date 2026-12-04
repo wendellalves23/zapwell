@@ -13,9 +13,13 @@ Releases are built and published by hand. GitHub Actions is disabled for this
 repository, so no hosted runner builds, signs or publishes anything.
 Run `scripts/ci.sh` before tagging, and the same script on macOS and Windows
 when those assets are built. `packaging/linux/build-release.sh` builds the
-Linux assets from a release binary and the speech model: the portable
-tarball, DEB, RPM, AppImage, Flatpak bundle and `checksums.txt`. macOS and
-Windows packages are built on their own machines with native-packages. Publish
+Linux assets from a release binary and the speech model (the portable tarball,
+DEB, RPM, AppImage and Flatpak bundle) and writes `linux-assets.txt`.
+`packaging/sign-release-assets.sh` writes the final `checksums.txt` for the
+selected asset set and signs it into `checksums.txt.sig`.
+`packaging/verify-release-assets.sh --signed` checks the result without
+rewriting it. macOS and Windows packages are built on their own machines with
+native-packages. Upload `checksums.txt.sig` beside `checksums.txt` and publish
 the release assets with `gh release create`; no hosted process pushes packages,
 recipes or updates to a registry.
 

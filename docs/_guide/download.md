@@ -23,10 +23,31 @@ checksums for every published asset are in
 Releases page. Not every release includes every platform; the release notes
 list the assets in each version.
 
-Automatic updates remain unavailable: {{ app }} publishes no signed update
-metadata, update checks stay off, and each new version is installed by hand.
-To check downloads, put the assets and `checksums.txt` in one directory and
-run `sha256sum --check checksums.txt` there.
+Builds older than the first signed build carry no publisher key, so install
+the first signed build by hand. From that build on, {{ app }} verifies a release
+against its own Ed25519 publisher key before announcing or downloading it, and
+checks for updates when it starts and about once a day. The check at startup
+opens the update dialog automatically when a newer signed release exists, the
+app is linked, and no call, recording, dialog, or lock screen is in the way;
+later checks only show a brief notice in the window.
+
+The first signed build turns **Check for updates** and **Download updates
+automatically** on once for an existing installation, even if both were off;
+either can then be turned off, and the choice is kept. New installations of a
+signed build start with both on. AppImages, portable copies (keep
+`zapwell-portable.txt` beside the executable), the Windows installer, and the
+macOS app in Applications update themselves. With automatic download on, the
+signed package for those copies downloads in the background, and **Restart to
+update** installs it when you choose. DEB, RPM and Flatpak copies are updated by
+their package manager. The updater keeps a backup and restores it if the new
+version cannot start.
+
+Each signed release publishes `checksums.txt` with `checksums.txt.sig` beside
+it, an Ed25519 signature of the checksum file. ZapWell checks that signature
+against its embedded public key before offering the update, and a missing or
+invalid signature stops it, with no unsigned fallback. To check the files by
+hand, put the assets and `checksums.txt` in one directory and run
+`sha256sum --check checksums.txt` there.
 
 ## Linux
 
@@ -74,6 +95,7 @@ for the current user:
 tar xzf ~/Downloads/{{ name }}-{{ v }}-x86_64-unknown-linux-gnu.tar.gz -C ~/Downloads
 cd ~/Downloads/{{ name }}-{{ v }}-x86_64-unknown-linux-gnu
 install -Dm755 {{ name }} ~/.local/bin/{{ name }}
+install -Dm644 {{ name }}-portable.txt ~/.local/bin/{{ name }}-portable.txt
 install -Dm644 packaging/icons/{{ name }}.svg ~/.local/share/icons/hicolor/scalable/apps/{{ name }}.svg
 install -Dm644 packaging/applications/{{ name }}.desktop ~/.local/share/applications/{{ name }}.desktop
 sed -i "s|^Exec={{ name }}|Exec=$HOME/.local/bin/{{ name }}|" ~/.local/share/applications/{{ name }}.desktop
@@ -93,11 +115,10 @@ flatpak install --user ~/Downloads/{{ name }}-v{{ v }}-x86_64.flatpak
 
 - [{{ name }}-v{{ v }}-x86_64.flatpak]({{ base }}/{{ name }}-v{{ v }}-x86_64.flatpak)
 
-These packages do not add a repository. {{ app }} publishes no signed update
-metadata and does not check for updates itself, so watch the
-[Releases page](https://github.com/wendellalves23/zapwell/releases) and install
-each new version by hand. {{ app }} is not on Flathub yet; a Flathub
-submission is being prepared.
+None of these downloads adds a repository. Flatpak, DEB and RPM copies belong
+to their package managers and do not self-update, so install each new version by
+hand. The AppImage and the portable tarball update themselves. {{ app }} is not
+on Flathub yet; a Flathub submission is being prepared.
 
 ### Build from source
 

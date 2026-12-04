@@ -11267,16 +11267,23 @@ impl Worker {
                     waker.wake();
                 });
             }
-            Command::CheckForUpdates => {
+            Command::CheckForUpdates { announce } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    match crate::updates::updater().and_then(|updater| updater.check()) {
+                    let checked = crate::updates::updater().and_then(|updater| {
+                        let Some(release) = updater.check()? else {
+                            return Ok(None);
+                        };
+                        // A check alone would trust any release GitHub lists;
+                        // only a signed one with an asset for this platform
+                        // may be announced.
+                        updater.verify(&release)?;
+                        Ok(Some(release))
+                    });
+                    match checked {
                         Ok(Some(release)) => {
-                            let _ = events.send(Event::UpdateAvailable {
-                                version: release.version,
-                                url: release.url,
-                            });
+                            let _ = events.send(Event::UpdateAvailable { release, announce });
                             waker.wake();
                         }
                         Ok(None) => log::debug!("this is the newest release"),

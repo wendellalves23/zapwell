@@ -483,11 +483,12 @@ jobs:
       # packages. It is not a release asset of its own.
       - name: Drop the build-only speech model
         run: rm -f dist/ggml-base-q5_1.bin && rm -rf dist/model
-      # Private releases have no signed update manifest: the in-app updater
-      # stays off and cannot read a private repository anyway. Manual installs
-      # are checked with this plain SHA-256 file (UPDATE_SIGNING.md).
-      - name: Verify assets and write checksums
-        run: bash packaging/verify-release-assets.sh dist "${GITHUB_REF_NAME}"
+      # Signing is local: the maintainer signs checksums.txt with the offline
+      # key and uploads checksums.txt.sig beside it. This workflow is disabled,
+      # and no signing secret belongs in GitHub. It fails closed without the
+      # signature (UPDATE_SIGNING.md).
+      - name: Verify signed release assets
+        run: bash packaging/verify-release-assets.sh --signed --all dist "${GITHUB_REF_NAME}"
       # Publish the reviewed notes committed before the tag, never a
       # generated summary. A stable tag without them stops here; a
       # prerelease without them gets a short placeholder.

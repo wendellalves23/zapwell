@@ -290,10 +290,15 @@ name or description, in the interface language or in English.
   not bring it back. On macOS this is a login item under System Settings >
   General > Login Items, which macOS may ask you to allow there; inside a
   Flatpak the desktop's background portal asks first.
-- **Check for updates**: ask GitHub once a day whether a newer release exists.
-- **Download updates automatically**: download and verify a new release in the
-  background; restarting stays your choice. Package managers and Flatpak update
-  ZapWell themselves.
+- **Check for updates**: on by default, and the first signed build turns it on
+  once for an existing installation. ZapWell asks GitHub when it starts and
+  about once a day whether a newer signed release exists, sending only its
+  version. The startup check opens the update dialog; later checks only show a
+  brief notice in the window.
+- **Download updates automatically**: on by default, with the same one-time
+  turn-on in the first signed build. Download and verify a new signed release in
+  the background; restarting stays your choice. Package managers and Flatpak are
+  responsible for their copies.
 - **Proxy**: for the WhatsApp connection, media, profile pictures, GIF search,
   Signal sticker imports, link previews for the messages you write, and update
   checks. It accepts `socks5h://host:port` (the proxy resolves names, as Tor
@@ -424,20 +429,43 @@ opens the other.
 
 ## Updates
 
-With **Check for updates** on, ZapWell asks GitHub once a day for a newer
-release. **Update** in the banner downloads and verifies it, and **Restart to
-update** installs it when convenient. Downloads are checked against the
-release's SHA-256 checksums, whose manifest must carry a valid Ed25519
-publisher signature; a missing or invalid signature stops the update. The
-updater keeps a backup and restores it if the new version cannot start.
-Release builds also carry GitHub provenance attestations
-(`gh attestation verify FILE -R wendellalves23/zapwell`).
+Builds older than the first signed build carry no publisher key and cannot
+verify signed updates, so install the first signed build by hand.
+The first signed build turns **Check for updates** and **Download updates
+automatically** on once for an existing installation, as a one-time migration,
+even if both were off in its settings file; either can be turned off again at
+any time, and the choice is kept. New installations of a signed build start
+with both on. From that build on, ZapWell checks GitHub when it starts and about
+once a day, sending only its version. The check at startup opens the update
+dialog automatically when a newer signed release exists, the app is linked, and
+no call, recording, dialog, or lock screen is in the way; later checks in the
+same run only show a brief notice in the window.
 
-The in-app updater handles portable downloads (keep `zapwell-portable.txt`
-beside the executable), the Windows installer, and the macOS app in
-Applications. DEB, RPM, Flatpak, Nix and Cargo installations update through their package
-manager; an AppImage is replaced by downloading
-the new one.
+A signed release's signature is published as `checksums.txt.sig` and checked
+with the Ed25519 public key embedded in the build (fingerprint
+`067a4ef971f101f5641efd30e3dcb40b10729bb249de0806935e52870b405bb0`). A signed
+release is offered only after its `checksums.txt` verifies against that
+signature, and downloads are checked against the SHA-256 checksums in the
+file. A missing or invalid signature stops the update: there is no unsigned
+fallback. Compare the fingerprint with the release notes if you check a
+release yourself.
+
+The in-app updater handles AppImages, portable downloads (keep
+`zapwell-portable.txt` beside the executable), the Windows installer, and the
+macOS app in Applications. DEB, RPM, Flatpak, Nix and Cargo installations
+belong to their package manager and do not self-update; the dialog says so and
+links to the release. On Fedora the RPM belongs to dnf/rpm and cannot
+self-update; there is no dnf repository, so use the AppImage or the portable
+tarball, or install the newer RPM by hand.
+
+When **Download updates automatically** is on for a copy the updater can
+replace, the updater verifies the release and downloads the signed package in
+the background. Every download is checked against the signed checksums. For a
+portable copy or AppImage, the updater also runs the new build once with
+`--version` to confirm it starts, before you are asked to restart. Nothing is
+installed until you choose **Restart to update** in the dialog, so restarting
+stays your choice. The updater keeps a backup and restores it if the new version
+cannot start.
 
 ## The log
 

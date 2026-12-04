@@ -1055,6 +1055,13 @@ pub struct App {
     /// A newer release than this build, once GitHub has said so.
     pub update: Option<crate::updates::Release>,
     last_update_check: Option<Instant>,
+    /// Whether the next update check may open the update dialog. Only the
+    /// first check of this process announces; later daily checks toast.
+    update_popup_due: bool,
+    /// An announced release arrived before the window could show it (the
+    /// link was still starting, or a call or dialog was up). The next tick
+    /// that can show it opens the dialog.
+    pending_update_popup: bool,
     pub show_update: bool,
     pub update_download: crate::updates::DownloadState,
     pub update_support: Option<Result<crate::updates::Installation, String>>,
@@ -2415,6 +2422,8 @@ impl App {
             events_hidden: false,
             update: None,
             last_update_check: None,
+            update_popup_due: true,
+            pending_update_popup: false,
             show_update: false,
             update_download: Default::default(),
             update_support: None,
@@ -6219,16 +6228,25 @@ impl App {
                     }
                 }
             }
-            Event::UpdateAvailable { version, url } => {
-                let notice = crate::updates::Release {
-                    version,
-                    url,
-                    published_at: None,
-                };
-                if self.update.as_ref() != Some(&notice) {
-                    self.toast(format!("ZapWell {} is available", notice.version));
+            Event::UpdateAvailable { release, announce } => {
+                let changed = self.update.as_ref() != Some(&release);
+                self.update = Some(release.clone());
+                // Only the first check of a run may open the dialog, and never
+                // behind the login, the lock screen, a call, a recording, or
+                // another dialog. An announcement that cannot show yet waits
+                // for a later tick; the release is in Settings > About either
+                // way.
+                if announce && self.settings.check_for_updates {
+                    if self.update_popup_allowed() {
+                        self.pending_update_popup = false;
+                        self.show_update = true;
+                        self.inspect_update();
+                    } else {
+                        self.pending_update_popup = true;
+                    }
+                } else if !announce && changed {
+                    self.toast(format!("ZapWell {} is available", release.version));
                 }
-                self.update = Some(notice);
             }
             Event::UpdateSupport(result) => {
                 self.update_support = Some(result);
@@ -8568,8 +8586,18 @@ impl App {
                 .last_update_check
                 .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
         {
+            let announce = std::mem::take(&mut self.update_popup_due);
             self.last_update_check = Some(now);
-            self.backend.send(Command::CheckForUpdates);
+            self.backend.send(Command::CheckForUpdates { announce });
+        }
+        if self.pending_update_popup {
+            if self.update.is_none() || !self.settings.check_for_updates {
+                self.pending_update_popup = false;
+            } else if self.update_popup_allowed() {
+                self.pending_update_popup = false;
+                self.show_update = true;
+                self.inspect_update();
+            }
         }
         self.maybe_download_update();
         if self.settings_dirty && self.last_settings_save.elapsed() > Duration::from_secs(2) {
@@ -8609,6 +8637,18 @@ impl App {
                     .any(|row| row.id == *id && row.expires_at > stamp)
             });
         }
+    }
+
+    /// Whether the update dialog may open now: updates are on, the account is
+    /// linked, and nothing else (the lock screen, a call, a recording, or a
+    /// dialog) would be covered.
+    fn update_popup_allowed(&self) -> bool {
+        self.settings.check_for_updates
+            && self.is_linked()
+            && !self.app_lock.is_locked()
+            && self.call.is_none()
+            && self.recording.is_none()
+            && self.dialog.is_none()
     }
 
     fn inspect_update(&mut self) {
@@ -27722,8 +27762,7 @@ mod tests {
             kind: Kind::Portable,
         };
         app.update_support = Some(Ok(installation.clone()));
-        // A fork whose releases are not signed with the updater's key keeps
-        // checks off until the reader turns them on.
+        // Both switches gate the background download.
         app.settings.check_for_updates = true;
         app.settings.download_updates_automatically = false;
         app.maybe_download_update();
@@ -27742,6 +27781,323 @@ mod tests {
         app.apply(Action::InstallUpdate, &ctx);
         assert!(matches!(app.update_download, DownloadState::Installing));
         assert!(!app.quit_requested, "wait for the helper before closing");
+    }
+
+    /// Only the first update check of a run may open the update dialog; the
+    /// daily checks that follow only toast. The permission is consumed when
+    /// the check is sent, so a failed check does not leave it for tomorrow.
+    #[test]
+    fn only_the_first_update_check_of_a_run_announces() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let announces = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::CheckForUpdates { announce } => Some(announce),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        app.backend.set_offline(true);
+        app.tick(&ctx);
+        assert_eq!(announces(&mut commands), [false; 0], "offline: no check");
+        assert!(
+            app.update_popup_due,
+            "an offline check leaves the first announcement for later"
+        );
+        app.backend.set_offline(false);
+        app.tick(&ctx);
+        assert_eq!(
+            announces(&mut commands),
+            [true],
+            "the first check may announce"
+        );
+        assert!(!app.update_popup_due, "consumed when the check was sent");
+        app.tick(&ctx);
+        assert_eq!(announces(&mut commands), [false; 0], "one check a day");
+        // A host that booted less than a day ago has no instant that early.
+        if let Some(earlier) = Instant::now().checked_sub(crate::updates::CHECK_INTERVAL) {
+            app.last_update_check = Some(earlier);
+            app.tick(&ctx);
+            assert_eq!(
+                announces(&mut commands),
+                [false],
+                "a later daily check only toasts"
+            );
+        }
+    }
+
+    /// A signed release found by the first check opens the dialog; a later
+    /// daily check for a new release only toasts, and an announcement that
+    /// cannot open stays silent in Settings > About.
+    #[test]
+    fn a_first_update_check_opens_the_dialog_and_daily_checks_toast() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.handle_link(LinkStatus::Connected, true);
+        let release = |version: &str| crate::updates::Release {
+            version: version.into(),
+            url: format!("https://github.com/wendellalves23/zapwell/releases/tag/v{version}"),
+            published_at: None,
+        };
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release("99.0.0"),
+                announce: true,
+            },
+            true,
+        );
+        assert_eq!(app.update, Some(release("99.0.0")));
+        assert!(app.show_update);
+        assert!(matches!(commands.try_recv(), Ok(Command::InspectUpdate)));
+
+        // The same release on the next daily check is not announced twice.
+        let toasts = app.toasts.len();
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release("99.0.0"),
+                announce: false,
+            },
+            true,
+        );
+        assert_eq!(app.toasts.len(), toasts, "no second toast");
+        assert!(app.show_update, "a daily check does not close the dialog");
+
+        // A newer release on a daily check toasts without opening it.
+        app.show_update = false;
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release("99.0.1"),
+                announce: false,
+            },
+            true,
+        );
+        assert!(!app.show_update);
+        assert_eq!(app.toasts.len(), toasts + 1);
+        assert_eq!(
+            app.toasts.last().unwrap().message,
+            "ZapWell 99.0.1 is available"
+        );
+
+        // With update checks off, an announcement stays in About only.
+        app.settings.check_for_updates = false;
+        let toasts = app.toasts.len();
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release("99.0.2"),
+                announce: true,
+            },
+            true,
+        );
+        assert_eq!(app.update, Some(release("99.0.2")));
+        assert!(!app.show_update);
+        assert_eq!(
+            app.toasts.len(),
+            toasts,
+            "announcements that cannot open are silent"
+        );
+    }
+
+    /// An announced release in an unlinked app, or over the lock screen, a
+    /// call, a recording, or another dialog, waits in Settings > About
+    /// instead of opening.
+    #[test]
+    fn an_announced_release_waits_behind_the_lock_and_busy_screens() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let release = |version: &str| crate::updates::Release {
+            version: version.into(),
+            url: format!("https://github.com/wendellalves23/zapwell/releases/tag/v{version}"),
+            published_at: None,
+        };
+        let mut announce = |app: &mut App, version: &str| {
+            let toasts = app.toasts.len();
+            app.apply_backend_event(
+                Event::UpdateAvailable {
+                    release: release(version),
+                    announce: true,
+                },
+                true,
+            );
+            assert_eq!(app.update, Some(release(version)));
+            assert!(!app.show_update);
+            assert_eq!(
+                app.toasts.len(),
+                toasts,
+                "an announcement that cannot open is silent"
+            );
+            assert!(commands.try_recv().is_err(), "nothing was inspected");
+        };
+
+        // An unlinked app keeps the announcement in Settings > About.
+        app.link = LinkStatus::Unlinked {
+            qr: None,
+            pair_code: None,
+            pairing_phone: None,
+        };
+        announce(&mut app, "99.0.0");
+        app.handle_link(LinkStatus::Connected, true);
+
+        app.app_lock = crate::app_lock::AppLock::new(true);
+        announce(&mut app, "99.0.1");
+        app.app_lock = crate::app_lock::AppLock::new(false);
+
+        app.dialog = Some(Dialog::About);
+        announce(&mut app, "99.0.2");
+        app.dialog = None;
+
+        app.call = Some(crate::calls::CallUpdate {
+            generation: 1,
+            chat: "peer@s.whatsapp.net".into(),
+            direction: crate::model::CallDirection::Outgoing,
+            video: false,
+            phase: crate::calls::CallPhase::Active,
+            started: Some(Instant::now()),
+            muted: false,
+            camera_on: false,
+            screen: crate::calls::LocalScreen::Idle,
+            remote_video: false,
+            remote_screen: false,
+            video_requested: false,
+            outcome: None,
+            peer_audio: None,
+            lost_devices: Vec::new(),
+            microphone: None,
+            speaker: None,
+            camera: None,
+            group: None,
+        });
+        announce(&mut app, "99.0.3");
+        app.call = None;
+
+        app.recording = Some(crate::audio::Recorder::rehearsal());
+        announce(&mut app, "99.0.4");
+        app.recording = None;
+
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release("99.0.5"),
+                announce: true,
+            },
+            true,
+        );
+        assert!(app.show_update);
+        assert!(matches!(commands.try_recv(), Ok(Command::InspectUpdate)));
+    }
+
+    /// An announcement that arrives before the account links is remembered,
+    /// not dropped, and opens as soon as the app can show it.
+    #[test]
+    fn an_announcement_before_linking_opens_once_linked() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.link = LinkStatus::Starting;
+        let release = crate::updates::Release {
+            version: "99.0.0".into(),
+            url: "https://github.com/wendellalves23/zapwell/releases/tag/v99.0.0".into(),
+            published_at: None,
+        };
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release.clone(),
+                announce: true,
+            },
+            true,
+        );
+        assert_eq!(app.update, Some(release));
+        assert!(app.pending_update_popup);
+        assert!(!app.show_update);
+        assert!(
+            commands.try_recv().is_err(),
+            "nothing is inspected before there is a linked app to show it"
+        );
+
+        // The announcement came from the first check, so no new check is due.
+        app.last_update_check = Some(Instant::now());
+        app.handle_link(LinkStatus::Connected, true);
+        let ctx = egui::Context::default();
+        app.tick(&ctx);
+        assert!(!app.pending_update_popup);
+        assert!(app.show_update);
+        assert!(matches!(commands.try_recv(), Ok(Command::InspectUpdate)));
+        assert!(commands.try_recv().is_err(), "inspected once");
+
+        app.tick(&ctx);
+        assert!(app.show_update, "the dialog stays open");
+        assert!(
+            commands.try_recv().is_err(),
+            "an open dialog is not inspected again"
+        );
+    }
+
+    /// An announcement that cannot open never toasts; the release is waiting
+    /// in Settings > About instead.
+    #[test]
+    fn an_unlinked_announcement_is_silent() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.link = LinkStatus::Unlinked {
+            qr: None,
+            pair_code: None,
+            pairing_phone: None,
+        };
+        let release = crate::updates::Release {
+            version: "99.0.0".into(),
+            url: "https://github.com/wendellalves23/zapwell/releases/tag/v99.0.0".into(),
+            published_at: None,
+        };
+        let toasts = app.toasts.len();
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release: release.clone(),
+                announce: true,
+            },
+            true,
+        );
+        assert_eq!(app.update, Some(release));
+        assert!(app.pending_update_popup);
+        assert!(!app.show_update);
+        assert_eq!(app.toasts.len(), toasts, "an announcement never toasts");
+        assert!(commands.try_recv().is_err());
+    }
+
+    /// A daily check never arms the startup popup; only the first check's
+    /// announcement does.
+    #[test]
+    fn a_daily_check_does_not_arm_the_popup() {
+        let mut app = app();
+        let (backend, _commands) = Backend::recording();
+        app.backend = backend;
+        app.link = LinkStatus::Unlinked {
+            qr: None,
+            pair_code: None,
+            pairing_phone: None,
+        };
+        let release = crate::updates::Release {
+            version: "99.0.0".into(),
+            url: "https://github.com/wendellalves23/zapwell/releases/tag/v99.0.0".into(),
+            published_at: None,
+        };
+        app.apply_backend_event(
+            Event::UpdateAvailable {
+                release,
+                announce: false,
+            },
+            true,
+        );
+        assert!(!app.pending_update_popup);
+        assert!(!app.show_update);
+
+        app.handle_link(LinkStatus::Connected, true);
+        app.tick(&egui::Context::default());
+        assert!(!app.show_update, "a daily check does not open the dialog");
+        assert!(!app.pending_update_popup);
     }
 
     #[test]

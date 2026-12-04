@@ -956,11 +956,11 @@ pub struct Settings {
     /// The personal AI assist through the local persona panel.
     #[serde(default)]
     pub ai: AiSettings,
-    /// Ask GitHub once a day whether a newer release exists. Off by default in
-    /// this fork, whose releases are not signed with the updater's publisher
-    /// key.
+    /// Ask GitHub once a day whether a newer release exists. On by default:
+    /// releases are signed with ZapWell's publisher key, and only a signed
+    /// one that lists this platform is announced.
     pub check_for_updates: bool,
-    /// Download verified updates in the background; restarting remains explicit.
+    /// Download signed updates in the background; restarting remains explicit.
     pub download_updates_automatically: bool,
     /// Voice and audio playback speed multiplier.
     pub voice_speed: f32,
@@ -1045,8 +1045,8 @@ impl Default for Settings {
             keep_chats_archived: true,
             proxy: String::new(),
             ai: AiSettings::default(),
-            check_for_updates: false,
-            download_updates_automatically: false,
+            check_for_updates: true,
+            download_updates_automatically: true,
             save_contacts_to_phone: true,
             voice_speed: 1.0,
             pause_other_media: true,
@@ -1071,7 +1071,10 @@ impl Default for Settings {
 ///
 /// 1. The wallpaper colours that were the defaults (Beige, and Black in dark
 ///    mode) become [`WallpaperColor::Theme`], the new default.
-pub const SETTINGS_VERSION: u32 = 1;
+/// 2. Update checks and automatic downloads were off in this fork while its
+///    releases were unsigned; releases are signed now, so both turn on. The
+///    old `false` was the default, not a choice, so it is replaced once.
+pub const SETTINGS_VERSION: u32 = 2;
 
 /// Optional build-time GIPHY key from `ZAPWELL_GIPHY_KEY`.
 /// The previous name remains accepted for existing build setups.
@@ -1141,13 +1144,17 @@ impl Settings {
         match std::fs::read_to_string(path) {
             Ok(contents) => match serde_json::from_str::<Self>(&contents) {
                 Ok(mut settings) => {
+                    // A file from before this version's format is written
+                    // back once, so the next load does not migrate it again.
+                    let mut rewrite = settings.version < SETTINGS_VERSION;
                     settings.migrate();
                     settings.fold_legacy_media_pause();
                     if let Some(code) = settings.chat_lock_code.take() {
                         settings.set_chat_lock_code(Some(&code));
-                        if let Err(error) = settings.save(path) {
-                            log::warn!("could not replace the legacy locked-chat code: {error}");
-                        }
+                        rewrite = true;
+                    }
+                    if rewrite && let Err(error) = settings.save(path) {
+                        log::warn!("could not rewrite the settings file: {error}");
                     }
                     settings
                 }
@@ -1210,6 +1217,13 @@ impl Settings {
             if self.dark_wallpaper_color == WallpaperColor::Black {
                 self.dark_wallpaper_color = WallpaperColor::Theme;
             }
+        }
+        if self.version < 2 {
+            // The old `false` was this fork's default while its releases were
+            // unsigned, not a choice, so both switches turn on once. A `false`
+            // written after this version is kept.
+            self.check_for_updates = true;
+            self.download_updates_automatically = true;
         }
         crate::ai::rules::sanitize(&mut self.ai.rules);
         self.version = self.version.max(SETTINGS_VERSION);
@@ -1564,8 +1578,8 @@ mod tests {
             serde_json::from_str(r#"{"theme":"light","future_field":1}"#).expect("parses");
         assert_eq!(parsed.theme, ThemeChoice::Light);
         assert!(parsed.enter_sends);
-        assert!(!parsed.check_for_updates);
-        assert!(!parsed.download_updates_automatically);
+        assert!(parsed.check_for_updates);
+        assert!(parsed.download_updates_automatically);
         assert!(parsed.show_wallpaper);
         assert_eq!(parsed.wallpaper_color, WallpaperColor::Theme);
         assert!(parsed.pause_other_media);
@@ -1574,6 +1588,54 @@ mod tests {
         assert_eq!(parsed.window_x, None);
         assert_eq!(parsed.window_y, None);
         assert!(!parsed.window_maximized);
+    }
+
+    /// Updates are signed now, so both switches are on for a new file and for
+    /// one written before them. A `false` written by this version is a choice
+    /// and stays off.
+    #[test]
+    fn signed_updates_are_on_by_default_and_a_v1_false_is_migrated_once() {
+        let defaults = Settings::default();
+        assert!(defaults.check_for_updates);
+        assert!(defaults.download_updates_automatically);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"version":1,"check_for_updates":false,"download_updates_automatically":false}"#,
+        )
+        .unwrap();
+        let migrated = Settings::load(&path);
+        assert!(migrated.check_for_updates);
+        assert!(migrated.download_updates_automatically);
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(stored["version"], SETTINGS_VERSION);
+        assert_eq!(stored["check_for_updates"], true);
+        assert_eq!(stored["download_updates_automatically"], true);
+
+        // Turning them off after the migration sticks: a v2 file is not
+        // migrated again.
+        let mut turned_off = migrated;
+        turned_off.check_for_updates = false;
+        turned_off.download_updates_automatically = false;
+        turned_off.save(&path).unwrap();
+        let loaded = Settings::load(&path);
+        assert!(!loaded.check_for_updates);
+        assert!(!loaded.download_updates_automatically);
+        assert_eq!(loaded.version, SETTINGS_VERSION);
+
+        // Files without a version carried the same old default.
+        let old_path = dir.path().join("old.json");
+        std::fs::write(
+            &old_path,
+            r#"{"check_for_updates":false,"download_updates_automatically":false}"#,
+        )
+        .unwrap();
+        let old = Settings::load(&old_path);
+        assert!(old.check_for_updates);
+        assert!(old.download_updates_automatically);
     }
 
     #[test]

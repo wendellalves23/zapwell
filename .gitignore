@@ -18,3 +18,8 @@
 # The speech model is fetched, never committed.
 /model/
 ggml-*.bin
+
+# Update signing keys stay outside the repository; this is a second guard.
+update-signing-key.pem
+*.pem
+*.key

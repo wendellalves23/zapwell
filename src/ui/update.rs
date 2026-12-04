@@ -172,7 +172,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         RichText::new(release_link)
                             .font(theme::medium(13.0))
                             .color(palette.secondary),
-                        &release.url,
+                        crate::updates::release_notes_url(&release.url),
                     ));
                 });
             });
