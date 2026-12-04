@@ -1,9 +1,10 @@
 # Security and caching for the landing page. Cloudflare Pages reads this
-# file instead of serving it. The inline JSON-LD hash below must match the
-# script block in index.html; scripts/deploy-site.sh checks it.
+# file instead of serving it. The inline JSON-LD hash below covers the source
+# placeholder; scripts/deploy-site.sh fills the version and recomputes the
+# hash in the build copy.
 
 /*
-  Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; media-src 'self'; font-src 'self'; style-src 'self'; script-src 'self' 'sha256-RfsjefvEzss2LC5POYZi5LeKXi41fkIpSvUHyf0EgmE='; connect-src 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; media-src 'self'; font-src 'self'; style-src 'self'; script-src 'self' 'sha256-rKcIuVHuMASLXAdjlF1z61TsRbu2fnBq/VriAIbSXJ4='; connect-src 'none'; upgrade-insecure-requests
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), browsing-topics=()

@@ -2,8 +2,9 @@
 
 `site/` is the static landing page served at
 [zapwell.systo.com.br](https://zapwell.systo.com.br). It is a hand-written HTML,
-CSS and JavaScript site with no build step and no external requests. Cloudflare
-Pages publishes the directory as it is.
+CSS and JavaScript site with no external requests. The deploy script fills the
+one version placeholder from `Cargo.toml` and recomputes the JSON-LD CSP hash
+before Cloudflare Pages publishes it; nothing else is generated.
 
 The documentation site under `docs/` is separate. It is not published by this
 site.
@@ -25,13 +26,13 @@ no analytics, no fonts from a CDN and no third-party scripts.
 
 ## Preview
 
-```sh
-python3 -m http.server --directory site 8080
-```
-
-Open <http://localhost:8080/>. The CSP is sent by Cloudflare in production, so
-a local server does not exercise it. The security headers can be checked with
-`curl` after a deployment.
+The source has a `__ZAPWELL_VERSION__` placeholder, so a plain
+`python3 -m http.server --directory site` shows it literally. Publish a
+Cloudflare preview with `scripts/deploy-site.sh --preview` for the assembled
+page, or serve a copy after replacing the placeholder with the `Cargo.toml`
+version. The CSP is sent by Cloudflare in production, so a local server does
+not exercise it. The security headers can be checked with `curl` after a
+deployment.
 
 ## Media
 
@@ -123,9 +124,12 @@ The token is read from the environment, passed to Wrangler inside the container
 by name, and never written to the repository or printed. Do not put it in a
 command line, a script or a file in the checkout.
 
-`scripts/deploy-site.sh` checks the CSP hash of the inline JSON-LD before it
-deploys. When the structured data changes, update the `sha256-...` value in
-`site/_headers` to the hash printed by the script.
+`scripts/deploy-site.sh` reads the release version from `Cargo.toml`, replaces
+`__ZAPWELL_VERSION__` in the build copy, recomputes the inline JSON-LD CSP hash
+into that copy's `_headers`, and deploys the copy. The badge, the window title
+and the structured data follow a release without editing the landing. The
+`sha256-...` value in `site/_headers` covers the source placeholder; the deploy
+still recomputes it for the substituted page.
 
 After the first deployment, add the custom domain in the Pages project
 (**Custom domains > Set up a domain**). Cloudflare creates the DNS record for

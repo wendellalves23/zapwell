@@ -71,26 +71,48 @@ for file in "${required[@]}"; do
   }
 done
 
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+  echo "error: Cargo.toml has no release version" >&2
+  exit 1
+}
+
+# The source page carries a version placeholder. Build a copy with the
+# Cargo.toml version before hashing, so a release never needs a manual edit
+# to the badge, the structured data or the CSP.
+build="$root/target/site-deploy"
+rm -rf "$build"
+mkdir -p "$build"
+cp -a "$site/." "$build/"
+trap 'rm -rf "$build"' EXIT
+
 # The page has one inline script: the JSON-LD block. Its hash belongs in the
-# CSP in _headers; a mismatch would make browsers block the structured data.
-python3 - "$site" <<'PY'
+# CSP in _headers. The hash below covers the substituted JSON-LD, not the
+# placeholder in the source.
+python3 - "$build" "$version" <<'PY'
 import base64
 import hashlib
 import pathlib
 import re
 import sys
 
-site = pathlib.Path(sys.argv[1])
-html = (site / "index.html").read_text(encoding="utf-8")
+build = pathlib.Path(sys.argv[1])
+version = sys.argv[2]
+index = build / "index.html"
+html = index.read_text(encoding="utf-8")
+html = html.replace("__ZAPWELL_VERSION__", version)
+index.write_text(html, encoding="utf-8")
 blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
 if len(blocks) != 1:
     sys.exit("error: index.html must contain exactly one inline JSON-LD block")
 digest = base64.b64encode(hashlib.sha256(blocks[0].encode("utf-8")).digest()).decode()
 expected = f"sha256-{digest}"
-headers = (site / "_headers").read_text(encoding="utf-8")
-if expected not in headers:
-    sys.exit(f"error: site/_headers needs the JSON-LD CSP hash {expected}")
-
+headers_path = build / "_headers"
+headers = headers_path.read_text(encoding="utf-8")
+headers, replacements = re.subn(r"sha256-[A-Za-z0-9+/=]+", expected, headers, count=1)
+if replacements != 1:
+    sys.exit("error: site/_headers must contain one inline-script CSP hash")
+headers_path.write_text(headers, encoding="utf-8")
 others = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>', html)
 if len(others) != 1:
     sys.exit("error: every inline script needs its own CSP hash")
@@ -137,13 +159,13 @@ docker run --rm \
 commit=$(git rev-parse --short HEAD)
 wrangler=${WRANGLER_VERSION:-4.171.0}
 
-echo "Deploying site/ to $project ($branch) ..."
+echo "Deploying site build $version to $project ($branch) ..."
 docker run --rm \
   -e CLOUDFLARE_API_TOKEN \
   -e CLOUDFLARE_ACCOUNT_ID="$account" \
   -e CI=true \
   -e HOME=/tmp \
-  -v "$site:/site:ro" \
+  -v "$build:/site:ro" \
   -w /tmp \
   node:22-slim \
   npx --yes "wrangler@$wrangler" pages deploy /site \
