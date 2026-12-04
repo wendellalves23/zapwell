@@ -37,6 +37,9 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.24.3" date="2026-12-04">
+      <url>https://github.com/wendellalves23/zapwell/releases/tag/v0.24.3</url>
+    </release>
     <release version="0.24.2" date="2026-12-04">
       <url>https://github.com/wendellalves23/zapwell/releases/tag/v0.24.2</url>
     </release>
