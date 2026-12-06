@@ -552,7 +552,9 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
     let title = app.chat_title(chat);
     let rect = egui::Panel::top("chat-header")
         .show_separator_line(false)
-        .frame(
+        .frame({
+            let outer =
+                crate::window_shape::outer_corners(ui.ctx(), ui.available_rect_before_wrap());
             Frame::new()
                 // On a vibrant window the messages scroll on under it,
                 // frosted, with the veil drawn beneath the header instead.
@@ -561,8 +563,13 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 } else {
                     palette.panel
                 })
-                .inner_margin(Margin::symmetric(14, 8)),
-        )
+                .inner_margin(Margin::symmetric(14, 8))
+                .corner_radius(CornerRadius {
+                    nw: outer.nw,
+                    ne: outer.ne,
+                    ..CornerRadius::ZERO
+                })
+        })
         .show(ui, |ui| {
             // The chat list, expanded or collapsed, clears the traffic lights.
             if theme::chrome_in_headers(ui.ctx()) {
