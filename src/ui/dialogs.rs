@@ -1136,19 +1136,8 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
             app.actions
                 .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").to_owned()));
         }
-        theme::text(ui, "·", theme::regular(13.0), palette.dim);
-        if theme::link(ui, "whatsapp-rust", theme::medium(13.0), palette.link).clicked() {
-            app.actions.push(Action::OpenUrl(
-                "https://github.com/oxidezap/whatsapp-rust".to_owned(),
-            ));
-        }
     });
     ui.add_space(4.0);
-    if super::widgets::credit(ui, &palette, app.locale) {
-        app.actions
-            .push(Action::OpenUrl(super::widgets::AUTHOR_URL.to_owned()));
-    }
-    ui.add_space(2.0);
     if super::widgets::fork_credit(ui, &palette) {
         app.actions
             .push(Action::OpenUrl(super::widgets::FORK_AUTHOR_URL.to_owned()));

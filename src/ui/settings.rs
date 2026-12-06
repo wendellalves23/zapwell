@@ -2082,11 +2082,6 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(14.0);
-    if widgets::credit(ui, &palette, app.locale) {
-        app.actions
-            .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));
-    }
-    ui.add_space(2.0);
     if widgets::fork_credit(ui, &palette) {
         app.actions
             .push(Action::OpenUrl(widgets::FORK_AUTHOR_URL.to_owned()));
