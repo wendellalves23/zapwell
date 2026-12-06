@@ -22438,12 +22438,14 @@ mod tests {
             .conversations
             .get(&chat)
             .and_then(|conversation| {
-                conversation.messages.iter().rev().find(|message| {
-                    message.from_me && matches!(message.content, Content::Text { .. })
-                })
+                conversation
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.from_me && message.content.editable())
             })
             .map(|message| message.id.clone())
-            .expect("an own text message");
+            .expect("an own editable message");
         app.actions.push(crate::model::Action::Edit(own.clone()));
         render(&mut app, &ctx);
         assert_eq!(app.editing.as_deref(), Some(own.as_str()));
@@ -22478,15 +22480,16 @@ mod tests {
             .get(&chat)
             .and_then(|conversation| {
                 conversation.messages.iter().rev().find_map(|message| {
-                    match (&message.from_me, &message.content) {
-                        (true, Content::Text { text, .. }) => {
-                            Some((message.id.clone(), text.clone()))
-                        }
-                        _ => None,
+                    if !message.from_me {
+                        return None;
                     }
+                    message
+                        .content
+                        .editable_text()
+                        .map(|text| (message.id.clone(), text.to_owned()))
                 })
             })
-            .expect("an own text message");
+            .expect("an own editable message");
         frame_with(
             &mut app,
             &ctx,
