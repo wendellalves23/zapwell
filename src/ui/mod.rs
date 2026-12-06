@@ -188,8 +188,12 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     }
     let search_overlay = pane::show(app, ui);
     let info_overlay = info::show(app, ui);
+    // The central page keeps whatever corners of the remaining rect are the
+    // window's own: both on the right, and on the left only when nothing
+    // (rail, list or docked pane) stands there.
+    let corners = crate::window_shape::outer_corners(ui.ctx(), ui.available_rect_before_wrap());
     egui::CentralPanel::default()
-        .frame(central_frame(app))
+        .frame(central_frame(app, corners))
         .show(ui, |ui| {
             // The top of every page drags the window, beneath its own
             // widgets: the empty pane, Settings, and the Calls tab's start.
@@ -274,7 +278,11 @@ fn slide_in(app: &mut App, ui: &mut egui::Ui, list_only: bool, progress: f32) {
     let rect = ui.available_rect_before_wrap();
     if list_only {
         // The view it covers is gone (the chat is closed): its backdrop.
-        ui.painter().rect_filled(rect, 0.0, central_background(app));
+        ui.painter().rect_filled(
+            rect,
+            crate::window_shape::outer_corners(ui.ctx(), rect),
+            central_background(app),
+        );
     } else {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.disable();
@@ -345,7 +353,7 @@ fn central_background(app: &App) -> egui::Color32 {
     }
 }
 
-fn central_frame(app: &App) -> Frame {
+fn central_frame(app: &App, corners: CornerRadius) -> Frame {
     let stroke = if app.page == Page::Wallpaper {
         let color = if app.palette.dark {
             egui::Color32::from_rgba_unmultiplied(233, 237, 239, 32)
@@ -374,6 +382,7 @@ fn central_frame(app: &App) -> Frame {
             background
         })
         .stroke(stroke)
+        .corner_radius(corners)
 }
 
 /// Steps through the window's history with the mouse's side buttons, as a
@@ -634,11 +643,20 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
     };
     egui::Panel::top("banner")
         .show_separator_line(false)
-        .frame(
+        .frame({
+            // Only the top corners are the banner's: in a conversation the
+            // header above it owns those, and the rect falls short of them.
+            let outer =
+                crate::window_shape::outer_corners(ui.ctx(), ui.available_rect_before_wrap());
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::symmetric(14, 6)),
-        )
+                .inner_margin(Margin::symmetric(14, 6))
+                .corner_radius(CornerRadius {
+                    nw: outer.nw,
+                    ne: outer.ne,
+                    ..CornerRadius::ZERO
+                })
+        })
         .show(ui, |ui| {
             // Over a page with no header (Settings, or no chat open) the
             // banner takes the top-right corner from the caption buttons
@@ -841,7 +859,16 @@ fn titlebar_strip(app: &App, ui: &mut egui::Ui) {
     egui::Panel::top("titlebar")
         .exact_size(inset)
         .show_separator_line(false)
-        .frame(Frame::new().fill(fill))
+        .frame({
+            // The strip spans the window's top edge, before any list or page.
+            let outer =
+                crate::window_shape::outer_corners(ui.ctx(), ui.available_rect_before_wrap());
+            Frame::new().fill(fill).corner_radius(CornerRadius {
+                nw: outer.nw,
+                ne: outer.ne,
+                ..CornerRadius::ZERO
+            })
+        })
         .show(ui, |ui| {
             let rect = ui.max_rect();
             titlebar_drag(ui, rect);
@@ -893,6 +920,8 @@ pub fn appkit_bar_height(bar: f32, zoom: f32) -> f32 {
 /// headers end on under it beside the rail. It drags the window.
 fn title_strip(app: &App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    // macOS draws the window's corners itself; app-drawn rounding is off
+    // there, so this strip stays square like every other surface.
     egui::Panel::top("macos-title-strip")
         .exact_size(title_strip_height(ui.ctx()))
         .show_separator_line(false)
@@ -1031,6 +1060,142 @@ fn window_chrome(app: &App, ui: &mut egui::Ui) {
     fastframe_titlebar::resize(ui);
 }
 
+/// The window's rounded corners, laid out headless: every surface that
+/// reaches an outer edge rounds only there, and a surface between edges stays
+/// square.
+#[cfg(test)]
+mod rounded_tests {
+    use super::*;
+
+    fn paint_window(app: &mut App, ctx: &egui::Context) -> (Vec<egui::Shape>, egui::Rect) {
+        let size = vec2(1180.0, 780.0);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        crate::window_shape::preview_rounded(ctx, true);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            // Headless tests must apply font-atlas updates themselves.
+            output.textures_delta.clear();
+            shapes.clear();
+            for clipped in output.shapes {
+                push_shape(clipped.shape, &mut shapes);
+            }
+        }
+        let window = ctx.content_rect();
+        (shapes, window)
+    }
+
+    fn push_shape(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    push_shape(shape, out);
+                }
+            }
+            shape => out.push(shape),
+        }
+    }
+
+    fn rects(shapes: &[egui::Shape]) -> impl Iterator<Item = &egui::epaint::RectShape> {
+        shapes.iter().filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn outer_surfaces_round_only_at_the_window_edges() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        crate::demo::populate(&mut app);
+        app.syncing = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let (shapes, window) = paint_window(&mut app, &ctx);
+        let palette = app.palette;
+
+        let at_left = |rect: &egui::Rect| (rect.left() - window.left()).abs() <= 0.5;
+        let at_right = |rect: &egui::Rect| (rect.right() - window.right()).abs() <= 0.5;
+        let at_top = |rect: &egui::Rect| (rect.top() - window.top()).abs() <= 0.5;
+        let at_bottom = |rect: &egui::Rect| (rect.bottom() - window.bottom()).abs() <= 0.5;
+
+        // The rail reaches the window's whole left side: its left corners
+        // round and its right ones, where the list begins, stay square.
+        let rail = rects(&shapes)
+            .find(|rect| {
+                rect.fill == palette.rail()
+                    && at_left(&rect.rect)
+                    && at_top(&rect.rect)
+                    && at_bottom(&rect.rect)
+            })
+            .expect("the rail's rounded fill");
+        assert_eq!(
+            rail.corner_radius,
+            CornerRadius {
+                nw: crate::window_shape::RADIUS,
+                ne: 0,
+                sw: crate::window_shape::RADIUS,
+                se: 0,
+            }
+        );
+
+        // The chat header owns the central column's top-right corner.
+        let header = rects(&shapes)
+            .find(|rect| rect.fill == palette.panel && at_right(&rect.rect) && at_top(&rect.rect))
+            .expect("the chat header's rounded fill");
+        assert_eq!(
+            header.corner_radius.ne,
+            crate::window_shape::RADIUS,
+            "the header rounds the window's top-right corner"
+        );
+        assert_eq!(header.corner_radius.nw, 0, "the rail owns the left corner");
+        assert_eq!(header.corner_radius.sw, 0);
+        assert_eq!(header.corner_radius.se, 0);
+
+        // The wallpaper paints the conversation's two right corners.
+        let look = app.wallpaper();
+        let wallpaper = rects(&shapes)
+            .find(|rect| {
+                rect.fill == look.color
+                    && rect.corner_radius.ne == crate::window_shape::RADIUS
+                    && rect.corner_radius.se == crate::window_shape::RADIUS
+            })
+            .expect("the wallpaper's rounded fill");
+        assert_eq!(wallpaper.corner_radius.nw, 0);
+        assert_eq!(wallpaper.corner_radius.sw, 0);
+
+        // The sync banner spans the central column but sits between the
+        // header and the composer: it reaches no corner and stays square.
+        let banner = rects(&shapes)
+            .find(|rect| {
+                rect.fill == palette.panel
+                    && at_right(&rect.rect)
+                    && rect.rect.top() > window.top() + 20.0
+                    && rect.rect.bottom() < window.bottom() - 20.0
+            })
+            .expect("the banner is drawn");
+        assert_eq!(
+            banner.corner_radius,
+            CornerRadius::ZERO,
+            "an interior edge keeps every corner square"
+        );
+    }
+}
+
 #[cfg(test)]
 mod idle_tests {
     use super::*;
@@ -1047,15 +1212,15 @@ mod idle_tests {
         app.palette = crate::theme::Palette::light();
 
         assert_eq!(central_background(&app), app.palette.panel);
-        assert_eq!(central_frame(&app).stroke, Stroke::NONE);
+        assert_eq!(central_frame(&app, CornerRadius::ZERO).stroke, Stroke::NONE);
 
         app.palette = crate::theme::Palette::dark();
         assert_eq!(central_background(&app), app.palette.panel);
-        assert_eq!(central_frame(&app).stroke, Stroke::NONE);
+        assert_eq!(central_frame(&app, CornerRadius::ZERO).stroke, Stroke::NONE);
 
         app.page = Page::Wallpaper;
         assert_eq!(
-            central_frame(&app).stroke,
+            central_frame(&app, CornerRadius::ZERO).stroke,
             Stroke::new(
                 1.0,
                 egui::Color32::from_rgba_unmultiplied(233, 237, 239, 32)
@@ -1081,7 +1246,10 @@ mod idle_tests {
         ] {
             app.palette = palette;
             assert_eq!(central_background(&app), app.palette.chat);
-            assert_eq!(central_frame(&app).fill, app.palette.chat);
+            assert_eq!(
+                central_frame(&app, CornerRadius::ZERO).fill,
+                app.palette.chat
+            );
         }
         let chat = crate::model::Chat::new("test-chat".into(), "Test".into());
         app.open_chat = Some(chat.id.clone());
@@ -1106,19 +1274,31 @@ mod idle_tests {
         app.chats.push(chat);
         app.page = Page::Chats;
         app.palette = crate::theme::Palette::dark();
-        assert_eq!(central_frame(&app).fill, egui::Color32::TRANSPARENT);
+        assert_eq!(
+            central_frame(&app, CornerRadius::ZERO).fill,
+            egui::Color32::TRANSPARENT
+        );
 
         // A translucent wallpaper needs the original background underneath.
         app.palette.chat = egui::Color32::from_rgba_premultiplied(12, 12, 12, 32);
-        assert_eq!(central_frame(&app).fill, central_background(&app));
+        assert_eq!(
+            central_frame(&app, CornerRadius::ZERO).fill,
+            central_background(&app)
+        );
 
         // Staged attachments can replace the wallpaper with a review panel.
         app.palette = crate::theme::Palette::dark();
         app.stage(crate::app::Pending::File("test.txt".into()));
-        assert_eq!(central_frame(&app).fill, central_background(&app));
+        assert_eq!(
+            central_frame(&app, CornerRadius::ZERO).fill,
+            central_background(&app)
+        );
 
         app.page = Page::Settings;
-        assert_eq!(central_frame(&app).fill, app.palette.panel);
+        assert_eq!(
+            central_frame(&app, CornerRadius::ZERO).fill,
+            app.palette.panel
+        );
     }
 
     #[test]

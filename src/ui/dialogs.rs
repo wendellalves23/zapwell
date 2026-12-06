@@ -26,9 +26,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             22
         }))
         .shadow(palette.modal_shadow());
+    // The dim is drawn rounded into the modal's own foreground layer; egui's
+    // own square backdrop stays transparent.
+    crate::window_shape::paint_modal_dim(
+        ctx,
+        egui::LayerId::new(egui::Order::Foreground, modal_id()),
+        palette.shadow,
+    );
     let response = egui::Modal::new(modal_id())
         .frame(frame)
-        .backdrop_color(palette.shadow)
+        .backdrop_color(egui::Color32::TRANSPARENT)
         .show(ctx, |ui| {
             ui.set_width(match dialog {
                 Dialog::Shortcuts => shortcuts_width(ui.ctx().content_rect().width()),

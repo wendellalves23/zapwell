@@ -1443,7 +1443,11 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                         section.left_top(),
                         vec2(left_width, HEADER_HEIGHT),
                     );
-                    ui.painter().rect_filled(header, 0.0, palette.panel);
+                    ui.painter().rect_filled(
+                        header,
+                        crate::window_shape::outer_corners(ui.ctx(), header),
+                        palette.panel,
+                    );
                     ui.scope_builder(
                         egui::UiBuilder::new()
                             .max_rect(header)
@@ -1546,7 +1550,11 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                         section.left_top(),
                         vec2(preview_width, HEADER_HEIGHT),
                     );
-                    ui.painter().rect_filled(header, 0.0, palette.panel);
+                    ui.painter().rect_filled(
+                        header,
+                        crate::window_shape::outer_corners(ui.ctx(), header),
+                        palette.panel,
+                    );
                     ui.painter().text(
                         header.center(),
                         egui::Align2::CENTER_CENTER,
@@ -1559,7 +1567,12 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                         vec2(preview_width, (body_height - HEADER_HEIGHT).max(0.0)),
                     );
                     // The same look the chat draws, image and theme colour included.
-                    wallpaper::paint_rect(ui, preview, &app.wallpaper());
+                    wallpaper::paint_rect(
+                        ui,
+                        preview,
+                        &app.wallpaper(),
+                        crate::window_shape::outer_corners(ui.ctx(), preview),
+                    );
                 },
             );
             ui.painter().line_segment(

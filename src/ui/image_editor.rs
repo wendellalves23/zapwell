@@ -68,7 +68,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
             // The window takes the theme's own colour, so the controls on it
             // read in a light theme as in a dark one.
-            ui.painter().rect_filled(rect, 0.0, palette.window);
+            ui.painter().rect_filled(
+                rect,
+                crate::window_shape::outer_corners(ctx, rect),
+                palette.window,
+            );
             let room = rect.shrink(MARGIN);
             let top = Rect::from_min_size(room.min, vec2(room.width(), BAR));
             let bottom =

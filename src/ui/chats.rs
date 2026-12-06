@@ -1,6 +1,6 @@
 //! The left panel: the chat list.
 
-use egui::{Align, Frame, Key, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align, CornerRadius, Frame, Key, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::app::App;
 use crate::model::{Action, Chat, ChatActivity, ChatFilter, Contact, Dialog, Message, Page};
@@ -14,6 +14,8 @@ use super::widgets;
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     search_keyboard(app, ui);
     let palette = app.palette;
+    // Between the rail and the conversation the list reaches the window's
+    // top and bottom but neither side: every corner stays square.
     let panel = egui::Panel::left("chats")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
@@ -43,8 +45,22 @@ pub fn full_show(app: &mut App, ui: &mut egui::Ui) {
     search_keyboard(app, ui);
     let palette = app.palette;
     super::rail::show(app, ui, false);
+    // Beside the rail the list reaches the window's right edge and both
+    // horizontal ends of its top and bottom, but never its left one.
+    let available = ui.available_rect_before_wrap();
+    let outer = crate::window_shape::outer_corners(ui.ctx(), available);
+    let corners = CornerRadius {
+        ne: outer.ne,
+        se: outer.se,
+        ..CornerRadius::ZERO
+    };
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin::ZERO))
+        .frame(
+            Frame::new()
+                .fill(palette.panel)
+                .inner_margin(Margin::ZERO)
+                .corner_radius(corners),
+        )
         .show(ui, |ui| {
             egui::Panel::top("narrow-chat-header")
                 .show_separator_line(false)

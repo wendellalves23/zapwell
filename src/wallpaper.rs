@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
-use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2, pos2};
+use egui::{Color32, ColorImage, CornerRadius, Rect, TextureHandle, TextureOptions, Vec2, pos2};
 
 /// The default doodle tile, drawn from Lucide icons (ISC, see
 /// `assets/icons/LICENSE.txt`). It is embedded so the wallpaper works offline
@@ -41,21 +41,34 @@ pub struct Look {
 
 /// Paint the wallpaper over the conversation panel.
 pub fn paint(ui: &egui::Ui, look: &Look) {
-    paint_rect(ui, ui.max_rect(), look);
+    let rect = ui.max_rect();
+    let corners = crate::window_shape::outer_corners(ui.ctx(), rect);
+    paint_rect(ui, rect, look, corners);
 }
 
 /// Paint the wallpaper into a bounded rectangle: the image cover-fitted if
 /// there is one, otherwise the colour with the SVG's intrinsic 374 x 666
-/// logical-pixel doodle tile repeated in both axes.
-pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
+/// logical-pixel doodle tile repeated in both axes. `corners` rounds the
+/// colour, the image and the doodle tiles where the rectangle meets the
+/// window's own corner cutouts.
+pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look, corners: CornerRadius) {
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, look.color);
+    painter.rect_filled(rect, corners, look.color);
 
     match &look.image {
         Some(image) => {
             let texture = image_texture(ui.ctx(), image);
             let uv = cover_uv(texture.size_vec2(), rect.size());
-            painter.image(texture.id(), rect, uv, Color32::WHITE);
+            if corners == CornerRadius::ZERO {
+                painter.image(texture.id(), rect, uv, Color32::WHITE);
+            } else {
+                // The textured rect gives egui's own anti-aliased, rounded
+                // tessellation, which a square image quad cannot.
+                painter.add(
+                    egui::epaint::RectShape::filled(rect, corners, Color32::WHITE)
+                        .with_texture(texture.id(), uv),
+                );
+            }
             return;
         }
         None => forget_image(ui.ctx()),
@@ -75,7 +88,7 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
     }
 
     let line = doodle_ink(look.color);
-    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let full_uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let origin = pos2(0.0, 0.0);
     let first_x = origin.x + (rect.left() - origin.x).div_euclid(tile.x) * tile.x;
     let first_y = origin.y + (rect.top() - origin.y).div_euclid(tile.y) * tile.y;
@@ -86,12 +99,111 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
         while x < rect.right() {
             let tile_rect = Rect::from_min_size(pos2(x, y), tile);
             if tile_rect.intersects(rect) {
-                painter.image(texture.id(), tile_rect, uv, line);
+                if corners == CornerRadius::ZERO {
+                    // Square panels keep the single clipped tile quad they
+                    // always had.
+                    painter.image(texture.id(), tile_rect, full_uv, line);
+                } else {
+                    for part in doodle_parts(
+                        tile_rect,
+                        rect,
+                        corners,
+                        f32::from(crate::window_shape::RADIUS),
+                    ) {
+                        let uv = Rect::from_min_max(
+                            pos2(
+                                (part.left() - tile_rect.left()) / tile_rect.width(),
+                                (part.top() - tile_rect.top()) / tile_rect.height(),
+                            ),
+                            pos2(
+                                (part.right() - tile_rect.left()) / tile_rect.width(),
+                                (part.bottom() - tile_rect.top()) / tile_rect.height(),
+                            ),
+                        );
+                        painter.image(texture.id(), part, uv, line);
+                    }
+                }
             }
             x += tile.x;
         }
         y += tile.y;
     }
+}
+
+/// The visible parts of a doodle `tile` inside `clip`, split around the
+/// square corner cutouts a rounded rectangle leaves behind. Only the
+/// `radius` x `radius` square at each rounded corner is removed, never a
+/// whole edge band: a tile crossing a corner keeps all the rest of itself.
+fn doodle_parts(tile: Rect, clip: Rect, corners: CornerRadius, radius: f32) -> Vec<Rect> {
+    let visible = tile.intersect(clip);
+    if !visible.is_positive() {
+        return Vec::new();
+    }
+    let mut parts = vec![visible];
+    if corners == CornerRadius::ZERO || radius <= 0.0 {
+        return parts;
+    }
+    let window = clip;
+    let radius = Vec2::splat(radius);
+    let squares = [
+        (corners.nw, Rect::from_min_size(window.left_top(), radius)),
+        (
+            corners.ne,
+            Rect::from_min_size(window.right_top() - Vec2::new(radius.x, 0.0), radius),
+        ),
+        (
+            corners.sw,
+            Rect::from_min_size(window.left_bottom() - Vec2::new(0.0, radius.y), radius),
+        ),
+        (
+            corners.se,
+            Rect::from_min_size(window.right_bottom() - radius, radius),
+        ),
+    ];
+    for (corner, across) in squares {
+        if corner == 0 {
+            continue;
+        }
+        parts = subtract_hole(parts, across);
+    }
+    parts
+}
+
+/// `parts` with `hole` cut out of each, split into the rectangles around it.
+fn subtract_hole(parts: Vec<Rect>, hole: Rect) -> Vec<Rect> {
+    let mut out = Vec::with_capacity(parts.len());
+    for part in parts {
+        if !part.intersects(hole) {
+            out.push(part);
+            continue;
+        }
+        let middle = Rect::from_min_max(
+            pos2(hole.left().max(part.left()), part.top()),
+            pos2(hole.right().min(part.right()), part.bottom()),
+        );
+        if part.left() < hole.left() {
+            out.push(Rect::from_min_max(
+                part.min,
+                pos2(hole.left(), part.bottom()),
+            ));
+        }
+        if part.right() > hole.right() {
+            out.push(Rect::from_min_max(pos2(hole.right(), part.top()), part.max));
+        }
+        if middle.top() < hole.top() {
+            out.push(Rect::from_min_max(
+                middle.min,
+                pos2(middle.right(), hole.top()),
+            ));
+        }
+        if middle.bottom() > hole.bottom() {
+            out.push(Rect::from_min_max(
+                pos2(middle.left(), hole.bottom()),
+                middle.max,
+            ));
+        }
+    }
+    out.into_iter().filter(|part| part.is_positive()).collect()
 }
 
 /// The doodles' tint over `background`: whichever of near-black or white
@@ -394,6 +506,151 @@ mod tests {
     use super::*;
     use crate::paths::AppDirs;
     use egui::vec2;
+
+    #[test]
+    fn a_rounded_wallpaper_keeps_its_colour_corners() {
+        let ctx = egui::Context::default();
+        let look = Look {
+            color: Color32::from_rgb(30, 40, 50),
+            doodles: false,
+            image: None,
+        };
+        let corners = CornerRadius {
+            nw: 0,
+            ne: crate::window_shape::RADIUS,
+            sw: 0,
+            se: crate::window_shape::RADIUS,
+        };
+        let shapes = paint_shapes(&ctx, |ui, rect| {
+            paint_rect(ui, rect, &look, corners);
+        });
+        assert!(
+            shapes.iter().any(|shape| matches!(
+                shape,
+                egui::Shape::Rect(rect)
+                    if rect.fill == look.color && rect.corner_radius == corners
+            )),
+            "the base colour is a rounded rect with the window's corners"
+        );
+    }
+
+    #[test]
+    fn a_custom_image_uses_a_textured_rounded_rect() {
+        let ctx = egui::Context::default();
+        let image = ColorImage::filled([4, 4], Color32::from_rgb(200, 100, 50));
+        let look = Look {
+            color: Color32::BLACK,
+            doodles: false,
+            image: Some((1, Arc::new(image))),
+        };
+        let corners = CornerRadius::same(crate::window_shape::RADIUS);
+        let shapes = paint_shapes(&ctx, |ui, rect| {
+            paint_rect(ui, rect, &look, corners);
+        });
+        let rect = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.brush.is_some() => Some(rect),
+                _ => None,
+            })
+            .expect("a textured rect, not a square image quad");
+        assert_eq!(rect.corner_radius, corners);
+        assert_eq!(rect.fill, Color32::WHITE);
+        assert!(rect.brush.as_ref().unwrap().uv.is_positive());
+    }
+
+    /// A doodle tile is a square quad, so a tile crossing a rounded corner
+    /// is split around the corner's square; no painted part may reach into
+    /// one, or the doodle would show over the transparent cutout.
+    #[test]
+    fn doodles_stay_out_of_the_rounded_corner_squares() {
+        let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let radius = f32::from(crate::window_shape::RADIUS);
+        let corners = CornerRadius::same(crate::window_shape::RADIUS);
+        let squares = [
+            Rect::from_min_size(clip.left_top(), Vec2::splat(radius)),
+            Rect::from_min_size(clip.right_top() - vec2(radius, 0.0), Vec2::splat(radius)),
+            Rect::from_min_size(clip.left_bottom() - vec2(0.0, radius), Vec2::splat(radius)),
+            Rect::from_min_size(
+                clip.right_bottom() - Vec2::splat(radius),
+                Vec2::splat(radius),
+            ),
+        ];
+        // Tiles that cross each corner, a middle tile, and a tiny one wholly
+        // inside a corner square (checked below to disappear).
+        for tile in [
+            Rect::from_min_size(pos2(-100.0, -200.0), vec2(374.0, 666.0)),
+            Rect::from_min_size(pos2(500.0, -80.0), vec2(374.0, 666.0)),
+            Rect::from_min_size(pos2(-30.0, 20.0), vec2(374.0, 666.0)),
+            Rect::from_min_size(pos2(750.0, 500.0), vec2(374.0, 666.0)),
+        ] {
+            let parts = doodle_parts(tile, clip, corners, radius);
+            assert!(!parts.is_empty(), "{tile:?} keeps its visible middle");
+            for part in &parts {
+                assert!(part.is_positive());
+                assert!(clip.contains_rect(*part));
+                for square in squares {
+                    let overlap = part.intersect(square);
+                    assert!(
+                        !overlap.is_positive() || overlap.area() < 1e-3,
+                        "{part:?} reaches the corner square {square:?}"
+                    );
+                }
+            }
+        }
+        // A tile wholly inside a corner square disappears.
+        assert!(
+            doodle_parts(
+                Rect::from_min_size(pos2(2.0, 2.0), vec2(6.0, 6.0)),
+                clip,
+                corners,
+                radius
+            )
+            .is_empty()
+        );
+        // Square corners keep the whole tile.
+        let tile = Rect::from_min_size(pos2(-10.0, -10.0), vec2(374.0, 666.0));
+        let whole = doodle_parts(tile, clip, CornerRadius::ZERO, radius);
+        assert_eq!(whole, vec![tile.intersect(clip)]);
+    }
+
+    /// Runs one frame painting into the whole window, and returns the shapes.
+    fn paint_shapes(ctx: &egui::Context, paint: impl FnOnce(&egui::Ui, Rect)) -> Vec<egui::Shape> {
+        let size = vec2(640.0, 480.0);
+        let mut paint = Some(paint);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let rect = ui.max_rect();
+                    if let Some(paint) = paint.take() {
+                        paint(ui, rect);
+                    }
+                });
+            },
+        );
+        // Headless tests must apply texture (font atlas) updates themselves.
+        output.textures_delta.clear();
+        let mut shapes = Vec::new();
+        for clipped in output.shapes {
+            push_shapes(clipped.shape, &mut shapes);
+        }
+        shapes
+    }
+
+    fn push_shapes(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    push_shapes(shape, out);
+                }
+            }
+            shape => out.push(shape),
+        }
+    }
 
     #[test]
     fn default_tile_keeps_its_intrinsic_dimensions() {

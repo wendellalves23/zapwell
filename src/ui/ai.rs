@@ -3908,9 +3908,14 @@ pub fn show_reply_preview(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(theme::RADIUS + 4))
         .inner_margin(Margin::same(22))
         .shadow(palette.modal_shadow());
+    crate::window_shape::paint_modal_dim(
+        ctx,
+        egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("ai-reply")),
+        palette.shadow,
+    );
     let response = egui::Modal::new(egui::Id::unique("ai-reply"))
         .frame(frame)
-        .backdrop_color(palette.shadow)
+        .backdrop_color(egui::Color32::TRANSPARENT)
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 8.0;

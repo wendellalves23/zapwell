@@ -180,11 +180,14 @@ name or description, in the interface language or in English.
   panel, Settings, the Calls page, the call screen), on the left or the
   right as GNOME's button layout says, or Windows' three square buttons;
   the headers drag the window and a double-click maximizes or restores it,
-  and the window's edges resize it. Turning it on or off replaces the
-  window at once, keeping the open chat and any call. It is off by default
-  because some Intel graphics drivers draw a frameless window with a black
-  band at the top, with clicks landing below where they are drawn. macOS
-  always keeps its own traffic lights.
+  and the window's edges resize it. On Wayland it also rounds the window's
+  corners, as GNOME does for its own windows; X11 keeps square corners, the
+  Messages theme keeps its full-window material square, and Windows 11 uses
+  its native rounded window. Turning it on or off replaces the window at
+  once, keeping the open chat and any call. It is off by default because
+  some Intel graphics drivers draw a frameless window with a black band at
+  the top, with clicks landing below where they are drawn. macOS always
+  keeps its own traffic lights.
 
 **Chats**
 

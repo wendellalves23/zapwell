@@ -36,7 +36,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.painter().rect_filled(
         bar,
-        0.0,
+        crate::window_shape::outer_corners(ui.ctx(), bar),
         if response.hovered() {
             palette.surface_hover
         } else {

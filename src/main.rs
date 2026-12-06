@@ -450,14 +450,17 @@ fn run() -> eframe::Result<()> {
             // a reopened window (tray, notification, Wayland reopen) uses
             // what the last one remembered, not what the process started
             // with. Demo runs keep their fixed screenshot size.
-            // Decided as each window is made: it cannot become transparent
-            // later.
+            // Both choices are made as each window is made: transparency
+            // cannot be added later, and eframe asks for the clear colour
+            // before the frame can decide.
+            let shaped = zapwell::window_shape::transparent_window();
             let transparent = lease.peek(|app: &app::App| {
                 zapwell::backdrop::transparent_window(
                     app.palette.vibrant(),
                     app.palette.window.a() < 255,
                 )
-            });
+            }) || shaped;
+            zapwell::window_shape::set_window_shaped(shaped);
             zapwell::backdrop::set_window_transparent(transparent);
             let geometry = if demo_persistence.is_some() {
                 fastframe_shell::window::Geometry::default()
@@ -649,8 +652,8 @@ fn native_options(
         .with_icon(app_icon())
         // macOS uses a full-size content view under the traffic lights.
         .with_fullsize_content_view(true)
-        // Transparent where the Messages theme can show the desktop through
-        // its sidebar; every other theme paints the window opaque.
+        // Transparent where a theme can show the desktop through the window,
+        // and on Wayland so the app can round its corners; otherwise opaque.
         .with_transparent(transparent)
         .with_titlebar_shown(false)
         .with_title_shown(false)
@@ -742,9 +745,12 @@ impl Shell {
 
 impl eframe::App for Shell {
     /// What shows where the interface paints nothing: the window colour, or
-    /// nothing while the window has a material, so it shows.
+    /// nothing while the window has a material or rounded cutouts, so the
+    /// desktop shows.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if zapwell::backdrop::active() {
+        if zapwell::backdrop::active()
+            || (zapwell::window_shape::shaped_window() && !self.app.palette.vibrant())
+        {
             [0.0; 4]
         } else {
             zapwell::backdrop::clear_color(self.app.palette.window).to_normalized_gamma_f32()
@@ -824,6 +830,7 @@ impl Shell {
             28.0 / ctx.zoom_factor()
         };
         fastframe_titlebar::align_traffic_lights(frame, ctx, title_bar);
+        zapwell::window_shape::update(ctx, frame, app.palette.vibrant());
         zapwell::backdrop::apply(frame, &app.palette, self.transparent);
         #[cfg(feature = "demo")]
         {

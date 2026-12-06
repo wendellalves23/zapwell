@@ -117,7 +117,19 @@ pub(super) fn docked(
         .default_size(wanted)
         .size_range(min..=max)
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin::ZERO))
+        .frame({
+            // The pane's own right corners are the window's; its left edge
+            // divides it from the conversation.
+            let outer = crate::window_shape::outer_corners(ui.ctx(), region);
+            Frame::new()
+                .fill(palette.panel)
+                .inner_margin(Margin::ZERO)
+                .corner_radius(egui::CornerRadius {
+                    ne: outer.ne,
+                    se: outer.se,
+                    ..egui::CornerRadius::ZERO
+                })
+        })
         .show(ui, |ui| contents(app, ui));
     let rect = response.response.rect;
     ui.painter().vline(
@@ -143,6 +155,7 @@ pub(super) fn overlay(
     let palette = app.palette;
     let width = width.max(MIN_WIDTH).min(region.width());
     let rect = Rect::from_min_max(pos2(region.right() - width, region.top()), region.max);
+    let corners = crate::window_shape::outer_corners(ctx, rect);
     // Above the conversation's header too, which a vibrant window draws on
     // a layer of its own over the messages, so the header keeps its glass.
     egui::Area::new(egui::Id::unique(id))
@@ -153,11 +166,18 @@ pub(super) fn overlay(
             ui.set_clip_rect(rect.expand2(vec2(24.0, 0.0)));
             Frame::new()
                 .fill(palette.panel)
-                .shadow(egui::epaint::Shadow {
-                    offset: [-4, 0],
-                    blur: 16,
-                    spread: 0,
-                    color: palette.shadow,
+                .corner_radius(corners)
+                // The shadow's blur would bleed into a transparent corner
+                // cutout, so it goes whenever the pane touches one.
+                .shadow(if corners == egui::CornerRadius::ZERO {
+                    egui::epaint::Shadow {
+                        offset: [-4, 0],
+                        blur: 16,
+                        spread: 0,
+                        color: palette.shadow,
+                    }
+                } else {
+                    egui::epaint::Shadow::NONE
                 })
                 .show(ui, |ui| {
                     ui.set_min_size(rect.size());

@@ -5,7 +5,7 @@
 //! avatars fill the rail between the two, so every chat is still one click
 //! away. Beside the list they would only repeat it.
 
-use egui::{Frame, Margin, Rect, Sense, Vec2, vec2};
+use egui::{CornerRadius, Frame, Margin, Rect, Sense, Vec2, vec2};
 
 use crate::app::App;
 use crate::i18n::gettext;
@@ -156,13 +156,28 @@ impl Destination {
 /// offers to show it again and stands beside the conversation.
 pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let palette = app.palette;
+    // The rail reaches the window's left edge and, unless a title strip or a
+    // pane above it took the top, its corners. Only the left corners are its
+    // own; the right edge runs into the list.
+    let available = ui.available_rect_before_wrap();
+    let outer = crate::window_shape::outer_corners(ui.ctx(), available);
+    let corners = CornerRadius {
+        nw: outer.nw,
+        sw: outer.sw,
+        ..CornerRadius::ZERO
+    };
     // Its own panel id: sharing the list's would hand that resizable panel
     // this narrow width, and it would save it as the list's width.
     let panel = egui::Panel::left("chat-rail")
         .resizable(false)
         .exact_size(WIDTH)
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.rail()).inner_margin(Margin::ZERO));
+        .frame(
+            Frame::new()
+                .fill(palette.rail())
+                .inner_margin(Margin::ZERO)
+                .corner_radius(corners),
+        );
     let response = panel.show(ui, |ui| {
         // The avatars keep the spacing they always had; the rest is tight.
         let row_gap = ui.spacing().item_spacing.y;

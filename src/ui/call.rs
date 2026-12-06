@@ -61,7 +61,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             } else {
                 palette.window
             };
-            ui.painter().rect_filled(screen, 0.0, backdrop);
+            ui.painter().rect_filled(
+                screen,
+                crate::window_shape::outer_corners(ctx, screen),
+                backdrop,
+            );
             // Clicks and scrolling stop here rather than reaching the chat
             // drawn underneath.
             ui.interact(
@@ -110,11 +114,20 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
     let status = status(app.locale, &call);
     egui::Panel::bottom("call-strip")
         .show_separator_line(false)
-        .frame(
+        .frame({
+            // The strip is the window's bottom edge: only those corners are
+            // its own.
+            let outer =
+                crate::window_shape::outer_corners(ui.ctx(), ui.available_rect_before_wrap());
             Frame::new()
                 .fill(palette.accent)
-                .inner_margin(Margin::symmetric(14, 6)),
-        )
+                .inner_margin(Margin::symmetric(14, 6))
+                .corner_radius(CornerRadius {
+                    sw: outer.sw,
+                    se: outer.se,
+                    ..CornerRadius::ZERO
+                })
+        })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let icon = if call.video { Icon::Video } else { Icon::Phone };

@@ -301,8 +301,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let name = file_name(&item.item);
     let mut edit = false;
     let mut close = false;
-    ui.painter()
-        .rect_filled(ui.available_rect_before_wrap(), 0.0, palette.surface);
+    let stage = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(
+        stage,
+        crate::window_shape::outer_corners(ui.ctx(), stage),
+        palette.surface,
+    );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

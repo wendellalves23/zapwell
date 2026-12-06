@@ -28,12 +28,13 @@ pub(super) fn card(
     body: impl FnOnce(&mut App, &mut egui::Ui),
 ) {
     let palette = app.palette;
+    let corners = crate::window_shape::outer_corners(ui.ctx(), ui.available_rect_before_wrap());
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(Frame::new().fill(palette.window).corner_radius(corners))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let top = theme::blend(palette.window, palette.accent, 0.10);
-            super::widgets::paint_vertical_gradient(ui, rect, top, palette.window);
+            super::widgets::paint_vertical_gradient(ui, rect, corners, top, palette.window);
             let card_width = (460.0_f32.min(rect.width() - 24.0)).max(0.0);
             // Center the card using its previous height. Its content determines
             // the next frame's height.

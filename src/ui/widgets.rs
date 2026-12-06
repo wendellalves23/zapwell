@@ -1259,15 +1259,35 @@ pub fn setting_row(
     ui.add_space(10.0);
 }
 
-pub fn paint_vertical_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.right_bottom(), bottom);
-    mesh.colored_vertex(rect.left_bottom(), bottom);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(mesh));
+/// Paints a vertical gradient with the corners of `rect`, from `top` at its
+/// top edge to `bottom` at its bottom. A cached one-pixel-wide, two-pixel-tall
+/// texture gives egui's anti-aliased rounded tessellation; the two colours are
+/// part of the cache key, so two screens never share a texture.
+pub fn paint_vertical_gradient(
+    ui: &Ui,
+    rect: Rect,
+    corners: egui::CornerRadius,
+    top: Color32,
+    bottom: Color32,
+) {
+    let id = egui::Id::unique(("vertical-gradient", top, bottom));
+    let texture = ui
+        .ctx()
+        .data(|data| data.get_temp::<egui::TextureHandle>(id));
+    let texture = texture.unwrap_or_else(|| {
+        let image = egui::ColorImage::new([1, 2], vec![top, bottom]);
+        let texture =
+            ui.ctx()
+                .load_texture("vertical-gradient", image, egui::TextureOptions::LINEAR);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter().add(
+        egui::epaint::RectShape::filled(rect, corners, Color32::WHITE)
+            .with_texture(texture.id(), uv),
+    );
 }
 
 /// The hover or selection behind a chat-list row: a rounded card inset from
@@ -2111,6 +2131,67 @@ pub fn dotted_chip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The login screen's gradient is a textured rect rather than a mesh, so
+    /// its corners are rounded with egui's anti-aliasing; the two colours
+    /// live in a cached one-pixel-wide texture.
+    #[test]
+    fn a_vertical_gradient_is_a_textured_rounded_rect() {
+        let ctx = egui::Context::default();
+        let corners = egui::CornerRadius {
+            nw: crate::window_shape::RADIUS,
+            ne: crate::window_shape::RADIUS,
+            ..egui::CornerRadius::ZERO
+        };
+        let top = egui::Color32::from_rgb(20, 30, 40);
+        let bottom = egui::Color32::from_rgb(5, 6, 7);
+        let mut texture = None;
+        let mut shape = None;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let rect = ui.max_rect();
+                        paint_vertical_gradient(ui, rect, corners, top, bottom);
+                    });
+                },
+            );
+            if let Some(found) = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) if rect.brush.is_some() => Some(rect.clone()),
+                    _ => None,
+                })
+            {
+                shape = Some(found);
+            }
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    if let egui::epaint::ImageData::Color(image) = &delta.image
+                        && image.size == [1, 2]
+                    {
+                        texture = Some((*id, image.pixels.clone()));
+                    }
+                }
+            }
+            // Headless tests must apply texture updates themselves.
+            output.textures_delta.clear();
+        }
+        let shape = shape.expect("a textured gradient rect");
+        assert_eq!(shape.corner_radius, corners);
+        assert_eq!(shape.fill, egui::Color32::WHITE);
+        let (id, pixels) = texture.expect("the gradient texture is uploaded");
+        assert_eq!(shape.brush.as_ref().unwrap().fill_texture_id, id);
+        assert_eq!(pixels, vec![top, bottom]);
+    }
 
     /// A menu open over a button, with a row for each of `labels` (one
     /// starting with `~` disabled), its first row focused, and the frames

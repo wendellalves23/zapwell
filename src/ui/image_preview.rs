@@ -68,19 +68,33 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // cannot reach the chat behind it. The field and every control over it come
     // from the palette, so the light theme reads as well as the dark one.
     let screen = ctx.content_rect();
+    // egui's Modal paints its backdrop square. Paint the dim into the
+    // modal's own layer first with the window's rounded corners, and leave
+    // the modal's backdrop transparent over it.
+    crate::window_shape::paint_modal_dim(
+        ctx,
+        egui::LayerId::new(egui::Order::Foreground, modal_id()),
+        palette.shadow,
+    );
     let area = egui::Area::new(modal_id())
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min);
     let response = egui::Modal::new(modal_id())
         .area(area)
-        .frame(egui::Frame::new().fill(palette.overlay))
-        .backdrop_color(palette.shadow)
+        // The window-sized fill inside is rounded; a frame fill here would
+        // paint the square corners back over it.
+        .frame(egui::Frame::new())
+        .backdrop_color(egui::Color32::TRANSPARENT)
         .show(ctx, |ui| {
             // Sized to the window with no margin around it, so the field runs
             // edge to edge.
             ui.set_min_size(screen.size());
             let window = Rect::from_min_size(screen.min, screen.size());
-            ui.painter().rect_filled(window, 0.0, palette.overlay);
+            ui.painter().rect_filled(
+                window,
+                crate::window_shape::outer_corners(ctx, window),
+                palette.overlay,
+            );
             // Claimed first, so every control drawn over it wins the click.
             // What reaches this is a click on the empty field, which closes the
             // viewer, as it does on the phone. It only takes clicks: focusable,
@@ -992,7 +1006,17 @@ fn strip_bar(
 ) {
     let palette = app.palette;
     let is_current = |item: &MediaItem| (item.id.as_str(), item.card) == current;
-    ui.painter().rect_filled(rect, 0.0, palette.shadow);
+    // The album is the window's bottom edge.
+    let outer = crate::window_shape::outer_corners(ui.ctx(), rect);
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius {
+            sw: outer.sw,
+            se: outer.se,
+            ..egui::CornerRadius::ZERO
+        },
+        palette.shadow,
+    );
     let inner = rect.shrink2(vec2(STRIP_PAD, STRIP_PAD));
     // Only the room the row cannot fill becomes padding. Adding half the width
     // on each side whatever the row needs made the content wider than the
@@ -1467,9 +1491,14 @@ pub fn show_sticker(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(theme::RADIUS + 4))
         .inner_margin(Margin::same(20))
         .shadow(palette.modal_shadow());
+    crate::window_shape::paint_modal_dim(
+        ctx,
+        egui::LayerId::new(egui::Order::Foreground, sticker_modal_id()),
+        palette.shadow,
+    );
     let response = egui::Modal::new(sticker_modal_id())
         .frame(card)
-        .backdrop_color(palette.shadow)
+        .backdrop_color(egui::Color32::TRANSPARENT)
         .show(ctx, |ui| {
             ui.set_width(side);
             ui.vertical_centered(|ui| {
