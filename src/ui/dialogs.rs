@@ -38,6 +38,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .backdrop_color(egui::Color32::TRANSPARENT)
         .show(ctx, |ui| {
             ui.set_width(match dialog {
+                Dialog::Switcher => {
+                    560.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
+                }
                 Dialog::Shortcuts => shortcuts_width(ui.ctx().content_rect().width()),
                 Dialog::About => 380.0,
                 Dialog::ConfirmUnlink => 380.0,
@@ -109,6 +112,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     button,
                 } => interactive_list(app, ui, &chat, &message, button),
                 Dialog::Labels => super::labels::manager(app, ui, &palette),
+                Dialog::Switcher => super::switcher::show(app, ui),
                 Dialog::Shortcuts => shortcuts(app, ui),
                 Dialog::About => about(app, ui),
                 Dialog::ConfirmUnlink => confirm_unlink(app, ui),

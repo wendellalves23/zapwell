@@ -280,7 +280,7 @@ const MAX_ERROR_TOASTS: usize = 3;
 const TYPING_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long the chat list's search waits after the last keystroke before it
 /// scans the archive, which takes seconds on a long history.
-const SEARCH_DELAY: Duration = Duration::from_millis(250);
+pub(crate) const SEARCH_DELAY: Duration = Duration::from_millis(250);
 /// How long other apps' media stays paused while the next voice message of a
 /// run downloads. A stalled download must not keep music paused for good.
 const VOICE_FETCH_HOLD: Duration = Duration::from_secs(10);
@@ -1111,6 +1111,10 @@ pub struct App {
     pub(crate) list_focus_deferred: Option<ChatId>,
     pub focus_composer: bool,
     pub focus_search: bool,
+    /// The quick switcher, while its dialog is open: its text, cursor and
+    /// message hits, kept here rather than on an account because it
+    /// searches across all of them.
+    pub switcher: Option<crate::ui::switcher::SwitcherState>,
     /// What the Settings page is filtered by.
     pub settings_search: String,
     pub focus_settings_search: bool,
@@ -1891,12 +1895,24 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
     use fastframe_tray::Event;
     Some(match event {
         Event::Show => Action::ShowWindow,
-        Event::Toggle | Event::Menu(TRAY_SHOW) if window_hidden => Action::ShowWindow,
-        Event::Toggle | Event::Menu(TRAY_SHOW) => Action::HideWindow,
+        Event::Toggle | Event::Menu(TRAY_SHOW) => toggle_action(window_hidden),
         Event::Menu(TRAY_LOCK) => Action::LockApp,
         Event::Menu(TRAY_QUIT) => Action::Quit,
         Event::Menu(_) => return None,
     })
+}
+
+/// What showing or hiding the window asks for, from the tray and from
+/// `zapwell toggle` alike: show it while it is hidden, hide it while it
+/// is up. Hiding still needs the tray item to bring it back, as
+/// [`Action::HideWindow`] already rules, so on a desktop with no panel
+/// showing the tray a toggle from command alone can only show.
+fn toggle_action(window_hidden: bool) -> Action {
+    if window_hidden {
+        Action::ShowWindow
+    } else {
+        Action::HideWindow
+    }
 }
 
 /// The tray item: ZapWell's icon, and a menu of the newest unread chats, to
@@ -2457,6 +2473,7 @@ impl App {
             list_focus_deferred: None,
             focus_composer: false,
             focus_search: false,
+            switcher: None,
             settings_search: String::new(),
             focus_settings_search: false,
             settings_tab: crate::ui::settings::SettingsTab::General,
@@ -2787,6 +2804,7 @@ impl App {
                 .send(Command::ForgetGroupHistory { chat, round });
         }
         self.dialog = None;
+        self.switcher = None;
         self.schedule_draft = None;
         self.player.stop();
         self.video.stop();
@@ -3505,6 +3523,7 @@ impl App {
         for command in commands {
             match command {
                 ControlCommand::Show => self.actions.push(Action::ShowWindow),
+                ControlCommand::Toggle => self.actions.push(toggle_action(self.window_hidden)),
                 ControlCommand::ReloadThemes => self.actions.push(Action::ReloadThemes),
                 ControlCommand::Quit => self.actions.push(Action::Quit),
                 ControlCommand::Ping => {}
@@ -5636,12 +5655,34 @@ impl App {
                 }
             }
             Event::SearchHits { query, messages } => {
-                if query == self.search.trim() {
-                    // Locked chats' messages stay out of plain search.
-                    self.search_hits = messages
-                        .into_iter()
-                        .filter(|message| self.chat(&message.chat).is_none_or(|chat| !chat.locked))
-                        .collect();
+                // Locked chats' messages stay out of plain search, here
+                // and in the switcher alike. The account these came from
+                // is the one on screen while its events apply.
+                let hits: Vec<Message> = messages
+                    .into_iter()
+                    .filter(|message| self.chat(&message.chat).is_none_or(|chat| !chat.locked))
+                    .collect();
+                // While the switcher is open, hits for its query are the
+                // switcher's alone: they must never land in the chat
+                // list's results, whose text the switcher never touches.
+                // Hits for the list's own query still land there, so a
+                // scan asked before the switcher opened is not lost.
+                let to_switcher = matches!(self.dialog, Some(Dialog::Switcher))
+                    && self
+                        .switcher
+                        .as_ref()
+                        .is_some_and(|state| state.query.trim() == query);
+                if to_switcher {
+                    let origin = self.account().id.clone();
+                    if let Some(state) = self.switcher.as_mut() {
+                        state.message_hits.retain(|(account, _)| account != &origin);
+                        state
+                            .message_hits
+                            .extend(hits.into_iter().map(|message| (origin.clone(), message)));
+                        state.hits_query = Some(query);
+                    }
+                } else if query == self.search.trim() {
+                    self.search_hits = hits;
                 }
             }
             Event::Incoming { chat, message } => self.maybe_notify(&chat, &message),
@@ -7351,6 +7392,32 @@ impl App {
         self.backend.send(Command::SearchMessages { query });
     }
 
+    /// Asks every account's archive to be scanned for the switcher's
+    /// query, through the same scan the chat list search uses. A query
+    /// the guards refuse answers as empty at once, so the switcher
+    /// stops saying it is searching.
+    fn request_switcher_search(&mut self) {
+        let query = match self.switcher.as_mut() {
+            Some(state) => {
+                state.search_due = None;
+                state.query.trim().to_owned()
+            }
+            None => return,
+        };
+        if query.is_empty() || self.locked_folder_open() || self.secret_code_matched() {
+            if let Some(state) = self.switcher.as_mut() {
+                state.message_hits.clear();
+                state.hits_query = Some(query);
+            }
+            return;
+        }
+        for account in &mut self.accounts {
+            account.backend.send(Command::SearchMessages {
+                query: query.clone(),
+            });
+        }
+    }
+
     /// Asks for the open chat's matches, for the query and day in force.
     fn request_chat_search(&mut self) {
         self.chat_search_selected = None;
@@ -8909,6 +8976,15 @@ impl App {
                 ctx.request_repaint_after(left);
             }
         }
+        // The switcher's query scans the same way, in every account.
+        if let Some(due) = self.switcher.as_ref().and_then(|state| state.search_due) {
+            let left = due.saturating_duration_since(now);
+            if left.is_zero() {
+                self.request_switcher_search();
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
         for account in &mut self.accounts {
             if account.settings_dirty {
                 account.save_settings(&self.files);
@@ -9423,6 +9499,20 @@ impl App {
                     Page::Settings
                 };
                 self.apply(Action::Open(page), ctx);
+            }
+            Action::ToggleSwitcher => {
+                if matches!(self.dialog, Some(Dialog::Switcher)) {
+                    // Closing lands where focus was, as Escape does.
+                    self.apply(Action::CloseDialog, ctx);
+                } else if self.is_linked() {
+                    // Behind the app lock this never runs (it is not in
+                    // `allowed_while_locked`), and with nothing linked
+                    // there is nothing to switch between.
+                    let focus_before = ctx.memory(|memory| memory.focused());
+                    self.switcher = Some(crate::ui::switcher::SwitcherState::new(focus_before));
+                    self.dialog = Some(Dialog::Switcher);
+                    ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
+                }
             }
             Action::OpenChat(id) => {
                 // A chat where someone mentioned us opens at the mention, as
@@ -11147,6 +11237,11 @@ impl App {
                     self.new_group = Some(draft);
                 }
                 self.clear_composer_popups();
+                // A dialog opened in the switcher's place (its own New
+                // chat or shortcuts row) leaves no switcher state behind.
+                if matches!(self.dialog, Some(Dialog::Switcher)) && dialog != Dialog::Switcher {
+                    self.switcher = None;
+                }
                 if matches!(&dialog, Dialog::CreatePoll(_)) && !self.poll_creating {
                     self.poll_draft = Default::default();
                 }
@@ -11236,6 +11331,23 @@ impl App {
                 {
                     return;
                 }
+                // The quick switcher keeps no state past its dialog. When
+                // its own activation already replaced the dialog (opening
+                // a chat or switching account clears `dialog`, a dialog
+                // row replaces it), this close only drops the state and
+                // leaves what now shows alone. Closing the switcher
+                // itself gives focus back to what held it before.
+                let was_switcher = matches!(self.dialog, Some(Dialog::Switcher));
+                let had_switcher = self.switcher.is_some();
+                let switcher_focus = if was_switcher {
+                    self.switcher.take().and_then(|state| state.focus_before)
+                } else {
+                    self.switcher = None;
+                    None
+                };
+                if had_switcher && !was_switcher {
+                    return;
+                }
                 self.account_mut().schedule_draft = None;
                 self.account_mut().snooze_draft = None;
                 if let Some((chat, round)) = self
@@ -11283,7 +11395,11 @@ impl App {
                 self.group_description_edit = None;
                 // A group on its way still opens once WhatsApp makes it.
                 self.new_group = None;
-                self.refocus_composer(ctx);
+                if was_switcher && let Some(id) = switcher_focus {
+                    ctx.memory_mut(|memory| memory.request_focus(id));
+                } else {
+                    self.refocus_composer(ctx);
+                }
             }
             Action::EditContact { id, name } => {
                 let first = self.contacts.get(&id).and_then(Contact::first_name);
@@ -11613,8 +11729,9 @@ impl App {
                     self.unread_kept.insert(id);
                 }
             }
-            // Ctrl+K and Ctrl+Shift+F search the chat list everywhere; Ctrl+F
-            // searches the open chat when there is one.
+            // Ctrl+Shift+F searches the chat list everywhere; Ctrl+F
+            // searches the open chat when there is one. Ctrl+K opens the
+            // quick switcher instead.
             Action::FocusSearch => self.actions.push(Action::FocusChatList),
             Action::FocusChatList => {
                 // The list search takes over Escape and Enter from the chat's.
@@ -34704,6 +34821,101 @@ mod tests {
         assert_eq!(queries, ["a"], "the waiting scan still runs");
     }
 
+    /// The switcher scans through the chat list search's own debounce
+    /// and worker path, but its hits land in the switcher alone: the
+    /// list's search text and results are never written by it, and a
+    /// locked chat's hit is filtered on receipt as in the list.
+    #[test]
+    fn the_switcher_scans_through_the_list_search_and_keeps_its_hits() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let ada = "1@s.whatsapp.net";
+        let locked_chat = "2@s.whatsapp.net";
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
+        let mut locked = Chat::new(locked_chat.into(), "Locked".into());
+        locked.locked = true;
+        app.chats.push(locked);
+        app.search = "list query".into();
+
+        app.apply(Action::ToggleSwitcher, &ctx);
+        assert_eq!(app.dialog, Some(Dialog::Switcher));
+        let state = app.switcher.as_mut().unwrap();
+        state.query = "eng".into();
+        state.search_due = Some(Instant::now());
+        app.tick(&ctx);
+        let queries: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::SearchMessages { query } => Some(query),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            queries,
+            ["eng"],
+            "the switcher's query scans once, after the wait"
+        );
+        assert!(app.switcher.as_ref().unwrap().search_due.is_none());
+
+        events_for(
+            &mut app,
+            Event::SearchHits {
+                query: "eng".into(),
+                messages: vec![message(ada, "hit", 10), message(locked_chat, "secret", 20)],
+            },
+        );
+        let state = app.switcher.as_ref().unwrap();
+        assert_eq!(state.hits_query.as_deref(), Some("eng"));
+        assert_eq!(
+            state.message_hits.len(),
+            1,
+            "the locked chat's hit stays out"
+        );
+        assert_eq!(state.message_hits[0].1.id, "hit");
+        assert_eq!(
+            app.search, "list query",
+            "the list search text is untouched"
+        );
+        assert!(
+            app.search_hits.is_empty(),
+            "the hits are the switcher's, not the list's"
+        );
+
+        let found = crate::ui::switcher::entries(&app, "eng");
+        let entry = found
+            .iter()
+            .find(|entry| matches!(entry, crate::ui::switcher::Entry::Message { .. }))
+            .unwrap();
+        assert_eq!(
+            crate::ui::switcher::activate(&app, entry),
+            [
+                Action::OpenMessage {
+                    chat: ada.into(),
+                    message: "hit".into(),
+                },
+                Action::CloseDialog,
+            ]
+        );
+        app.apply(Action::ToggleSwitcher, &ctx);
+        assert_eq!(app.dialog, None);
+        assert!(app.switcher.is_none());
+        assert_eq!(app.search, "list query");
+    }
+
+    #[test]
+    fn the_switcher_stays_shut_behind_the_app_lock() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.settings.app_lock_hash = Some(crate::app_lock::verifier("secret"));
+        app.lock_app();
+        assert!(app.app_lock.is_locked());
+        app.apply(Action::ToggleSwitcher, &ctx);
+        assert_eq!(app.dialog, None);
+        assert!(app.switcher.is_none());
+    }
+
     #[test]
     fn quotes_and_search_hits_flash_their_message_until_the_chat_changes() {
         let mut app = app();
@@ -34768,7 +34980,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_f_searches_the_open_chat_in_the_pane_and_ctrl_k_the_list() {
+    fn ctrl_f_searches_the_open_chat_in_the_pane_and_ctrl_shift_f_the_list() {
         let mut app = app();
         let ctx = egui::Context::default();
         // Without an open chat there is nothing to search inside.
@@ -34779,7 +34991,7 @@ mod tests {
         assert!(app.chat_search_visible());
         assert!(app.focus_chat_search);
         assert!(!app.focus_composer, "the pane's field takes the keyboard");
-        // Ctrl+K searches the chat list, and closes the pane.
+        // Ctrl+Shift+F searches the chat list, and closes the pane.
         app.apply(Action::FocusSearch, &ctx);
         app.apply_actions(&ctx);
         assert!(app.focus_search);

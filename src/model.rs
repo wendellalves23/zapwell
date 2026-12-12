@@ -2935,6 +2935,9 @@ pub struct InfoPanel {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dialog {
+    /// The Ctrl+K quick switcher over chats, messages, contacts, labels
+    /// and accounts.
+    Switcher,
     Shortcuts,
     About,
     ConfirmUnlink,
@@ -3195,6 +3198,8 @@ pub enum Action {
     Open(Page),
     /// Opens settings, or closes them when they are already showing.
     ToggleSettings,
+    /// Opens the quick switcher, or closes it when it is already showing.
+    ToggleSwitcher,
     /// Steps back to the previously visited page, chat, or dialog, as a
     /// browser's back button does.
     NavigateBack,

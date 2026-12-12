@@ -30,6 +30,7 @@ pub mod polls;
 pub mod rail;
 pub mod schedule;
 pub mod settings;
+pub mod switcher;
 pub mod update;
 mod voice_bar;
 pub mod widgets;

@@ -278,17 +278,12 @@ fn script() -> Vec<Cue> {
     let mut cues = Vec::new();
     let mut add = |at, gesture| cues.push(Cue { at, gesture });
     let left = PointerButton::Primary;
-    add(0.0, Key(egui::Key::K, command(), "Ctrl + K · Search chats"));
+    add(
+        0.0,
+        Key(egui::Key::K, command(), "Ctrl + K · Quick switcher"),
+    );
     add(0.8, Move(Label("Rust Berlin")));
     add(1.15, Click(left));
-    add(
-        1.7,
-        Key(
-            egui::Key::Escape,
-            Modifiers::NONE,
-            "Esc · Return to the chat",
-        ),
-    );
     add(
         2.1,
         Key(

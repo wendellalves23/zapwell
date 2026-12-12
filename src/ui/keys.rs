@@ -49,6 +49,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         sticker_view_keys(app, ctx);
         return;
     }
+    if matches!(app.dialog, Some(Dialog::Switcher)) {
+        switcher_keys(app, ctx);
+        return;
+    }
     let editing_text = ctx.text_edit_focused();
     let find = find_action(app);
     let archive = archive_action(app);
@@ -98,7 +102,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 Action::LockApp,
             );
         }
-        key(Modifiers::COMMAND, Key::K, Action::FocusSearch);
+        key(Modifiers::COMMAND, Key::K, Action::ToggleSwitcher);
         if let Some(next_account) = next_account {
             key(Modifiers::COMMAND | Modifiers::SHIFT, Key::A, next_account);
         }
@@ -1014,6 +1018,53 @@ fn video_keys(app: &mut App, ctx: &egui::Context) {
     app.actions.extend(actions);
 }
 
+/// Handles keys while the quick switcher is open. Escape closes it,
+/// Ctrl+K toggles it off, Up and Down walk the rows (wrapping), and Enter
+/// activates the row under the cursor: all taken before the field reads
+/// keys, so Enter does not surrender the field's focus first. Typing is
+/// left for the field, and no other chord reaches the chats behind the
+/// modal, Alt+arrows and Ctrl+N included.
+fn switcher_keys(app: &mut App, ctx: &egui::Context) {
+    let query = app
+        .switcher
+        .as_ref()
+        .map(|state| state.query.clone())
+        .unwrap_or_default();
+    let entries = super::switcher::entries(app, &query);
+    let len = entries.len();
+    let cursor = app.switcher.as_ref().map(|state| state.cursor).unwrap_or(0);
+    let mut actions = Vec::new();
+    let mut activate = false;
+    let mut step: i32 = 0;
+    ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Escape) {
+            actions.push(Action::CloseDialog);
+        } else if input.consume_key(Modifiers::COMMAND, Key::K) {
+            actions.push(Action::ToggleSwitcher);
+        } else if take_plain(input, Key::Enter) {
+            activate = true;
+        } else if take_plain(input, Key::ArrowDown) {
+            step = 1;
+        } else if take_plain(input, Key::ArrowUp) {
+            step = -1;
+        }
+    });
+    if activate && let Some(entry) = entries.get(cursor) {
+        actions.extend(super::switcher::activate(app, entry));
+    }
+    if step != 0 && len > 0 {
+        if let Some(state) = app.switcher.as_mut() {
+            state.cursor = if step > 0 {
+                (state.cursor + 1) % len
+            } else {
+                (state.cursor + len - 1) % len
+            };
+        }
+        ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
+    }
+    app.actions.extend(actions);
+}
+
 /// Handles keys while a sticker is shown large: Escape closes it, and no
 /// chat shortcut or typing reaches the chat behind it.
 fn sticker_view_keys(app: &mut App, ctx: &egui::Context) {
@@ -1113,7 +1164,11 @@ const DELETE_FOR_EVERYONE_KEYS: &str = if cfg!(target_os = "macos") {
 
 /// Shortcuts shown in the help dialog.
 pub const SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+K / Ctrl+Shift+F", "Search chats"),
+    (
+        "Ctrl+K",
+        "Quick switcher: chats, messages, contacts, labels, accounts",
+    ),
+    ("Ctrl+Shift+F", "Search chats"),
     ("Ctrl+F", "Search the open chat or the settings"),
     (
         "↑ / ↓, Enter",
@@ -1273,6 +1328,87 @@ mod tests {
         assert!(matches!(find_action(&app), Action::FocusSettingsSearch));
         app.page = Page::Wallpaper;
         assert!(matches!(find_action(&app), Action::FocusSearch));
+    }
+
+    /// Ctrl+K opens the quick switcher; Ctrl+Shift+F keeps the chat list
+    /// search it used to share the binding with.
+    #[test]
+    fn ctrl_k_toggles_the_switcher_and_ctrl_shift_f_searches_the_list() {
+        let (_root, mut app, _) = app_with_chats(1);
+        let ctx = egui::Context::default();
+        app.actions.clear();
+        assert!(!press(&mut app, &ctx, Key::K, Modifiers::COMMAND));
+        assert!(
+            matches!(app.actions.as_slice(), [Action::ToggleSwitcher]),
+            "{:?}",
+            app.actions
+        );
+        app.actions.clear();
+        assert!(!press(
+            &mut app,
+            &ctx,
+            Key::F,
+            Modifiers::COMMAND | Modifiers::SHIFT
+        ));
+        assert!(
+            matches!(app.actions.as_slice(), [Action::FocusSearch]),
+            "{:?}",
+            app.actions
+        );
+    }
+
+    /// While the switcher is open the arrows walk its rows with wrap,
+    /// Enter activates the row under the cursor, and Escape and a second
+    /// Ctrl+K close it. No other chord reaches the chats behind it.
+    #[test]
+    fn the_open_switcher_takes_only_its_own_keys() {
+        let (_root, mut app, ids) = app_with_chats(3);
+        let ctx = egui::Context::default();
+        app.dialog = Some(Dialog::Switcher);
+        app.switcher = Some(crate::ui::switcher::SwitcherState::new(None));
+        let len = crate::ui::switcher::entries(&app, "").len();
+        assert!(len > 3, "chats, destinations and actions: {len}");
+
+        // Down and Up wrap at both ends.
+        app.switcher.as_mut().unwrap().cursor = len - 1;
+        app.actions.clear();
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, 0);
+        press(&mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, len - 1);
+        assert!(app.actions.is_empty(), "moving asks for nothing");
+
+        // Enter opens the row under the cursor and closes the switcher.
+        app.switcher.as_mut().unwrap().cursor = 0;
+        app.actions.clear();
+        press(&mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            app.actions,
+            [Action::OpenChat(ids[0].clone()), Action::CloseDialog]
+        );
+
+        // Escape closes it, as does Ctrl+K again.
+        for (key, modifiers, expected) in [
+            (Key::Escape, Modifiers::NONE, Action::CloseDialog),
+            (Key::K, Modifiers::COMMAND, Action::ToggleSwitcher),
+        ] {
+            app.actions.clear();
+            press(&mut app, &ctx, key, modifiers);
+            assert_eq!(app.actions, [expected]);
+        }
+
+        // Alt+Down switches no chat, and Ctrl+N opens nothing, behind it.
+        app.open_chat = Some(ids[1].clone());
+        for (key, modifiers) in [
+            (Key::ArrowDown, Modifiers::ALT),
+            (Key::ArrowUp, Modifiers::ALT),
+            (Key::N, Modifiers::COMMAND),
+        ] {
+            app.actions.clear();
+            press(&mut app, &ctx, key, modifiers);
+            assert!(app.actions.is_empty(), "{key:?}: {:?}", app.actions);
+        }
+        assert_eq!(app.open_chat.as_deref(), Some(ids[1].as_str()));
     }
 
     /// An app with three texts in its open chat, the message list focused.

@@ -49,6 +49,9 @@ pub enum Outcome {
 pub enum ControlCommand {
     /// Shows or creates the window.
     Show,
+    /// Shows the window while it is hidden, hides it while it is up: for
+    /// a desktop global shortcut bound to `zapwell toggle`.
+    Toggle,
     /// Reload local theme files without opening the window.
     ReloadThemes,
     /// Quits, as the tray's Quit does: from the launcher's Quit action.
@@ -247,6 +250,7 @@ fn parse(verb: &str) -> Option<ControlCommand> {
     }
     match verb {
         "show" => Some(ControlCommand::Show),
+        "toggle" => Some(ControlCommand::Toggle),
         "reload-themes" => Some(ControlCommand::ReloadThemes),
         "quit" => Some(ControlCommand::Quit),
         "ping" => Some(ControlCommand::Ping),
@@ -379,6 +383,7 @@ mod tests {
     #[test]
     fn only_our_own_verbs_are_understood() {
         assert_eq!(parse("show"), Some(ControlCommand::Show));
+        assert_eq!(parse("toggle"), Some(ControlCommand::Toggle));
         assert_eq!(parse("ping"), Some(ControlCommand::Ping));
         assert_eq!(parse("reload-themes"), Some(ControlCommand::ReloadThemes));
         assert_eq!(
@@ -484,6 +489,9 @@ mod tests {
         assert!(matches!(fall_back("ping", never), Outcome::Unanswered));
         assert!(matches!(fall_back(INVITE, || true), Outcome::Outdated));
         assert!(matches!(fall_back(INVITE, || false), Outcome::Unanswered));
+        // A copy that declines `toggle` is asked to show its window, as
+        // with any other request beyond showing it.
+        assert!(matches!(fall_back("toggle", || true), Outcome::Outdated));
         assert!(matches!(
             fall_back("open 20123456789@s.whatsapp.net", || true),
             Outcome::Outdated
@@ -496,6 +504,7 @@ mod tests {
     fn older_copies_are_asked_only_what_they_know() {
         assert_eq!(legacy_verb("show"), "show");
         assert_eq!(legacy_verb("ping"), "ping");
+        assert_eq!(legacy_verb("toggle"), "show");
         assert_eq!(legacy_verb(INVITE), "show");
         assert_eq!(legacy_verb("open 20123456789@s.whatsapp.net"), "show");
     }
@@ -600,6 +609,7 @@ mod tests {
         let second = claim(&dir, "show", &Queue::default(), &waker);
         assert!(matches!(second, fastframe_instance::Claim::Running(reply) if reply == OK));
         assert!(matches!(send(&dir, "reload-themes"), Sent::Taken));
+        assert!(matches!(send(&dir, "toggle"), Sent::Taken));
         assert!(matches!(send(&dir, "quit"), Sent::Taken));
         assert!(
             matches!(send(&dir, "frobnicate"), Sent::Older),
@@ -629,6 +639,7 @@ mod tests {
             vec![
                 ControlCommand::Show,
                 ControlCommand::ReloadThemes,
+                ControlCommand::Toggle,
                 ControlCommand::Quit,
                 ControlCommand::Show,
             ]

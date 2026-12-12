@@ -1,0 +1,1626 @@
+//! The Ctrl+K quick switcher: one field over chats, message hits,
+//! contacts, labels and accounts, plus the rail's destinations and a few
+//! actions. It is a dialog of its own: the field keeps keyboard focus, the
+//! arrows move a cursor over the rows (exposed to a screen reader through
+//! `list_nav`, never by moving focus), Enter or a click activates the row
+//! under the cursor, and Escape or Ctrl+K again closes it and gives focus
+//! back to whatever held it before.
+
+use std::collections::HashSet;
+use std::time::Instant;
+
+use egui::{Align, CornerRadius, Layout, Rect, Sense, pos2, vec2};
+
+use crate::account::Account;
+use crate::app::App;
+use crate::i18n::gettext;
+use crate::model::{AccountId, Action, Chat, ChatId, Dialog, Message};
+use crate::theme::{self, Icon, Palette};
+
+use super::rail::Destination;
+use super::widgets;
+
+/// The switcher's own state, on the app beside the other dialogs' fields:
+/// its text, the row the arrows reached, where focus was before it opened,
+/// and the message hits for the query they answer (`hits_query`), gathered
+/// through the chat list search's own archive scan.
+#[derive(Clone, Debug)]
+pub struct SwitcherState {
+    pub query: String,
+    pub cursor: usize,
+    pub focus_before: Option<egui::Id>,
+    /// The field takes focus on the next frame drawn, then this clears.
+    pub focus_field: bool,
+    /// Message hits for `hits_query`, by the account each came from.
+    /// Locked chats are already filtered out of these on receipt.
+    pub message_hits: Vec<(AccountId, Message)>,
+    /// The query the hits answer, or none before the first scan lands, so
+    /// "Searching…" can be told from "no messages".
+    pub hits_query: Option<String>,
+    /// When the typed query is scanned for, once typing rests.
+    pub search_due: Option<Instant>,
+}
+
+impl SwitcherState {
+    pub fn new(focus_before: Option<egui::Id>) -> Self {
+        Self {
+            query: String::new(),
+            cursor: 0,
+            focus_before,
+            focus_field: true,
+            message_hits: Vec::new(),
+            hits_query: None,
+            search_due: None,
+        }
+    }
+}
+
+/// One row of the switcher, in the section its kind names. Carries ids
+/// only: activation turns it back into the actions the window already
+/// knows, so a row from another account switches there first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    Chat {
+        account: AccountId,
+        chat: ChatId,
+        title: String,
+        detail: String,
+        unread: u32,
+    },
+    Message {
+        account: AccountId,
+        chat: ChatId,
+        message: String,
+        title: String,
+        snippet: String,
+    },
+    Contact {
+        account: AccountId,
+        id: ChatId,
+        name: String,
+    },
+    Label {
+        account: AccountId,
+        label: String,
+        name: String,
+    },
+    Account {
+        account: AccountId,
+        label: String,
+        unread_chats: u32,
+        current: bool,
+    },
+    Go {
+        label: String,
+        kind: Destination,
+    },
+    Act {
+        label: String,
+        kind: ActKind,
+    },
+}
+
+/// What an Actions row does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActKind {
+    NewChat,
+    Shortcuts,
+    LockApp,
+    ToggleSidebar,
+}
+
+/// The switcher's sections, in the order they are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Chats,
+    Messages,
+    Contacts,
+    Labels,
+    Accounts,
+    GoTo,
+    Actions,
+}
+
+impl Section {
+    fn title(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Chats => gettext(locale, "Chats"),
+            Self::Messages => gettext(locale, "Messages"),
+            Self::Contacts => gettext(locale, "Contacts"),
+            Self::Labels => gettext(locale, "Labels"),
+            Self::Accounts => gettext(locale, "Accounts"),
+            Self::GoTo => gettext(locale, "Go to"),
+            Self::Actions => gettext(locale, "Actions"),
+        }
+    }
+}
+
+/// How many rows each section shows at most: labels and accounts show
+/// every match, as there are few of either.
+const MAX_CHATS: usize = 8;
+const MAX_MESSAGES: usize = 8;
+const MAX_CONTACTS: usize = 5;
+
+/// Every row the switcher offers for `query`, in section order. Pure over
+/// the app's accounts: archived chats are included, locked chats never
+/// are, and names are matched on their search keys over title, number
+/// and last-message summary.
+pub fn entries(app: &App, query: &str) -> Vec<Entry> {
+    sections(app, query)
+        .into_iter()
+        .flat_map(|(_, list)| list)
+        .collect()
+}
+
+/// Whether a message scan for the switcher's typed query is still due:
+/// the query is not empty and no hits for it have landed yet.
+pub(crate) fn search_pending(app: &App) -> bool {
+    let Some(state) = &app.switcher else {
+        return false;
+    };
+    let query = state.query.trim();
+    !query.is_empty() && state.hits_query.as_deref() != Some(query)
+}
+
+/// The sections for `query`: chats, messages, contacts, labels, accounts
+/// (only with more than one), then the destinations and actions.
+fn sections(app: &App, query: &str) -> Vec<(Section, Vec<Entry>)> {
+    let needle = crate::util::search_key(query.trim());
+    vec![
+        (Section::Chats, chat_entries(app, &needle)),
+        (Section::Messages, message_entries(app, query.trim())),
+        (Section::Contacts, contact_entries(app, &needle)),
+        (Section::Labels, label_entries(app, &needle)),
+        (Section::Accounts, account_entries(app, &needle)),
+        (Section::GoTo, go_entries(app, &needle)),
+        (Section::Actions, act_entries(app, &needle)),
+    ]
+}
+
+/// How well `key` (a search key) matches `needle`: a name prefix beats a
+/// word prefix, which beats a substring. `None` for no match.
+fn name_rank(key: &str, needle: &str) -> Option<u8> {
+    if key.starts_with(needle) {
+        return Some(0);
+    }
+    let words: Vec<&str> = key
+        .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let parts: Vec<&str> = needle
+        .split_whitespace()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if !parts.is_empty()
+        && parts
+            .iter()
+            .all(|part| words.iter().any(|word| word.starts_with(part)))
+    {
+        return Some(1);
+    }
+    key.contains(needle).then_some(2)
+}
+
+/// Whether a phone number (digits) matches `needle`, as typed or as its
+/// digits alone: "+1 (555)" finds "1555…".
+fn phone_matches(phone: &str, needle: &str) -> bool {
+    if phone.contains(needle) {
+        return true;
+    }
+    let digits: String = needle.chars().filter(char::is_ascii_digit).collect();
+    !digits.is_empty() && phone.contains(&digits)
+}
+
+fn chat_entries(app: &App, needle: &str) -> Vec<Entry> {
+    struct Cand {
+        entry: Entry,
+        rank: u8,
+        pinned: bool,
+        activity: i64,
+        account: AccountId,
+        chat: ChatId,
+    }
+    let mut found = Vec::new();
+    for (index, account) in app.accounts.iter().enumerate() {
+        for chat in &account.chats {
+            // A locked chat never appears here, not even its title.
+            if chat.locked {
+                continue;
+            }
+            let title = chat_title_for(app, index, account, chat);
+            let rank = if needle.is_empty() {
+                0
+            } else {
+                let key = crate::util::search_key(&title);
+                match name_rank(&key, needle) {
+                    Some(rank) => rank,
+                    None if chat
+                        .phone()
+                        .is_some_and(|phone| phone_matches(phone, needle)) =>
+                    {
+                        3
+                    }
+                    None if chat.last.as_ref().is_some_and(|last| {
+                        crate::util::search_matches(&crate::util::search_key(&last.summary), needle)
+                    }) =>
+                    {
+                        4
+                    }
+                    None => continue,
+                }
+            };
+            found.push(Cand {
+                entry: Entry::Chat {
+                    account: account.id.clone(),
+                    chat: chat.id.clone(),
+                    detail: chat
+                        .last
+                        .as_ref()
+                        .map(|last| last.summary.clone())
+                        .unwrap_or_default(),
+                    title,
+                    unread: chat.unread,
+                },
+                rank,
+                pinned: chat.pinned,
+                activity: chat.last_activity,
+                account: account.id.clone(),
+                chat: chat.id.clone(),
+            });
+        }
+    }
+    found.sort_by(|a, b| {
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| b.pinned.cmp(&a.pinned))
+            .then_with(|| b.activity.cmp(&a.activity))
+            .then_with(|| a.account.as_str().cmp(b.account.as_str()))
+            .then_with(|| a.chat.cmp(&b.chat))
+    });
+    found.truncate(MAX_CHATS);
+    found.into_iter().map(|cand| cand.entry).collect()
+}
+
+fn message_entries(app: &App, query: &str) -> Vec<Entry> {
+    let Some(state) = &app.switcher else {
+        return Vec::new();
+    };
+    if query.is_empty() || state.hits_query.as_deref() != Some(query) {
+        return Vec::new();
+    }
+    let mut hits = state.message_hits.clone();
+    hits.sort_by(|a, b| {
+        b.1.timestamp
+            .cmp(&a.1.timestamp)
+            .then_with(|| a.0.as_str().cmp(b.0.as_str()))
+            .then_with(|| a.1.chat.cmp(&b.1.chat))
+            .then_with(|| a.1.id.cmp(&b.1.id))
+    });
+    hits.truncate(MAX_MESSAGES);
+    hits.into_iter()
+        .map(|(account_id, message)| {
+            let title = message_chat_title(app, &account_id, &message.chat);
+            Entry::Message {
+                account: account_id,
+                chat: message.chat.clone(),
+                message: message.id.clone(),
+                title,
+                snippet: message.summary_in(app.locale),
+            }
+        })
+        .collect()
+}
+
+fn contact_entries(app: &App, needle: &str) -> Vec<Entry> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    struct Cand {
+        entry: Entry,
+        rank: u8,
+        name_key: String,
+        account: AccountId,
+        id: ChatId,
+    }
+    let mut found = Vec::new();
+    for (index, account) in app.accounts.iter().enumerate() {
+        let talked_to: HashSet<&str> = account.chats.iter().map(|chat| chat.id.as_str()).collect();
+        for contact in account.contacts.values() {
+            if crate::model::phone_of(&contact.id).is_none()
+                || account.me.as_deref() == Some(contact.id.as_str())
+                || talked_to.contains(contact.id.as_str())
+            {
+                continue;
+            }
+            let name = if index == app.active {
+                app.display_name(&contact.id)
+            } else {
+                person_name_for(account, &contact.id, None)
+            };
+            let name_key = crate::util::search_key(&name);
+            let rank = match name_rank(&name_key, needle) {
+                Some(rank) => rank,
+                None if crate::model::phone_of(&contact.id)
+                    .is_some_and(|phone| phone_matches(phone, needle)) =>
+                {
+                    3
+                }
+                None => continue,
+            };
+            found.push(Cand {
+                entry: Entry::Contact {
+                    account: account.id.clone(),
+                    id: contact.id.clone(),
+                    name,
+                },
+                rank,
+                name_key,
+                account: account.id.clone(),
+                id: contact.id.clone(),
+            });
+        }
+    }
+    found.sort_by(|a, b| {
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| a.name_key.cmp(&b.name_key))
+            .then_with(|| a.account.as_str().cmp(b.account.as_str()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    found.truncate(MAX_CONTACTS);
+    found.into_iter().map(|cand| cand.entry).collect()
+}
+
+fn label_entries(app: &App, needle: &str) -> Vec<Entry> {
+    struct Cand {
+        entry: Entry,
+        rank: u8,
+        name_key: String,
+        account: AccountId,
+        label: String,
+    }
+    let mut found = Vec::new();
+    for account in &app.accounts {
+        for label in &account.labels {
+            let name_key = crate::util::search_key(&label.name);
+            let rank = if needle.is_empty() {
+                0
+            } else {
+                match name_rank(&name_key, needle) {
+                    Some(rank) => rank,
+                    None => continue,
+                }
+            };
+            found.push(Cand {
+                entry: Entry::Label {
+                    account: account.id.clone(),
+                    label: label.id.clone(),
+                    name: label.name.clone(),
+                },
+                rank,
+                name_key,
+                account: account.id.clone(),
+                label: label.id.clone(),
+            });
+        }
+    }
+    found.sort_by(|a, b| {
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| a.name_key.cmp(&b.name_key))
+            .then_with(|| a.account.as_str().cmp(b.account.as_str()))
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    found.into_iter().map(|cand| cand.entry).collect()
+}
+
+fn account_entries(app: &App, needle: &str) -> Vec<Entry> {
+    if app.accounts.len() <= 1 {
+        return Vec::new();
+    }
+    struct Cand {
+        entry: Entry,
+        rank: u8,
+        current: bool,
+        name_key: String,
+        account: AccountId,
+    }
+    let mut found = Vec::new();
+    for (index, account) in app.accounts.iter().enumerate() {
+        let label = account.display_label(app.locale);
+        let name_key = crate::util::search_key(&label);
+        let rank = if needle.is_empty() {
+            0
+        } else {
+            match name_rank(&name_key, needle) {
+                Some(rank) => rank,
+                None if account
+                    .phone()
+                    .is_some_and(|phone| phone_matches(&phone, needle)) =>
+                {
+                    3
+                }
+                None => continue,
+            }
+        };
+        found.push(Cand {
+            entry: Entry::Account {
+                account: account.id.clone(),
+                label,
+                unread_chats: account.unread_chat_count(),
+                current: index == app.active,
+            },
+            rank,
+            current: index == app.active,
+            name_key,
+            account: account.id.clone(),
+        });
+    }
+    found.sort_by(|a, b| {
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| b.current.cmp(&a.current))
+            .then_with(|| a.name_key.cmp(&b.name_key))
+            .then_with(|| a.account.as_str().cmp(b.account.as_str()))
+    });
+    found.into_iter().map(|cand| cand.entry).collect()
+}
+
+fn go_entries(app: &App, needle: &str) -> Vec<Entry> {
+    let mut found: Vec<(u8, Entry)> = Vec::new();
+    for kind in [
+        Destination::Chats,
+        Destination::Calls,
+        Destination::Starred,
+        Destination::Archived,
+        Destination::Snoozed,
+        Destination::Locked,
+        Destination::Settings,
+    ] {
+        if !kind.offered(app) {
+            continue;
+        }
+        let label = match kind {
+            Destination::Chats => gettext(app.locale, "Chats"),
+            Destination::Calls => gettext(app.locale, "Calls"),
+            Destination::Starred => gettext(app.locale, "Starred messages"),
+            Destination::Archived => gettext(app.locale, "Archived"),
+            Destination::Snoozed => gettext(app.locale, "Snoozed"),
+            Destination::Locked => gettext(app.locale, "Locked"),
+            Destination::Settings => gettext(app.locale, "Settings"),
+        }
+        .into_owned();
+        let rank = if needle.is_empty() {
+            0
+        } else {
+            match name_rank(&crate::util::search_key(&label), needle) {
+                Some(rank) => rank,
+                None => continue,
+            }
+        };
+        found.push((rank, Entry::Go { label, kind }));
+    }
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, entry)| entry).collect()
+}
+
+fn act_entries(app: &App, needle: &str) -> Vec<Entry> {
+    let mut wanted: Vec<(ActKind, std::borrow::Cow<'static, str>)> = Vec::new();
+    if app.is_linked() {
+        wanted.push((ActKind::NewChat, gettext(app.locale, "New chat")));
+    }
+    wanted.push((
+        ActKind::Shortcuts,
+        gettext(app.locale, "Keyboard shortcuts"),
+    ));
+    if app.settings.app_lock_hash.is_some() {
+        wanted.push((ActKind::LockApp, gettext(app.locale, "Lock ZapWell")));
+    }
+    wanted.push((
+        ActKind::ToggleSidebar,
+        gettext(app.locale, "Show or hide the chat list"),
+    ));
+    let mut found: Vec<(u8, Entry)> = Vec::new();
+    for (kind, label) in wanted {
+        let label = label.into_owned();
+        let rank = if needle.is_empty() {
+            0
+        } else {
+            match name_rank(&crate::util::search_key(&label), needle) {
+                Some(rank) => rank,
+                None => continue,
+            }
+        };
+        found.push((rank, Entry::Act { label, kind }));
+    }
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// What a row does, as the actions the window already applies. A row from
+/// another account switches there first. Every kind but the two that open
+/// a dialog in the switcher's place ends by closing it; those replace it,
+/// which their apply clears the switcher state for.
+pub fn activate(app: &App, entry: &Entry) -> Vec<Action> {
+    fn prefix(app: &App, account: &AccountId) -> Vec<Action> {
+        if &app.account().id == account {
+            Vec::new()
+        } else {
+            vec![Action::SwitchAccount(account.clone())]
+        }
+    }
+    match entry {
+        Entry::Chat { account, chat, .. } => {
+            let mut actions = prefix(app, account);
+            actions.push(Action::OpenChat(chat.clone()));
+            actions.push(Action::CloseDialog);
+            actions
+        }
+        Entry::Message {
+            account,
+            chat,
+            message,
+            ..
+        } => {
+            let mut actions = prefix(app, account);
+            actions.push(Action::OpenMessage {
+                chat: chat.clone(),
+                message: message.clone(),
+            });
+            actions.push(Action::CloseDialog);
+            actions
+        }
+        Entry::Contact { account, id, name } => {
+            let mut actions = prefix(app, account);
+            actions.push(Action::StartChat {
+                id: id.clone(),
+                name: name.clone(),
+                dismiss_dialog: true,
+            });
+            actions.push(Action::CloseDialog);
+            actions
+        }
+        Entry::Label { account, label, .. } => {
+            let mut actions = prefix(app, account);
+            actions.extend(Destination::Chats.actions(app));
+            actions.push(Action::SelectLabel(Some(label.clone())));
+            actions.push(Action::CloseDialog);
+            actions
+        }
+        Entry::Account { account, .. } => {
+            vec![Action::SwitchAccount(account.clone()), Action::CloseDialog]
+        }
+        Entry::Go { kind, .. } => {
+            let mut actions = kind.actions(app);
+            actions.push(Action::CloseDialog);
+            actions
+        }
+        Entry::Act { kind, .. } => match kind {
+            ActKind::NewChat => vec![Action::ShowDialog(Dialog::NewChat)],
+            ActKind::Shortcuts => vec![Action::ShowDialog(Dialog::Shortcuts)],
+            ActKind::LockApp => vec![Action::LockApp, Action::CloseDialog],
+            ActKind::ToggleSidebar => vec![Action::ToggleSidebar, Action::CloseDialog],
+        },
+    }
+}
+
+/// The title `chat` wears in `account`, as the list writes it: the app's
+/// own title for the account on screen, the same resolution worked out
+/// over that account's contacts for the others.
+fn chat_title_for(app: &App, index: usize, account: &Account, chat: &Chat) -> String {
+    if index == app.active {
+        app.chat_title(chat)
+    } else {
+        title_for_account(account, chat, app.locale)
+    }
+}
+
+fn message_chat_title(app: &App, account_id: &AccountId, chat_id: &str) -> String {
+    let Some(index) = app
+        .accounts
+        .iter()
+        .position(|account| &account.id == account_id)
+    else {
+        return app.display_name(chat_id);
+    };
+    let account = &app.accounts[index];
+    match account.chats.iter().find(|chat| chat.id == chat_id) {
+        Some(chat) => chat_title_for(app, index, account, chat),
+        None if index == app.active => app.display_name(chat_id),
+        None => person_name_for(account, chat_id, None),
+    }
+}
+
+fn title_for_account(account: &Account, chat: &Chat, locale: crate::i18n::Locale) -> String {
+    if chat.is_group()
+        && (chat.name.trim().is_empty() || (chat.name == "Group" && !chat.group_subject_known))
+    {
+        let names = participant_names_for(account, chat);
+        return if names.is_empty() {
+            "Group".to_owned()
+        } else {
+            names
+        };
+    }
+    if account.me.as_deref() == Some(chat.id.as_str()) {
+        return match account
+            .me_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+        {
+            Some(name) => gettext(locale, "{name} (You)").replace("{name}", name.trim()),
+            None => gettext(locale, "You").into_owned(),
+        };
+    }
+    if chat.is_group() {
+        return chat.name.clone();
+    }
+    person_name_for(account, &chat.id, Some(chat))
+}
+
+/// The resolution `App::person_name_of` works out over one account's
+/// contacts, for titles on accounts that are not on screen.
+fn person_name_for(account: &Account, id: &str, chat: Option<&Chat>) -> String {
+    let contact = account.contacts.get(id);
+    let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
+    let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
+    let called = present(contact.and_then(|contact| contact.push_name.as_deref()));
+    if let Some(name) = saved.or_else(|| called.map(|name| format!("~{name}"))) {
+        return name;
+    }
+    let phone = crate::model::phone_of(id);
+    let number_only = |name: &str| match phone {
+        Some(_) => crate::model::is_number_only(name),
+        None => name.chars().all(|c| c.is_ascii_digit()),
+    };
+    if let Some(chat) = chat.or_else(|| account.chats.iter().find(|chat| chat.id == id))
+        && !chat.name.is_empty()
+        && !number_only(&chat.name)
+    {
+        return chat.name.clone();
+    }
+    match phone {
+        Some(digits) => crate::util::phone(digits),
+        None => "Unknown".to_owned(),
+    }
+}
+
+/// The names an unnamed group wears, as `App::participant_names` joins
+/// them, over one account's contacts.
+fn participant_names_for(account: &Account, chat: &Chat) -> String {
+    let me = account.me.as_deref();
+    let mut names = Vec::new();
+    let mut numbers = Vec::new();
+    let mut seen = HashSet::new();
+    for id in chat
+        .participants
+        .iter()
+        .filter(|id| Some(id.as_str()) != me && seen.insert(id.as_str()))
+    {
+        let name = person_name_for(account, id, None);
+        if name.starts_with('+') || name == "Unknown" {
+            numbers.push(name);
+        } else {
+            names.push(short_name_for(account, id, name.trim_start_matches('~')));
+        }
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+    let mut counted = Vec::new();
+    let mut iter = names.into_iter().peekable();
+    while let Some(name) = iter.next() {
+        let mut count = 1;
+        while iter
+            .peek()
+            .is_some_and(|next| next.to_lowercase() == name.to_lowercase())
+        {
+            iter.next();
+            count += 1;
+        }
+        counted.push(if count == 1 {
+            name
+        } else {
+            format!("{name} x{count}")
+        });
+    }
+    numbers.sort();
+    counted.extend(numbers);
+    if chat.participants.iter().any(|id| Some(id.as_str()) == me) {
+        counted.push("You".to_owned());
+    }
+    counted.join(", ")
+}
+
+fn short_name_for(account: &Account, id: &str, name: &str) -> String {
+    if name.starts_with('+') {
+        return name.to_owned();
+    }
+    if let Some(first) = account
+        .contacts
+        .get(id)
+        .and_then(|contact| contact.first_name())
+    {
+        return first.to_owned();
+    }
+    name.split_whitespace().next().unwrap_or(name).to_owned()
+}
+
+/// The dialog body: the heading, the field, and the rows. The field's
+/// text is the switcher's own; typing in it restarts the scan wait.
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    if app.switcher.is_none() {
+        app.actions.push(Action::CloseDialog);
+        return;
+    }
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            gettext(app.locale, "Quick switcher"),
+            theme::bold(18.0),
+            palette.text,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::X,
+                16.0,
+                palette.secondary,
+                palette.text,
+                &gettext(app.locale, "Close"),
+            )
+            .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
+    ui.add_space(4.0);
+    let field_id = egui::Id::unique("switcher-search");
+    let width = ui.available_width();
+    let mut query = app
+        .switcher
+        .as_ref()
+        .map(|state| state.query.clone())
+        .unwrap_or_default();
+    let want_focus = app.switcher.as_ref().is_some_and(|state| state.focus_field);
+    let hint = gettext(app.locale, "Search chats, messages, contacts");
+    let response = widgets::search_field(ui, &palette, field_id, &mut query, hint.as_ref(), width);
+    if want_focus || ui.memory(|memory| memory.focused().is_none()) {
+        response.request_focus();
+    }
+    if let Some(state) = app.switcher.as_mut() {
+        state.focus_field = false;
+        if query != state.query {
+            state.query.clone_from(&query);
+            state.cursor = 0;
+            if state.query.trim().is_empty() {
+                state.message_hits.clear();
+                state.hits_query = None;
+                state.search_due = None;
+            } else {
+                state.search_due = Some(Instant::now() + crate::app::SEARCH_DELAY);
+            }
+        }
+    }
+    let listed = sections(app, &query);
+    let total: usize = listed.iter().map(|(_, list)| list.len()).sum();
+    if let Some(state) = app.switcher.as_mut()
+        && state.cursor >= total
+    {
+        state.cursor = total.saturating_sub(1);
+    }
+    let cursor = app.switcher.as_ref().map(|state| state.cursor).unwrap_or(0);
+    let loading = search_pending(app);
+    ui.add_space(8.0);
+    if total == 0 && !loading {
+        theme::text(
+            ui,
+            gettext(app.locale, "No results"),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        return;
+    }
+    let list_id = egui::Id::unique("switcher-list");
+    let height = (ui.ctx().content_rect().height() - 280.0).clamp(160.0, 440.0);
+    let mut index = 0usize;
+    let mut active_row: Option<egui::Id> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("switcher-results")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            super::list_nav::container(
+                ui,
+                list_id,
+                rect,
+                || gettext(app.locale, "Quick switcher results").into_owned(),
+                total,
+            );
+            for (section, list) in &listed {
+                if list.is_empty() {
+                    // While the scan runs, say so where the messages will
+                    // land; only an answer that arrived may be empty.
+                    if *section == Section::Messages && loading {
+                        section_heading(ui, &palette, &section.title(app.locale));
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            crate::motion::egui_spinner(ui);
+                            theme::text(
+                                ui,
+                                gettext(app.locale, "Searching…"),
+                                theme::regular(13.0),
+                                palette.secondary,
+                            );
+                        });
+                        ui.add_space(6.0);
+                    }
+                    continue;
+                }
+                section_heading(ui, &palette, &section.title(app.locale));
+                for entry in list {
+                    let row_index = index;
+                    index += 1;
+                    let selected = row_index == cursor;
+                    let salt = entry_salt(entry);
+                    let builder = super::list_nav::row_builder(ui, salt.as_str(), list_id);
+                    let mut row_id: Option<egui::Id> = None;
+                    let mut rect = Rect::ZERO;
+                    ui.scope_builder(builder, |ui| {
+                        row_id = Some(ui.scope_id());
+                        rect = row(app, ui, entry, selected, row_index);
+                        if selected {
+                            active_row = Some(ui.scope_id());
+                        }
+                    });
+                    if let Some(id) = row_id {
+                        super::list_nav::mark_row(
+                            ui.ctx(),
+                            id,
+                            entry_label(app, entry),
+                            row_index,
+                            total,
+                            rect,
+                            Some(selected),
+                        );
+                    }
+                    // The row under the pointer takes the cursor, so the
+                    // arrows continue from there.
+                    if ui.ctx().data(|data| {
+                        data.get_temp::<bool>(row_hover_id(row_index))
+                            .unwrap_or(false)
+                    }) && let Some(state) = app.switcher.as_mut()
+                    {
+                        state.cursor = row_index;
+                        ui.ctx()
+                            .data_mut(|data| data.remove::<bool>(row_hover_id(row_index)));
+                    }
+                }
+            }
+            super::list_nav::set_active(ui.ctx(), list_id, active_row);
+        });
+}
+
+/// Where a row reported its hover for this frame, so the loop above can
+/// move the cursor out of the row's own scope. Temp data, never kept.
+fn row_hover_id(index: usize) -> egui::Id {
+    egui::Id::unique(("switcher-row-hover", index))
+}
+
+/// A row's stable salt for its list scope, from its identity.
+fn entry_salt(entry: &Entry) -> String {
+    match entry {
+        Entry::Chat { account, chat, .. } => format!("chat:{account}:{chat}"),
+        Entry::Message {
+            account,
+            chat,
+            message,
+            ..
+        } => format!("message:{account}:{chat}:{message}"),
+        Entry::Contact { account, id, .. } => format!("contact:{account}:{id}"),
+        Entry::Label { account, label, .. } => format!("label:{account}:{label}"),
+        Entry::Account { account, .. } => format!("account:{account}"),
+        Entry::Go { kind, .. } => format!("go:{kind:?}"),
+        Entry::Act { kind, .. } => format!("act:{kind:?}"),
+    }
+}
+
+/// What a screen reader says for a row.
+fn entry_label(app: &App, entry: &Entry) -> String {
+    match entry {
+        Entry::Chat { title, detail, .. } => label_with_detail(title, detail),
+        Entry::Message { title, snippet, .. } => label_with_detail(title, snippet),
+        Entry::Contact { name, id, .. } => crate::model::phone_of(id)
+            .map(|phone| format!("{name}, {}", crate::util::phone(phone)))
+            .unwrap_or_else(|| name.clone()),
+        Entry::Label { name, .. } => name.clone(),
+        Entry::Account {
+            label,
+            unread_chats,
+            current,
+            ..
+        } => {
+            let mut text = label.clone();
+            if *current {
+                text.push_str(", ");
+                text.push_str(&gettext(app.locale, "current account"));
+            }
+            if *unread_chats > 0 {
+                text.push_str(", ");
+                text.push_str(
+                    &gettext(app.locale, "{count} unread chats")
+                        .replace("{count}", &unread_chats.to_string()),
+                );
+            }
+            text
+        }
+        Entry::Go { label, .. } | Entry::Act { label, .. } => label.clone(),
+    }
+}
+
+fn label_with_detail(title: &str, detail: &str) -> String {
+    if detail.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title}, {detail}")
+    }
+}
+
+fn section_heading(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+    ui.add_space(8.0);
+    theme::text(ui, label, theme::semibold(12.5), palette.accent);
+    ui.add_space(2.0);
+}
+
+/// Height of one switcher row.
+const ROW_HEIGHT: f32 = 50.0;
+
+/// One row: its picture or icon, title and detail, and its unread count.
+/// Returns its rect; hover and clicks are reported through the app's
+/// actions and the row-hover temp the caller reads.
+fn row(app: &mut App, ui: &mut egui::Ui, entry: &Entry, selected: bool, row_index: usize) -> Rect {
+    let palette = app.palette;
+    let width = ui.available_width().max(1.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+    theme::reveal_focus(&response);
+    let spoken = entry_label(app, entry);
+    let enabled = ui.is_enabled();
+    response.widget_info(move || {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &spoken)
+    });
+    if selected {
+        response.scroll_to_me(Some(Align::Center));
+    }
+    let hovered = response.hovered();
+    if ui.is_rect_visible(rect) {
+        if selected {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), palette.surface_active);
+        } else if hovered {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+        }
+        let (title, detail, unread, current) = row_texts(app, entry);
+        let left_visual =
+            Rect::from_center_size(pos2(rect.left() + 27.0, rect.center().y), vec2(38.0, 38.0));
+        match entry {
+            Entry::Chat { account, chat, .. } => {
+                let picture = account_picture(app, account, chat);
+                widgets::paint_avatar(
+                    ui,
+                    &palette,
+                    left_visual,
+                    &title,
+                    chat.as_str(),
+                    picture.as_deref(),
+                );
+            }
+            Entry::Message { account, chat, .. } => {
+                let picture = account_picture(app, account, chat);
+                widgets::paint_avatar(
+                    ui,
+                    &palette,
+                    left_visual,
+                    &title,
+                    chat.as_str(),
+                    picture.as_deref(),
+                );
+            }
+            Entry::Contact { account, id, .. } => {
+                let picture = account_picture(app, account, id);
+                widgets::paint_avatar(
+                    ui,
+                    &palette,
+                    left_visual,
+                    &title,
+                    id.as_str(),
+                    picture.as_deref(),
+                );
+            }
+            Entry::Label { account, label, .. } => {
+                let color = app
+                    .accounts
+                    .iter()
+                    .find(|known| &known.id == account)
+                    .and_then(|known| known.labels.iter().find(|known| &known.id == label))
+                    .map(|known| super::labels::color_of(&palette, &known.color_hex))
+                    .unwrap_or(palette.accent);
+                ui.painter()
+                    .circle_filled(left_visual.center(), 12.0, color);
+            }
+            Entry::Account { account, label, .. } => {
+                let (me, picture) = app
+                    .accounts
+                    .iter()
+                    .find(|known| &known.id == account)
+                    .map(|known| {
+                        let me = known.me.clone().unwrap_or_default();
+                        let picture = known.avatars.get(&me).cloned().flatten().or_else(|| {
+                            (!me.is_empty())
+                                .then(|| known.dirs.avatar_file(&me, false))
+                                .filter(|path| path.exists())
+                        });
+                        (me, picture)
+                    })
+                    .unwrap_or_default();
+                widgets::paint_avatar(
+                    ui,
+                    &palette,
+                    left_visual,
+                    label,
+                    if me.is_empty() {
+                        account.as_str()
+                    } else {
+                        me.as_str()
+                    },
+                    picture.as_deref(),
+                );
+            }
+            Entry::Go { kind, .. } => {
+                let icon = match kind {
+                    Destination::Chats => Icon::MessageCircle,
+                    Destination::Calls => Icon::Phone,
+                    Destination::Starred => Icon::Star,
+                    Destination::Archived => Icon::Archive,
+                    Destination::Snoozed => Icon::Timer,
+                    Destination::Locked => Icon::Lock,
+                    Destination::Settings => Icon::Settings,
+                };
+                icon.image(palette.secondary, 19.0)
+                    .paint_at(ui, left_visual);
+            }
+            Entry::Act { kind, .. } => {
+                let icon = match kind {
+                    ActKind::NewChat => Icon::SquarePen,
+                    ActKind::Shortcuts => Icon::Keyboard,
+                    ActKind::LockApp => Icon::Lock,
+                    ActKind::ToggleSidebar => Icon::PanelLeft,
+                };
+                icon.image(palette.secondary, 19.0)
+                    .paint_at(ui, left_visual);
+            }
+        }
+        let x = left_visual.right() + 10.0;
+        let mut right = rect.right() - 14.0;
+        if current {
+            let check =
+                Rect::from_center_size(pos2(right - 8.0, rect.center().y), vec2(16.0, 16.0));
+            Icon::Check.image(palette.accent, 16.0).paint_at(ui, check);
+            right -= 24.0;
+        } else if unread > 0 {
+            let badge_width = widgets::badge(
+                ui,
+                &palette,
+                pos2(right - 12.0, rect.center().y),
+                unread,
+                false,
+            );
+            right -= badge_width.max(24.0) + 4.0;
+        }
+        let text_width = (right - x).max(0.0);
+        let title_line =
+            widgets::line(ui, &title, theme::medium(14.0), palette.text, text_width, 1);
+        if detail.is_empty() {
+            title_line.paint(
+                ui,
+                pos2(x, rect.center().y - title_line.size().y / 2.0),
+                palette.text,
+            );
+        } else {
+            let detail_line = widgets::line(
+                ui,
+                &detail,
+                theme::regular(12.0),
+                palette.secondary,
+                text_width,
+                1,
+            );
+            let mut y = rect.center().y - (title_line.size().y + detail_line.size().y + 1.0) / 2.0;
+            title_line.paint(ui, pos2(x, y), palette.text);
+            y += title_line.size().y + 1.0;
+            detail_line.paint(ui, pos2(x, y), palette.secondary);
+        }
+    }
+    let clicked = response.clicked();
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if hovered {
+        // The caller moves its cursor to this row by its index.
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(row_hover_id(row_index), true));
+    }
+    if clicked {
+        let actions = activate(app, entry);
+        app.actions.extend(actions);
+    }
+    rect
+}
+
+/// The two lines a row shows, its unread count and account check.
+fn row_texts(app: &App, entry: &Entry) -> (String, String, u32, bool) {
+    match entry {
+        Entry::Chat {
+            account,
+            detail,
+            title,
+            unread,
+            ..
+        } => {
+            let detail = account_detail(app, account, detail);
+            (title.clone(), detail, *unread, false)
+        }
+        Entry::Message {
+            account,
+            title,
+            snippet,
+            ..
+        } => {
+            let detail = account_detail(app, account, snippet);
+            (title.clone(), detail, 0, false)
+        }
+        Entry::Contact { id, name, .. } => {
+            let detail = crate::model::phone_of(id)
+                .map(crate::util::phone)
+                .unwrap_or_default();
+            (name.clone(), detail, 0, false)
+        }
+        Entry::Label { account, name, .. } => {
+            let detail = if app.accounts.len() > 1 {
+                account_label(app, account)
+            } else {
+                String::new()
+            };
+            (name.clone(), detail, 0, false)
+        }
+        Entry::Account {
+            account,
+            label,
+            unread_chats,
+            current,
+        } => {
+            let detail = app
+                .accounts
+                .iter()
+                .find(|known| &known.id == account)
+                .and_then(|known| known.phone())
+                .filter(|phone| phone != label)
+                .unwrap_or_default();
+            (label.clone(), detail, *unread_chats, *current)
+        }
+        Entry::Go { label, .. } | Entry::Act { label, .. } => {
+            (label.clone(), String::new(), 0, false)
+        }
+    }
+}
+
+/// A chat row's detail beside its summary: the account's label first
+/// when the row is another account's, so same-named chats tell apart.
+fn account_detail(app: &App, account: &AccountId, detail: &str) -> String {
+    if app.accounts.len() <= 1 || &app.account().id == account {
+        detail.to_owned()
+    } else {
+        let label = account_label(app, account);
+        if detail.is_empty() {
+            label
+        } else {
+            format!("{label} · {detail}")
+        }
+    }
+}
+
+fn account_label(app: &App, account: &AccountId) -> String {
+    app.accounts
+        .iter()
+        .find(|known| &known.id == account)
+        .map(|known| known.display_label(app.locale))
+        .unwrap_or_default()
+}
+
+/// A row picture without asking another account's backend for it: the
+/// account on screen fetches as any row does, the others show what their
+/// cache already holds.
+fn account_picture(app: &mut App, account: &AccountId, id: &str) -> Option<std::path::PathBuf> {
+    if &app.account().id == account {
+        app.avatar(id)
+    } else {
+        app.accounts
+            .iter()
+            .find(|known| &known.id == account)
+            .and_then(|known| known.avatars.get(id).cloned().flatten())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Chat, Contact, Label, LastMessage};
+
+    fn headless() -> (tempfile::TempDir, App) {
+        let root = tempfile::tempdir().unwrap();
+        let app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        (root, app)
+    }
+
+    fn chat(id: &str, name: &str, activity: i64) -> Chat {
+        let mut chat = Chat::new(id.into(), name.into());
+        chat.last_activity = activity;
+        chat
+    }
+
+    fn with_summary(chat: &mut Chat, summary: &str) {
+        chat.last = Some(LastMessage {
+            from_me: false,
+            sender: chat.id.clone(),
+            sender_name: None,
+            summary: summary.into(),
+            full: summary.into(),
+            labelled: false,
+            status: crate::model::Delivery::None,
+        });
+    }
+
+    fn titles(entries: &[Entry]) -> Vec<String> {
+        entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Chat { title, .. } => Some(title.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_query_lists_recent_chats_labels_go_and_actions() {
+        let (_root, mut app) = headless();
+        let mut newer = chat("1@s.whatsapp.net", "Newer", 200);
+        newer.pinned = true;
+        let mut older = chat("2@s.whatsapp.net", "Older", 100);
+        with_summary(&mut newer, "hello");
+        with_summary(&mut older, "world");
+        app.chats.extend([
+            older,
+            chat("3@s.whatsapp.net", "Newest unpinned", 300),
+            newer,
+        ]);
+        app.labels.push(Label {
+            id: "label-work".into(),
+            name: "Work".into(),
+            color_hex: "#3b82f6".into(),
+            created_at: 1,
+            wire: None,
+        });
+        let found = entries(&app, "");
+        // Pinned first, then newest activity.
+        assert_eq!(titles(&found), ["Newer", "Newest unpinned", "Older"]);
+        assert!(
+            found
+                .iter()
+                .any(|entry| matches!(entry, Entry::Label { name, .. } if name == "Work")),
+            "labels show with no query: {found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|entry| matches!(entry, Entry::Account { .. })),
+            "one account has no Accounts section"
+        );
+        assert!(
+            found.iter().any(|entry| matches!(
+                entry,
+                Entry::Go {
+                    kind: Destination::Settings,
+                    ..
+                }
+            )),
+            "the destinations show: {found:?}"
+        );
+        assert!(
+            found.iter().any(|entry| matches!(
+                entry,
+                Entry::Act {
+                    kind: ActKind::NewChat,
+                    ..
+                }
+            )),
+            "linked, so New chat shows: {found:?}"
+        );
+        assert!(
+            !found.iter().any(|entry| matches!(
+                entry,
+                Entry::Act {
+                    kind: ActKind::LockApp,
+                    ..
+                }
+            )),
+            "no app lock password, so no Lock row"
+        );
+    }
+
+    #[test]
+    fn a_name_prefix_beats_a_word_prefix_beats_a_substring() {
+        let (_root, mut app) = headless();
+        app.chats.extend([
+            chat("1@s.whatsapp.net", "Madagascar", 300),
+            chat("2@s.whatsapp.net", "Ada Lovelace", 100),
+            chat("3@s.whatsapp.net", "John Adam", 200),
+        ]);
+        let found = entries(&app, "ada");
+        assert_eq!(
+            titles(&found),
+            ["Ada Lovelace", "John Adam", "Madagascar"],
+            "prefix, then word prefix, then substring, whatever the activity: {found:?}"
+        );
+    }
+
+    #[test]
+    fn a_number_and_a_summary_match_after_names() {
+        let (_root, mut app) = headless();
+        let by_phone = chat("15550121234@s.whatsapp.net", "Bob", 100);
+        let mut by_summary = chat("441632960123@s.whatsapp.net", "Carol", 200);
+        with_summary(&mut by_summary, "the harbour lights");
+        app.chats.extend([by_summary, by_phone]);
+        assert_eq!(titles(&entries(&app, "555012")), ["Bob"]);
+        assert_eq!(titles(&entries(&app, "harbour")), ["Carol"]);
+    }
+
+    #[test]
+    fn archived_chats_are_included_and_locked_chats_never_are() {
+        let (_root, mut app) = headless();
+        let mut archived = chat("1@s.whatsapp.net", "Archived Ada", 100);
+        archived.archived = true;
+        let mut locked = chat("2@s.whatsapp.net", "Locked Ada", 200);
+        locked.locked = true;
+        app.chats.extend([archived, locked]);
+        let found = entries(&app, "ada");
+        assert_eq!(titles(&found), ["Archived Ada"], "{found:?}");
+        assert!(
+            !format!("{found:?}").contains("Locked Ada"),
+            "a locked chat's title must not leak: {found:?}"
+        );
+    }
+
+    #[test]
+    fn chats_are_capped() {
+        let (_root, mut app) = headless();
+        for index in 0..12 {
+            app.chats.push(chat(
+                &format!("49170000{index:04}@s.whatsapp.net"),
+                &format!("Alpha {index:02}"),
+                1000 - index,
+            ));
+        }
+        assert_eq!(titles(&entries(&app, "alpha")).len(), MAX_CHATS);
+    }
+
+    #[test]
+    fn a_contact_without_a_chat_is_offered_and_one_with_one_is_not() {
+        let (_root, mut app) = headless();
+        app.contacts.insert(
+            "15550121234@s.whatsapp.net".into(),
+            Contact {
+                id: "15550121234@s.whatsapp.net".into(),
+                full_name: Some("Penny Nochat".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        app.contacts.insert(
+            "15550129999@s.whatsapp.net".into(),
+            Contact {
+                id: "15550129999@s.whatsapp.net".into(),
+                full_name: Some("Penny Chatted".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        app.chats
+            .push(chat("15550129999@s.whatsapp.net", "Penny Chatted", 10));
+        let found = entries(&app, "penny");
+        let contacts: Vec<_> = found
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Contact { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(contacts, ["Penny Nochat"], "{found:?}");
+        let entry = found
+            .iter()
+            .find(|entry| matches!(entry, Entry::Contact { .. }))
+            .unwrap();
+        assert_eq!(
+            activate(&app, entry),
+            [
+                Action::StartChat {
+                    id: "15550121234@s.whatsapp.net".into(),
+                    name: "Penny Nochat".into(),
+                    dismiss_dialog: true,
+                },
+                Action::CloseDialog,
+            ]
+        );
+    }
+
+    #[test]
+    fn another_accounts_chat_activates_by_switching_first() {
+        let (_root, mut app) = headless();
+        let other_id = crate::model::AccountId::parse("2").unwrap();
+        let (mut other, _events) = Account::detached(
+            &app.dirs,
+            other_id.clone(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        other.me_name = Some("Work Phone".into());
+        other
+            .chats
+            .push(chat("15550003333@s.whatsapp.net", "Zoe Other", 500));
+        app.accounts.push(other);
+
+        let found = entries(&app, "zoe");
+        let entry = found
+            .iter()
+            .find(|entry| matches!(entry, Entry::Chat { .. }))
+            .expect("the other account's chat matches");
+        assert!(
+            matches!(entry, Entry::Chat { account, .. } if account == &other_id),
+            "the entry carries its account: {entry:?}"
+        );
+        assert_eq!(
+            activate(&app, entry),
+            [
+                Action::SwitchAccount(other_id),
+                Action::OpenChat("15550003333@s.whatsapp.net".into()),
+                Action::CloseDialog,
+            ]
+        );
+        // With several accounts the Accounts section shows both.
+        let accounts = entries(&app, "");
+        assert_eq!(
+            accounts
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Account { .. }))
+                .count(),
+            2,
+            "{accounts:?}"
+        );
+    }
+
+    #[test]
+    fn a_label_activates_through_chats_then_selects_itself() {
+        let (_root, mut app) = headless();
+        app.labels.push(Label {
+            id: "label-work".into(),
+            name: "Work".into(),
+            color_hex: "#3b82f6".into(),
+            created_at: 1,
+            wire: None,
+        });
+        let found = entries(&app, "work");
+        let entry = found
+            .iter()
+            .find(|entry| matches!(entry, Entry::Label { .. }))
+            .unwrap();
+        assert_eq!(
+            activate(&app, entry),
+            [
+                Action::SelectLabel(Some("label-work".into())),
+                Action::CloseDialog,
+            ],
+            "on the Chats page the destination needs no actions of its own"
+        );
+    }
+
+    #[test]
+    fn message_hits_show_only_for_the_query_they_answer() {
+        let (_root, mut app) = headless();
+        let ada = chat("1@s.whatsapp.net", "Ada", 100);
+        app.chats.push(ada);
+        let mut hit = crate::model::Message {
+            id: "m1".into(),
+            chat: "1@s.whatsapp.net".into(),
+            sender: "1@s.whatsapp.net".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp: 42,
+            history_order: None,
+            content: crate::model::Content::text("the engine"),
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            channel_reactions: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        let account = app.account().id.clone();
+        let mut state = SwitcherState::new(None);
+        state.query = "eng".into();
+        state.message_hits = vec![(account.clone(), hit.clone())];
+        app.switcher = Some(state);
+        assert!(search_pending(&app), "no answer for this query yet");
+        assert!(
+            !entries(&app, "eng")
+                .iter()
+                .any(|entry| matches!(entry, Entry::Message { .. })),
+            "hits for another query must not show"
+        );
+        app.switcher.as_mut().unwrap().hits_query = Some("eng".into());
+        assert!(!search_pending(&app));
+        let found = entries(&app, "eng");
+        let entry = found
+            .iter()
+            .find(|entry| matches!(entry, Entry::Message { .. }))
+            .expect("the answered hits show");
+        assert_eq!(
+            activate(&app, entry),
+            [
+                Action::OpenMessage {
+                    chat: "1@s.whatsapp.net".into(),
+                    message: "m1".into(),
+                },
+                Action::CloseDialog,
+            ]
+        );
+        hit.id = "m2".into();
+        let _ = hit;
+    }
+
+    #[test]
+    fn lock_app_appears_only_with_an_app_lock_password() {
+        let (_root, mut app) = headless();
+        app.chats.push(chat("1@s.whatsapp.net", "Ada", 1));
+        assert!(!entries(&app, "").iter().any(|entry| matches!(
+            entry,
+            Entry::Act {
+                kind: ActKind::LockApp,
+                ..
+            }
+        )));
+        app.settings.app_lock_hash = Some(crate::app_lock::verifier("secret"));
+        let found = entries(&app, "");
+        let entry = found
+            .iter()
+            .find(|entry| {
+                matches!(
+                    entry,
+                    Entry::Act {
+                        kind: ActKind::LockApp,
+                        ..
+                    }
+                )
+            })
+            .expect("with a password, Lock shows");
+        assert_eq!(
+            activate(&app, entry),
+            [Action::LockApp, Action::CloseDialog]
+        );
+    }
+}

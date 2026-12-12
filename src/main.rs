@@ -123,6 +123,10 @@ struct Cli {
 enum Control {
     /// Reload palettes in an already-running ZapWell without showing its window.
     ReloadThemes,
+    /// Show an already-running ZapWell, or hide it while its window is up,
+    /// for a desktop global shortcut. With nothing running it starts
+    /// ZapWell normally, window shown.
+    Toggle,
     /// Quit an already-running ZapWell, which closing its window leaves in the tray.
     Quit,
 }
@@ -132,6 +136,7 @@ impl Control {
     fn verb(&self) -> &'static str {
         match self {
             Control::ReloadThemes => "reload-themes",
+            Control::Toggle => "toggle",
             Control::Quit => "quit",
         }
     }
@@ -140,6 +145,10 @@ impl Control {
 /// The exit code and the line for stderr after `command` was sent. Quitting
 /// when nothing runs is what was asked for, so it succeeds quietly; a copy
 /// too old to take the request is left running, with a pointer to its tray.
+/// `toggle` never comes through here: `run` routes it through the
+/// single-instance acquire path instead, so a first launch starts the app
+/// and a copy that declines the verb is asked to show its window. Its
+/// answers below only keep this mapping total.
 fn control(command: &Control, sent: single_instance::Sent) -> (i32, Option<String>) {
     use single_instance::Sent;
     match (command, sent) {
@@ -156,6 +165,17 @@ fn control(command: &Control, sent: single_instance::Sent) -> (i32, Option<Strin
             1,
             Some(
                 "The running ZapWell is too old to quit from the command line; use Quit in its tray menu."
+                    .to_owned(),
+            ),
+        ),
+        (_, Sent::NotRunning) => (
+            1,
+            Some("ZapWell is not running, so there is nothing to do.".to_owned()),
+        ),
+        (_, Sent::Older) => (
+            1,
+            Some(
+                "The running ZapWell is too old for that command from the command line; use its tray menu."
                     .to_owned(),
             ),
         ),
@@ -213,8 +233,13 @@ fn run() -> eframe::Result<()> {
     let cli = Cli::parse_from(&launch.arguments);
     let discovered = paths::AppDirs::discover();
     // A control command only talks to the running copy: whatever the answer,
-    // it never starts ZapWell and never stops a process itself.
-    if let Some(command) = &cli.command {
+    // it never starts ZapWell and never stops a process itself. `toggle`
+    // is the exception: it falls through to the acquire below, so with
+    // nothing running it starts ZapWell normally, window shown, as a
+    // plain launch does.
+    if let Some(command) = &cli.command
+        && !matches!(command, Control::Toggle)
+    {
         let (code, message) = control(
             command,
             single_instance::send(&discovered.runtime, command.verb()),
@@ -227,6 +252,7 @@ fn run() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    let toggle = matches!(cli.command, Some(Control::Toggle));
     // A number, a `wa.me` link, or the `whatsapp://` URI the desktop entry
     // passes. Read before the single-instance guard, because it changes the
     // verb: a running copy is asked to open the chat instead of to show.
@@ -257,13 +283,14 @@ fn run() -> eframe::Result<()> {
         let verb = match (&target, &invite) {
             (Some(request), _) => request.verb(),
             (None, Some(code)) => format!("invite {code}"),
+            (None, None) if toggle => "toggle".to_owned(),
             (None, None) if cli.start_hidden => "ping".to_owned(),
             (None, None) => "show".to_owned(),
         };
         match single_instance::acquire(&discovered.runtime, &waker, &verb) {
             single_instance::Outcome::Only(guard) => Some(guard),
             single_instance::Outcome::Surfaced
-                if cli.start_hidden && target.is_none() && invite.is_none() =>
+                if cli.start_hidden && !toggle && target.is_none() && invite.is_none() =>
             {
                 eprintln!("ZapWell is already running");
                 return Ok(());
@@ -275,6 +302,8 @@ fn run() -> eframe::Result<()> {
                         "open the chat"
                     } else if invite.is_some() {
                         "show the group invite"
+                    } else if toggle {
+                        "toggle its window"
                     } else {
                         "show its window"
                     }
@@ -282,10 +311,17 @@ fn run() -> eframe::Result<()> {
                 return Ok(());
             }
             single_instance::Outcome::Outdated => {
-                eprintln!(
-                    "ZapWell is already running, but that copy is too old to open the link; \
-                     asked it to show its window instead. Quit it and try again to open the link."
-                );
+                if toggle {
+                    eprintln!(
+                        "ZapWell is already running, but that copy is too old to toggle; \
+                         asked it to show its window instead."
+                    );
+                } else {
+                    eprintln!(
+                        "ZapWell is already running, but that copy is too old to open the link; \
+                         asked it to show its window instead. Quit it and try again to open the link."
+                    );
+                }
                 return Ok(());
             }
             single_instance::Outcome::Unanswered => {
@@ -437,7 +473,7 @@ fn run() -> eframe::Result<()> {
     // named would otherwise open behind a tray nobody is looking at.
     let start_hidden = start_hidden(
         cli.start_hidden,
-        target.is_some() || invite.is_some(),
+        target.is_some() || invite.is_some() || toggle,
         demo,
         update_receipt.is_some(),
     );
@@ -988,6 +1024,27 @@ mod target_cli_tests {
         assert!(cli.target.is_none());
         assert_eq!(Control::Quit.verb(), "quit");
         assert!(Cli::try_parse_from(["zapwell", "quit", "20123456789"]).is_err());
+    }
+
+    /// `toggle` is the subcommand, not a chat to open, and takes no chat.
+    #[test]
+    fn toggle_is_a_subcommand() {
+        let cli = Cli::try_parse_from(["zapwell", "toggle"]).unwrap();
+        assert!(matches!(cli.command, Some(Control::Toggle)));
+        assert!(cli.target.is_none());
+        assert_eq!(Control::Toggle.verb(), "toggle");
+        assert!(Cli::try_parse_from(["zapwell", "toggle", "20123456789"]).is_err());
+        // A toggle shows the window, so a hidden start never hides it.
+        assert!(!start_hidden(true, true, false, false));
+    }
+
+    #[test]
+    fn toggle_reports_what_the_running_copy_did() {
+        use single_instance::Sent;
+        assert_eq!(control(&Control::Toggle, Sent::Taken), (0, None));
+        let (code, message) = control(&Control::Toggle, Sent::Older);
+        assert_eq!(code, 1);
+        assert!(message.unwrap().contains("tray menu"));
     }
 
     /// Quitting succeeds when the running copy takes it and, quietly, when

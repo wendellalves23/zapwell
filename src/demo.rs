@@ -2089,6 +2089,34 @@ fn labels_sample(app: &mut App) {
     }
 }
 
+/// A second number linked beside the first, with unread chats of its
+/// own, for the account switcher and the quick switcher.
+fn second_account_sample(app: &mut App) {
+    if app.accounts.len() >= 2 {
+        return;
+    }
+    let id = crate::model::AccountId::parse("2").expect("demo account");
+    if let Ok((mut work, _)) = crate::account::Account::detached(
+        &app.dirs,
+        id,
+        crate::settings::AccountSettings::default(),
+    ) {
+        work.me = Some("15550002222@s.whatsapp.net".into());
+        work.me_name = Some("Carmine (Studio)".into());
+        work.link = crate::backend::LinkStatus::Connected;
+        for (id, name, unread) in [
+            ("15550003333@s.whatsapp.net", "Grace", 2),
+            ("120363000000000099@g.us", "Studio team", 5),
+        ] {
+            let mut chat = Chat::new(id.into(), name.into());
+            chat.unread = unread;
+            chat.last_activity = crate::util::now();
+            work.chats.push(chat);
+        }
+        app.accounts.push(work);
+    }
+}
+
 /// A synthetic dusk gradient as the wallpaper image, shown at once. The file
 /// is never written: the sample hands the decoded image over directly.
 /// Sets the demo password ("demo-password") and locks.
@@ -3618,6 +3646,26 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.dialog = app.open_chat.clone().map(Dialog::SendLocation);
                 app.location_draft = "-23.5505, -46.6333".into();
             }
+            "switcher" => {
+                labels_sample(app);
+                second_account_sample(app);
+                app.dialog = Some(Dialog::Switcher);
+                let mut state = crate::ui::switcher::SwitcherState::new(None);
+                state.query = "a".into();
+                state.hits_query = Some("a".into());
+                state.focus_field = false;
+                if let Some(hit) = app
+                    .conversations
+                    .values()
+                    .flat_map(|conversation| conversation.messages.iter())
+                    .find(|message| message.id.contains("ada"))
+                    .cloned()
+                {
+                    let account = app.account().id.clone();
+                    state.message_hits = vec![(account, hit)];
+                }
+                app.switcher = Some(state);
+            }
             "shortcuts" => app.dialog = Some(Dialog::Shortcuts),
             "about" => app.dialog = Some(Dialog::About),
             "failed" => {
@@ -4007,28 +4055,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // its own, and the switcher under our avatar open; with
             // `accounts-muted` that number's notifications are off.
             "accounts" | "accounts-closed" | "accounts-muted" => {
-                if app.accounts.len() < 2 {
-                    let id = crate::model::AccountId::parse("2").expect("demo account");
-                    if let Ok((mut work, _)) = crate::account::Account::detached(
-                        &app.dirs,
-                        id,
-                        crate::settings::AccountSettings::default(),
-                    ) {
-                        work.me = Some("15550002222@s.whatsapp.net".into());
-                        work.me_name = Some("Carmine (Studio)".into());
-                        work.link = crate::backend::LinkStatus::Connected;
-                        for (id, name, unread) in [
-                            ("15550003333@s.whatsapp.net", "Grace", 2),
-                            ("120363000000000099@g.us", "Studio team", 5),
-                        ] {
-                            let mut chat = Chat::new(id.into(), name.into());
-                            chat.unread = unread;
-                            chat.last_activity = crate::util::now();
-                            work.chats.push(chat);
-                        }
-                        app.accounts.push(work);
-                    }
-                }
+                second_account_sample(app);
                 if part == "accounts-muted"
                     && let Some(work) = app.accounts.get_mut(1)
                 {
@@ -10691,6 +10718,7 @@ mod tests {
             "theme=Rose Pine Dawn.json",
             "theme=Tokyo Night.json",
             "shortcuts",
+            "switcher",
             "about",
             "failed",
             "info",
@@ -17050,7 +17078,10 @@ mod tests {
         frame_with(
             &mut app,
             &ctx,
-            vec![key(egui::Key::K, egui::Modifiers::COMMAND)],
+            vec![key(
+                egui::Key::F,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            )],
         );
         render(&mut app, &ctx);
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search"))));
@@ -17085,7 +17116,10 @@ mod tests {
         frame_with(
             &mut app,
             &ctx,
-            vec![key(egui::Key::K, egui::Modifiers::COMMAND)],
+            vec![key(
+                egui::Key::F,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            )],
         );
         render(&mut app, &ctx);
         frame_with(&mut app, &ctx, vec![egui::Event::Text("Forsaken".into())]);
@@ -17127,6 +17161,86 @@ mod tests {
 
         assert_eq!(app.open_chat.as_ref(), matches.get(1));
         assert!(app.search.is_empty());
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
+    }
+
+    #[test]
+    fn ctrl_k_opens_the_switcher_arrows_walk_it_and_enter_opens_the_chat() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        app.focus_composer = true;
+        render(&mut app, &ctx);
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
+
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::K, egui::Modifiers::COMMAND)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.dialog, Some(Dialog::Switcher));
+        assert!(
+            ctx.memory(|memory| memory.has_focus(egui::Id::unique("switcher-search"))),
+            "the switcher field takes focus"
+        );
+
+        // Typing filters; Alt+Down behind the modal switches no chat.
+        frame_with(&mut app, &ctx, vec![egui::Event::Text("a".into())]);
+        assert_eq!(
+            app.switcher.as_ref().map(|state| state.query.as_str()),
+            Some("a")
+        );
+        let before = app.open_chat.clone();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::ALT)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat, before, "Alt+Down stays out of the switcher");
+
+        // Down and Up walk the rows; Enter opens the chat under the
+        // cursor (the first match for "a") and closes the switcher.
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, 1);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::ArrowUp, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, 0);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(SAMPLES[0].id));
+        assert_eq!(app.dialog, None);
+        assert!(app.switcher.is_none());
+
+        // Escape closes a fresh switcher and gives focus back.
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::K, egui::Modifiers::COMMAND)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.dialog, Some(Dialog::Switcher));
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.dialog, None);
+        assert!(app.switcher.is_none());
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
@@ -23238,7 +23352,10 @@ mod tests {
         frame_with(
             &mut app,
             &ctx,
-            vec![key(egui::Key::K, egui::Modifiers::COMMAND)],
+            vec![key(
+                egui::Key::F,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            )],
         );
         render(&mut app, &ctx);
         frame_with(

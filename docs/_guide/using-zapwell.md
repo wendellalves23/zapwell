@@ -1340,6 +1340,36 @@ here or on another device. In a group, a mention of you or a reply to you always
 Press `Ctrl+/` or click the keyboard button under the composer to list all
 shortcuts.
 
+`Ctrl+K` opens the quick switcher. Type to find chats (archived ones
+included, locked ones never listed), messages, contacts and labels, and,
+with more than one number linked, accounts; the arrow keys walk the
+results and Enter opens the one under the cursor, or click it. Escape or
+`Ctrl+K` again closes it and returns focus to where it was.
+`Ctrl+Shift+F` focuses the chat list search, and `Ctrl+F` still searches
+the open chat or the settings. Note that `Ctrl+K` searched the chat list
+before: use `Ctrl+Shift+F` for that now.
+
+To show or hide ZapWell from anywhere, bind `zapwell toggle` as a global
+shortcut in your desktop environment: the command shows the window while
+it is hidden and hides it while it is up, and with ZapWell not running
+yet it starts the app with its window shown. Hiding needs the tray icon
+to bring the window back: on Linux that needs a panel showing the tray
+item, and without one hiding does nothing, as closing the window does.
+On macOS and Windows ZapWell keeps running in the background, so toggling
+works there.
+
+One line per desktop:
+
+- GNOME: **Settings > Keyboard > View and Custom Shortcuts**, add a
+  shortcut whose command is `zapwell toggle`.
+- KDE Plasma: **System Settings > Shortcuts**, add a global shortcut
+  whose command is `zapwell toggle`.
+- Windows: PowerToys **Keyboard Manager**, or a shortcut's **Shortcut
+  key**, with the target `zapwell toggle`.
+- macOS: in the **Shortcuts** app, create a shortcut that runs the shell
+  command `zapwell toggle`, then assign it a key combination in its
+  details.
+
 ## Screen readers
 
 ZapWell announces confirmations, errors, connection changes and history loading
