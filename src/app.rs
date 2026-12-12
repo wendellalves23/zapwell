@@ -13780,6 +13780,11 @@ impl App {
         if mode == crate::settings::AiConnectionMode::Direct {
             self.ensure_ai_direct_key();
             self.reload_ai_persona();
+        } else {
+            // Rules stored while answering directly reach the panel now
+            // that it owns the answers; the bootstrap answer, once it
+            // lands, asks again.
+            self.sync_all_chat_auto_reply_rules();
         }
     }
 
@@ -14154,6 +14159,11 @@ impl App {
         self.ai_panel_accounts = info.accounts.clone();
         self.ai_capabilities = info.capabilities;
         let _ = self.adopt_ai_account_slug(&info.accounts);
+        // The panel can take the rules now, and a slug may have been adopted
+        // above: rules stored before this moment reach it in one pass.
+        if self.ai_capabilities.chat_auto_reply {
+            self.sync_all_chat_auto_reply_rules();
+        }
         if self
             .settings
             .ai
@@ -15704,6 +15714,35 @@ impl App {
         let sync = self.auto_reply_sync_config();
         self.backend
             .send(Command::SetChatAutoReply { chat, rule, sync });
+        // A command-line provider is refused every automatic answer (see
+        // `evaluate_auto_reply`). Say so when the rule is turned on, not
+        // only by the silence that follows.
+        if mode.is_active()
+            && self
+                .ai_backend_config()
+                .is_some_and(|config| config.is_cli())
+        {
+            self.toast_error(crate::ai::AiError::CliAutoReplyUnavailable.to_string());
+        }
+    }
+
+    /// Mirrors every account's stored rules to the panel that account syncs
+    /// with, when it has one. Rules written before the panel connection
+    /// could carry them (no slug or token yet, direct mode, sync off) reach
+    /// it through this instead of never.
+    pub fn sync_all_chat_auto_reply_rules(&self) {
+        let syncs: Vec<_> = self
+            .accounts
+            .iter()
+            .map(|account| self.auto_reply_sync_config_for(account))
+            .collect();
+        for (account, sync) in self.accounts.iter().zip(syncs) {
+            if let Some(sync) = sync {
+                account
+                    .backend
+                    .send(Command::SyncAllChatAutoReplyRules { sync: Some(sync) });
+            }
+        }
     }
 
     /// Pauses or resumes every automatic answer of every account, including
@@ -15776,13 +15815,16 @@ impl App {
             can_send: known.can_send(),
             is_group: known.is_group(),
             max_per_hour: self.settings.ai.auto_reply_max_per_hour,
-            mcp_handles_autosend: self.settings.ai.auto_reply_sync_mcp
-                && self.settings.ai.connection_mode == crate::settings::AiConnectionMode::McpPanel
-                && self.ai_capabilities.chat_auto_reply,
+            // The panel owns the answer only when this account's rules can
+            // actually reach it. Capability, mode and toggle alone once
+            // silenced this side for an account the panel never heard of.
+            mcp_handles_autosend: self.auto_reply_sync_config().is_some(),
         };
         let decision = self.account_mut().ai_auto_reply_guard.decide(&input, now);
         match decision {
-            crate::ai::auto_reply::AutoReplyDecision::Skip(_) => {}
+            crate::ai::auto_reply::AutoReplyDecision::Skip(reason) => {
+                log::debug!("ai auto-reply skipped: {reason:?}");
+            }
             crate::ai::auto_reply::AutoReplyDecision::Draft => {
                 // A draft lands in the composer only when nobody is writing
                 // there, and never over text the person already left in this
@@ -15825,8 +15867,21 @@ impl App {
         live: bool,
     ) {
         self.account_mut().ai_auto_reply_guard.mark_finished(chat);
-        let Ok(draft) = result else {
-            return;
+        let draft = match result {
+            Ok(draft) => draft,
+            Err(error) => {
+                // Only the panel's status is logged: the error's own text
+                // may name the request it refused. On screen the reader
+                // sees the reason, as a manual draft's error is shown.
+                log::warn!(
+                    "ai auto-reply did not finish (status: {:?})",
+                    error.status()
+                );
+                if live && !self.app_lock.is_locked() {
+                    self.toast_error(error.to_string());
+                }
+                return;
+            }
         };
         if sent || draft.draft.trim().is_empty() {
             return;
@@ -18205,6 +18260,7 @@ mod tests {
         app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
         app.settings.ai.account_slug = Some("pessoal".into());
         app.ai_token = Some(crate::ai::PanelToken::new("token"));
+        app.ai_bootstrap_loaded = true;
         app.ai_capabilities.chat_auto_reply = false;
         app.evaluate_auto_reply(&chat, "panel", crate::util::now(), true);
         match commands.try_recv().unwrap() {
@@ -18227,6 +18283,26 @@ mod tests {
         app.account_mut().ai_auto_reply_rules.insert(
             chat.clone(),
             chat_rule(crate::settings::ChatAutoReplyMode::AutoSend),
+        );
+
+        // Turning the rule on already says a command-line provider will
+        // never answer it, instead of leaving the silence to explain itself.
+        app.set_chat_auto_reply(
+            chat.clone(),
+            crate::settings::ChatAutoReplyMode::AutoSend,
+            false,
+        );
+        match commands.try_recv().unwrap() {
+            Command::SetChatAutoReply { chat: sent, .. } => assert_eq!(sent, chat),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(
+            app.toasts.iter().any(|toast| {
+                toast.kind == ToastKind::Error
+                    && toast.message == crate::ai::AiError::CliAutoReplyUnavailable.to_string()
+            }),
+            "turning the rule on names the refusal: {:?}",
+            app.toasts
         );
 
         app.evaluate_auto_reply(&chat, "cli", crate::util::now(), true);
@@ -18420,6 +18496,152 @@ mod tests {
         app.evaluate_auto_reply(&chat, "panel", crate::util::now(), true);
         assert!(commands.try_recv().is_err());
         assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+    }
+
+    /// The panel owns an answer only through a sync connection that exists
+    /// for the account. Before the bootstrap lands the capability is
+    /// unknown, but a usable connection (token and slug) is enough; once
+    /// the panel says it cannot take rules there is no such connection, and
+    /// this app answers instead of staying quiet for nobody.
+    #[test]
+    fn the_panel_suppresses_a_local_answer_only_with_a_sync_config() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        app.settings.ai.account_slug = Some("pessoal".into());
+        app.settings.ai.auto_reply_sync_mcp = true;
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+
+        assert!(app.auto_reply_sync_config().is_some());
+        app.evaluate_auto_reply(&chat, "first", crate::util::now(), true);
+        assert!(commands.try_recv().is_err(), "the panel owns this answer");
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+
+        app.ai_bootstrap_loaded = true;
+        app.ai_capabilities.chat_auto_reply = false;
+        assert!(app.auto_reply_sync_config().is_none());
+        app.evaluate_auto_reply(&chat, "second", crate::util::now(), true);
+        match commands.try_recv().unwrap() {
+            Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 1);
+    }
+
+    /// A failed automatic answer frees its guard slot and, on screen, shows
+    /// its error instead of vanishing. A hidden account's failure is logged
+    /// only: its slot is still freed and nothing is shown over this window.
+    #[test]
+    fn a_failed_automatic_answer_frees_its_slot_and_surfaces_the_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
+        );
+
+        app.evaluate_auto_reply(&chat, "first", crate::util::now(), true);
+        match commands.try_recv().unwrap() {
+            Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 1);
+
+        app.finish_auto_reply(&chat, false, Err(crate::ai::AiError::Connection), true);
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+        assert!(app.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error
+                && toast.message == crate::ai::AiError::Connection.to_string()
+        }));
+        assert_eq!(app.composer, "");
+
+        // A refused automatic send arrives the same way (`sent: false` with
+        // an error): the slot is freed and the refusal is shown.
+        app.account_mut()
+            .ai_auto_reply_guard
+            .mark_started(&chat, Instant::now());
+        app.toasts.clear();
+        app.finish_auto_reply(&chat, false, Err(crate::ai::AiError::Validation), true);
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+        assert!(app.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error
+                && toast.message == crate::ai::AiError::Validation.to_string()
+        }));
+
+        // Off screen the failure is only logged.
+        app.account_mut()
+            .ai_auto_reply_guard
+            .mark_started(&chat, Instant::now());
+        app.toasts.clear();
+        app.finish_auto_reply(&chat, false, Err(crate::ai::AiError::Connection), false);
+        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
+        assert!(app.toasts.is_empty(), "a hidden account shows nothing");
+    }
+
+    /// A bootstrap that advertises the rules asks for every stored rule to
+    /// be mirrored, including rules written before the panel connection
+    /// could carry them. Without the capability, or in direct mode, nothing
+    /// is mirrored; switching back to the panel asks again.
+    #[test]
+    fn a_bootstrap_with_auto_reply_support_syncs_every_stored_rule() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
+        app.settings.ai.account_slug = Some("pessoal".into());
+        app.settings.ai.auto_reply_sync_mcp = true;
+        app.ai_token = Some(crate::ai::PanelToken::new("token"));
+
+        let synced_to_pessoal = |command: &Command| matches!(command, Command::SyncAllChatAutoReplyRules { sync: Some(config) } if config.account_slug == "pessoal");
+
+        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
+            capabilities: crate::ai::AiCapabilities {
+                chat_auto_reply: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(synced_to_pessoal),
+            "the bootstrap asks for the stored rules: {sent:?}"
+        );
+
+        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo::default());
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::SyncAllChatAutoReplyRules { .. })),
+            "a panel without the capability is sent nothing: {sent:?}"
+        );
+
+        app.set_ai_connection_mode(crate::settings::AiConnectionMode::Direct);
+        while commands.try_recv().is_ok() {}
+        app.set_ai_connection_mode(crate::settings::AiConnectionMode::McpPanel);
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(synced_to_pessoal),
+            "switching to the panel mirrors the stored rules: {sent:?}"
+        );
     }
 
     #[test]

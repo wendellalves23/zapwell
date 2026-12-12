@@ -1550,6 +1550,12 @@ pub enum Command {
         rule: crate::settings::ChatAutoReplyRule,
         sync: Option<crate::ai::AiConfig>,
     },
+    /// Mirrors every stored auto-reply rule of this account to the panel,
+    /// when `sync` names it. Sent when the panel connection becomes usable,
+    /// so rules stored before it existed still reach the panel.
+    SyncAllChatAutoReplyRules {
+        sync: Option<crate::ai::AiConfig>,
+    },
     /// Pauses or resumes every automatic answer on this account at once. A
     /// pause also stops every automatic answer still being written.
     SyncAutoReplyPaused {

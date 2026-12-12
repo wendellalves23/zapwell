@@ -3864,14 +3864,23 @@ impl Worker {
                 } else {
                     Ok(false)
                 };
+                let mut stored_ok = false;
                 let result = match stored {
-                    Ok(true) => Ok(draft),
+                    Ok(true) => {
+                        stored_ok = true;
+                        Ok(draft)
+                    }
                     Ok(false) => Err(AiError::Validation),
                     Err(_) => {
                         log::warn!("could not store an automatic draft");
                         Err(AiError::Validation)
                     }
                 };
+                if stored_ok {
+                    // The stored draft is the archive's now; say so, so the
+                    // window's copy of it is refreshed from the same source.
+                    self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
+                }
                 self.emit(Event::AiAutoReplyDone {
                     request_id,
                     chat: chat.to_owned(),
@@ -3895,14 +3904,30 @@ impl Worker {
                     });
                     return;
                 }
-                let _ =
-                    self.send_text(chat.to_owned(), draft.draft.clone(), None, Vec::new(), None);
-                self.emit(Event::AiAutoReplyDone {
-                    request_id,
-                    chat: chat.to_owned(),
-                    sent: true,
-                    result: Ok(draft),
-                });
+                match self.send_text(chat.to_owned(), draft.draft.clone(), None, Vec::new(), None) {
+                    Ok(()) => {
+                        self.emit(Event::AiAutoReplyDone {
+                            request_id,
+                            chat: chat.to_owned(),
+                            sent: true,
+                            result: Ok(draft),
+                        });
+                    }
+                    Err(refused) => {
+                        // Only the refusal's kind is logged: the unsent text
+                        // is the automatic answer itself.
+                        log::warn!(
+                            "ai auto-reply: the automatic send was refused: {:?}",
+                            refused.reason
+                        );
+                        self.emit(Event::AiAutoReplyDone {
+                            request_id,
+                            chat: chat.to_owned(),
+                            sent: false,
+                            result: Err(AiError::Validation),
+                        });
+                    }
+                }
             }
             ChatAutoReplyMode::Off => {}
         }
@@ -10073,6 +10098,18 @@ impl Worker {
                     self.sync_chat_auto_reply(config, chat.clone(), rule);
                 }
                 self.emit(Event::ChatAutoReplySaved { chat, rule, stored });
+            }
+            Command::SyncAllChatAutoReplyRules { sync } => {
+                if let Some(config) = sync {
+                    match self.archive.auto_reply_rules() {
+                        Ok(rules) => {
+                            for (chat, rule) in rules {
+                                self.sync_chat_auto_reply(config.clone(), chat, rule);
+                            }
+                        }
+                        Err(_) => log::warn!("could not read a chat's auto-reply rules"),
+                    }
+                }
             }
             Command::SyncAutoReplyPaused { paused, sync } => {
                 self.auto_reply_paused = paused;
@@ -23936,9 +23973,13 @@ mod receipt_tests {
             sources: Vec::new(),
             title: None,
         };
-        let done = || match events.try_recv().unwrap() {
-            Event::AiAutoReplyDone { sent, result, .. } => (sent, result),
-            other => panic!("unexpected event: {other:?}"),
+        let done = || loop {
+            match events.try_recv().unwrap() {
+                Event::AiAutoReplyDone { sent, result, .. } => return (sent, result),
+                // A stored draft is announced before its outcome.
+                Event::Drafts(_) => continue,
+                other => panic!("unexpected event: {other:?}"),
+            }
         };
 
         worker.archive.set_draft(PEER, "meu texto", 2).unwrap();
@@ -30575,13 +30616,26 @@ mod ai_audio_tests {
                 title: None,
             }),
         );
-        match events.try_recv().expect("the outcome is reported") {
-            Event::AiAutoReplyDone { sent, result, .. } => {
-                assert!(!sent, "a cut trigger is never answered automatically");
-                assert!(result.is_ok(), "the draft may still be stored");
+        let mut announced_drafts = false;
+        loop {
+            match events.try_recv().expect("the outcome is reported") {
+                Event::AiAutoReplyDone { sent, result, .. } => {
+                    assert!(!sent, "a cut trigger is never answered automatically");
+                    assert!(result.is_ok(), "the draft may still be stored");
+                    break;
+                }
+                Event::Drafts(drafts) => {
+                    announced_drafts = drafts
+                        .iter()
+                        .any(|(chat, text)| chat == CHAT && text == "Combinado.");
+                }
+                other => panic!("unexpected event: {other:?}"),
             }
-            other => panic!("unexpected event: {other:?}"),
         }
+        assert!(
+            announced_drafts,
+            "the stored draft is announced so the window's copy refreshes"
+        );
         assert!(
             worker
                 .archive
@@ -30591,6 +30645,92 @@ mod ai_audio_tests {
                 .any(|(chat, text)| chat == CHAT && text == "Combinado."),
             "the draft is stored for the reader"
         );
+    }
+
+    /// An automatic send that cannot go out reports itself as not sent
+    /// instead of claiming the answer left. The fixture worker has no
+    /// connected client, so the send is refused at the same gate a dropped
+    /// connection reaches; the window then surfaces the error.
+    #[test]
+    fn an_automatic_send_without_a_connection_reports_not_sent() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .set_auto_reply_rule(
+                CHAT,
+                &ChatAutoReplyRule {
+                    mode: ChatAutoReplyMode::AutoSend,
+                    allow_group: false,
+                    cooldown_secs: None,
+                },
+                0,
+            )
+            .unwrap();
+        worker.finish_auto_reply(
+            10,
+            CHAT,
+            Ok(ReplyDraft {
+                draft: "Combinado.".into(),
+                analysis: String::new(),
+                size: "curta".into(),
+                chat_name: "Ana".into(),
+                audio_summary: None,
+                sources: Vec::new(),
+                title: None,
+            }),
+        );
+        match events.try_recv().expect("the outcome is reported") {
+            Event::AiAutoReplyDone { sent, result, .. } => {
+                assert!(!sent, "an answer that never left is not sent");
+                assert_eq!(result, Err(AiError::Validation));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    /// Mirroring every stored rule reads them all from the archive and
+    /// changes none of them; the per-rule panel call is the single-rule
+    /// sync the rule write already uses. The fixture panel address refuses
+    /// every connection, as other AI tests' loopback fixtures do.
+    #[tokio::test]
+    async fn syncing_every_stored_rule_leaves_the_archive_unchanged() {
+        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+        let other = "4917663430456@s.whatsapp.net";
+        for (chat, mode) in [
+            (CHAT, ChatAutoReplyMode::Draft),
+            (other, ChatAutoReplyMode::AutoSend),
+        ] {
+            worker.archive.ensure_chat(chat, "Ana").unwrap();
+            worker
+                .archive
+                .set_auto_reply_rule(
+                    chat,
+                    &ChatAutoReplyRule {
+                        mode,
+                        allow_group: false,
+                        cooldown_secs: None,
+                    },
+                    0,
+                )
+                .unwrap();
+        }
+        let before = worker.archive.auto_reply_rules().unwrap();
+        worker
+            .handle_command(Command::SyncAllChatAutoReplyRules {
+                sync: Some(crate::ai::AiConfig {
+                    base_url: "http://127.0.0.1:9".into(),
+                    panel_token: crate::ai::PanelToken::new("token"),
+                    account_slug: "pessoal".into(),
+                    model: None,
+                    context_limit: 40,
+                    context_chars: 8_000,
+                    rules: Vec::new(),
+                    timeout_secs: 30,
+                }),
+            })
+            .await;
+        assert_eq!(worker.archive.auto_reply_rules().unwrap(), before);
     }
 
     #[tokio::test]

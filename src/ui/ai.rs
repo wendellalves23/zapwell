@@ -1307,6 +1307,10 @@ fn web_and_auto_reply_block(ui: &mut egui::Ui, app: &mut App) {
         ) {
             app.settings.ai.auto_reply_sync_mcp = sync;
             app.mark_settings_dirty();
+            if sync {
+                // Rules stored while the sync was off reach the panel now.
+                app.sync_all_chat_auto_reply_rules();
+            }
         }
         if app.ai_bootstrap_loaded && !app.ai_capabilities.chat_auto_reply {
             status_line(
