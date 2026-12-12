@@ -36,11 +36,16 @@ fn file_name(item: &Pending) -> String {
     }
 }
 
-/// Only photos sent as photos may enter the cropper.
+/// Only photos sent as photos may enter the cropper. A GIF never does: the
+/// editor bakes a single still, so an animated picture cropped or drawn on
+/// would reach the chat without its animation. It is sent animated as it is.
 fn editable(item: &Pending) -> bool {
     match item {
         Pending::Picture { .. } => true,
-        Pending::File(path) => Pending::is_picture_file(path),
+        Pending::File(path) => {
+            Pending::is_picture_file(path)
+                && mime_guess2::from_path(path).first_raw() != Some("image/gif")
+        }
         Pending::Document(_) => false,
     }
 }
@@ -413,4 +418,25 @@ fn file_size(ctx: &egui::Context, path: &std::path::Path) -> Option<u64> {
             ctx.request_repaint();
         });
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_still_photos_sent_as_photos_may_enter_the_editor() {
+        assert!(
+            !editable(&Pending::File("/fixture/party.gif".into())),
+            "a GIF is sent animated as it is, never through the still editor"
+        );
+        assert!(editable(&Pending::File("/fixture/photo.jpg".into())));
+        assert!(!editable(&Pending::Document("/fixture/photo.png".into())));
+        assert!(editable(&Pending::Picture {
+            width: 1,
+            height: 1,
+            rgba: std::sync::Arc::new(vec![0, 0, 0, 255]),
+            texture: None,
+        }));
+    }
 }

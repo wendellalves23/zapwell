@@ -4598,6 +4598,38 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     height,
                 ));
             }
+            // The cropper in draw mode, with strokes already on the picture:
+            // a red diagonal, a blue turn, and a yellow dot.
+            "draw" => {
+                let (photo, _) = sample_files(app);
+                let (width, height) = image::image_dimensions(&photo).unwrap_or((4, 3));
+                let target = app.stage(crate::app::Pending::File(photo.clone()));
+                let mut edit = crate::model::PictureEdit::new(
+                    target,
+                    crate::model::PictureSource::File(photo),
+                    width,
+                    height,
+                );
+                edit.drawing = true;
+                edit.strokes = vec![
+                    crate::model::PictureStroke {
+                        color: crate::model::PICTURE_STROKE_COLORS[2],
+                        width: crate::model::PICTURE_STROKE_WIDTHS[2],
+                        points: vec![(0.15, 0.15), (0.85, 0.85)],
+                    },
+                    crate::model::PictureStroke {
+                        color: crate::model::PICTURE_STROKE_COLORS[6],
+                        width: crate::model::PICTURE_STROKE_WIDTHS[1],
+                        points: vec![(0.2, 0.8), (0.5, 0.55), (0.8, 0.8)],
+                    },
+                    crate::model::PictureStroke {
+                        color: crate::model::PICTURE_STROKE_COLORS[4],
+                        width: crate::model::PICTURE_STROKE_WIDTHS[0],
+                        points: vec![(0.5, 0.3)],
+                    },
+                ];
+                app.picture_edit = Some(edit);
+            }
             "archived" => app.show_archived = true,
             "labels" | "label-chips" => labels_sample(app),
             "label-filter" => {
@@ -10076,6 +10108,157 @@ mod tests {
     }
 
     #[test]
+    fn drawing_a_stroke_changes_the_staged_picture_and_remembers_its_original() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("crop"));
+        render(&mut app, &ctx);
+        let edit = app.picture_edit.clone().expect("the cropper is open");
+        let source = match &edit.source {
+            crate::model::PictureSource::File(path) => path.clone(),
+            crate::model::PictureSource::Pasted(_) => panic!("the demo stages a file"),
+        };
+        let source_before = std::fs::read(&source).expect("reads the sample");
+        let mut edit = edit;
+        edit.strokes.push(crate::model::PictureStroke {
+            color: crate::model::PICTURE_STROKE_COLORS[2],
+            width: crate::model::PICTURE_STROKE_WIDTHS[2],
+            points: vec![(0.1, 0.5), (0.9, 0.5)],
+        });
+        app.picture_edit = Some(edit);
+        app.actions.push(crate::model::Action::ApplyPictureEdit);
+        render(&mut app, &ctx);
+        crate::demo::tour::respond(&mut app);
+        let staged = app.pending.first().expect("a picture is staged");
+        let path = match &staged.item {
+            crate::app::Pending::File(path) => path.clone(),
+            _ => panic!("keeping the drawing leaves a file staged"),
+        };
+        assert_ne!(path, source, "the drawing is baked into a copy");
+        let picture = image::open(&path).expect("decodes").to_rgba8();
+        let (width, height) = picture.dimensions();
+        let centre = picture.get_pixel(width / 2, height / 2);
+        assert!(
+            centre[0] > 120,
+            "the stroke's red is in the middle, got {centre:?}"
+        );
+        assert_eq!(
+            std::fs::read(&source).expect("reads the sample again"),
+            source_before,
+            "the file that was picked never changes"
+        );
+        let origin = app
+            .picture_origins
+            .get(&staged.id)
+            .expect("the original is remembered");
+        assert_eq!(origin.strokes.len(), 1, "and so is the stroke on it");
+        // Reopening opens on the original with the stroke still there, to
+        // adjust or clear, rather than drawing over the baked copy.
+        app.actions
+            .push(crate::model::Action::EditPicture(staged.id));
+        render(&mut app, &ctx);
+        assert_eq!(
+            app.picture_edit.as_ref().map(|edit| edit.strokes.len()),
+            Some(1),
+            "the stroke is waiting to be adjusted"
+        );
+    }
+
+    #[test]
+    fn a_drawn_photo_can_still_go_view_once() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("crop"));
+        render(&mut app, &ctx);
+        let mut edit = app.picture_edit.take().expect("the cropper is open");
+        edit.strokes.push(crate::model::PictureStroke {
+            color: crate::model::PICTURE_STROKE_COLORS[2],
+            width: crate::model::PICTURE_STROKE_WIDTHS[1],
+            points: vec![(0.5, 0.5)],
+        });
+        app.picture_edit = Some(edit);
+        app.actions.push(crate::model::Action::ApplyPictureEdit);
+        render(&mut app, &ctx);
+        crate::demo::tour::respond(&mut app);
+        assert!(
+            app.pending_supports_view_once(),
+            "the baked JPG or PNG is an ordinary photo file"
+        );
+        app.actions
+            .push(crate::model::Action::SetPendingViewOnce(true));
+        render(&mut app, &ctx);
+        assert!(app.pending_view_once, "and the choice sticks");
+    }
+
+    #[test]
+    fn cancelling_the_editor_discards_strokes() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("crop"));
+        render(&mut app, &ctx);
+        let before = app.pending.first().expect("a picture is staged");
+        let path_before = match &before.item {
+            crate::app::Pending::File(path) => path.clone(),
+            _ => panic!("the demo stages a file"),
+        };
+        let mut edit = app.picture_edit.take().expect("the cropper is open");
+        edit.strokes.push(crate::model::PictureStroke {
+            color: crate::model::PICTURE_STROKE_COLORS[2],
+            width: crate::model::PICTURE_STROKE_WIDTHS[1],
+            points: vec![(0.5, 0.5)],
+        });
+        app.picture_edit = Some(edit);
+        app.actions.push(crate::model::Action::CancelPictureEdit);
+        render(&mut app, &ctx);
+        assert!(app.picture_edit.is_none(), "the editor closed");
+        let staged = app.pending.first().expect("the picture is still staged");
+        assert!(
+            matches!(&staged.item, crate::app::Pending::File(path) if *path == path_before),
+            "and it is the picture that was staged, strokes and all discarded"
+        );
+    }
+
+    #[test]
+    fn the_draw_controls_are_named_for_keyboard_and_demo() {
+        use crate::ui::focus::named_button;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("draw"));
+        render(&mut app, &ctx);
+        for name in [
+            "Draw",
+            "Undo stroke",
+            "Clear strokes",
+            "Red",
+            "Medium stroke",
+        ] {
+            assert!(
+                named_button(&ctx, name).is_some(),
+                "{name} is drawn and findable"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gif_offers_no_picture_editor() {
+        use crate::ui::focus::{Stop, control};
+        let mut app = app();
+        apply_flags(&mut app, Some("view-once-off"));
+        app.pending[0].item = crate::app::Pending::File("/fixture/party.gif".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        assert!(
+            control(&ctx, Stop::ReviewEdit).is_none(),
+            "a GIF is sent animated as it is, with no editor to flatten it"
+        );
+    }
+
+    #[test]
     fn reopening_a_cropped_pasted_picture_finds_its_pixels_again() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -10108,6 +10291,7 @@ mod tests {
                 height,
                 crop: crate::model::PictureCrop::full(width, height),
                 turns: 0,
+                strokes: Vec::new(),
             },
         );
         app.actions.push(crate::model::Action::EditPicture(target));
@@ -10583,6 +10767,8 @@ mod tests {
             "attachment-draft-away",
             "attachment-draft-return",
             "crop",
+            "draw",
+            "draw,light",
             "compose-emoji",
             "voice",
             "voice,voice-menu",

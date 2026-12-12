@@ -1234,6 +1234,7 @@ pub enum Command {
         height: u32,
         crop: crate::model::PictureCrop,
         turns: u8,
+        strokes: Vec<crate::model::PictureStroke>,
     },
     /// Internal: the edited picture, ready to replace the staged attachment.
     PictureEdited {

@@ -4,7 +4,10 @@ use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, 
 
 use super::widgets;
 use crate::app::{App, Pending};
-use crate::model::{Action, CropEdge, PictureCrop, PictureSource};
+use crate::model::{
+    Action, CropEdge, PICTURE_STROKE_COLORS, PICTURE_STROKE_WIDTHS, PictureCrop, PictureSource,
+    PictureStroke,
+};
 use crate::theme::{self, Icon};
 
 /// Room left around the cropper, in points.
@@ -19,6 +22,13 @@ const GRIP: f32 = 22.0;
 const BORDER: f32 = 2.0;
 /// The round button that keeps the crop, like the composer's send button.
 const KEEP: f32 = 36.0;
+/// Height of the stroke controls' strip, shown above the bottom bar while
+/// drawing. The picture's room shrinks by it, so the strip never covers it.
+const TOOLBAR: f32 = 40.0;
+/// Diameter of a stroke colour swatch.
+const SWATCH: f32 = 22.0;
+/// Room a width or colour choice keeps around its disc.
+const PICK: f32 = 28.0;
 
 /// A change asked for by the controls under the picture. It is recorded while
 /// the window is drawn and applied afterwards, so the edit is not consumed
@@ -27,6 +37,11 @@ const KEEP: f32 = 36.0;
 enum Change {
     Reset,
     Turn { clockwise: bool },
+    SetDrawing(bool),
+    SetColor(u8),
+    SetWidth(u8),
+    UndoStroke,
+    ClearStrokes,
 }
 
 /// The cropper's layer.
@@ -78,53 +93,94 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let bottom =
                 Rect::from_min_size(pos2(room.min.x, room.max.y - BAR), vec2(room.width(), BAR));
             let (wide, tall) = edit.displayed_size();
-            let inner =
-                Rect::from_min_max(pos2(room.min.x, top.max.y), pos2(room.max.x, bottom.min.y));
+            // While drawing, the stroke strip takes its room from the
+            // picture's, directly above the bottom bar; cropping alone
+            // keeps the room it always had.
+            let strip = if edit.drawing { TOOLBAR } else { 0.0 };
+            let inner = Rect::from_min_max(
+                pos2(room.min.x, top.max.y),
+                pos2(room.max.x, bottom.min.y - strip),
+            );
             let picture = fitted(vec2(wide as f32, tall as f32), inner);
             let scale = picture.width() / wide.max(1) as f32;
             if let Some(id) = texture(ui, &source, pasted.as_ref(), picture.size()) {
                 paint_turned(ui, id, picture, edit.turns);
             }
-            // The region is kept in the picture's pixels, so a drag is turned
-            // into pixels before it is applied.
-            let moving = ui.interact(
-                to_screen(edit.crop, picture, scale),
-                ui.scope_id().with("crop-inside"),
-                // `Sense::DRAG` is not focusable: a drag needs the pointer,
-                // and a focusable area is a nameless Tab stop.
-                Sense::DRAG,
-            );
-            if moving.dragged() {
-                let delta = moving.drag_delta() / scale;
-                edit.crop = edit.crop.drag(
-                    CropEdge::Inside,
-                    delta.x.round() as i64,
-                    delta.y.round() as i64,
-                    wide,
-                    tall,
-                );
-            }
-            for (edge, at) in handles(to_screen(edit.crop, picture, scale)) {
-                let grip = Rect::from_center_size(at, Vec2::splat(GRIP));
+            if edit.drawing {
+                // Drawing takes the pointer whole: the crop keeps its shade
+                // and border, but its handles step aside, and a drag that
+                // runs off the picture hugs its edge instead of stopping.
+                // `Sense::DRAG` is not focusable, as with the crop below.
                 let response = ui
-                    .interact(
-                        grip,
-                        ui.scope_id().with(("crop-edge", edge as u8)),
-                        Sense::DRAG,
-                    )
-                    .on_hover_cursor(cursor(edge));
-                if response.dragged() {
-                    let delta = response.drag_delta() / scale;
+                    .interact(picture, ui.scope_id().with("draw-inside"), Sense::DRAG)
+                    .on_hover_cursor(egui::CursorIcon::Crosshair);
+                if response.drag_started() {
+                    if let Some(at) = response.interact_pointer_pos() {
+                        edit.strokes.push(PictureStroke {
+                            color: PICTURE_STROKE_COLORS[edit.stroke_color as usize],
+                            width: PICTURE_STROKE_WIDTHS[edit.stroke_width as usize],
+                            points: vec![to_normalized(at, picture)],
+                        });
+                    }
+                } else if response.dragged()
+                    && let Some(at) = response.interact_pointer_pos()
+                    && let Some(last) = edit.strokes.last_mut()
+                {
+                    let point = to_normalized(at, picture);
+                    if (point.0 - last.points.last().map_or(0.0, |start| start.0)).abs() > 0.0005
+                        || (point.1 - last.points.last().map_or(0.0, |start| start.1)).abs()
+                            > 0.0005
+                    {
+                        last.points.push(point);
+                    }
+                }
+            } else {
+                // The region is kept in the picture's pixels, so a drag is turned
+                // into pixels before it is applied.
+                let moving = ui.interact(
+                    to_screen(edit.crop, picture, scale),
+                    ui.scope_id().with("crop-inside"),
+                    Sense::DRAG,
+                );
+                if moving.dragged() {
+                    let delta = moving.drag_delta() / scale;
                     edit.crop = edit.crop.drag(
-                        edge,
+                        CropEdge::Inside,
                         delta.x.round() as i64,
                         delta.y.round() as i64,
                         wide,
                         tall,
                     );
                 }
+                for (edge, at) in handles(to_screen(edit.crop, picture, scale)) {
+                    let grip = Rect::from_center_size(at, Vec2::splat(GRIP));
+                    let response = ui
+                        .interact(
+                            grip,
+                            ui.scope_id().with(("crop-edge", edge as u8)),
+                            Sense::DRAG,
+                        )
+                        .on_hover_cursor(cursor(edge));
+                    if response.dragged() {
+                        let delta = response.drag_delta() / scale;
+                        edit.crop = edit.crop.drag(
+                            edge,
+                            delta.x.round() as i64,
+                            delta.y.round() as i64,
+                            wide,
+                            tall,
+                        );
+                    }
+                }
             }
-            shade_outside(ui, palette, picture, to_screen(edit.crop, picture, scale));
+            shade_outside(
+                ui,
+                palette,
+                picture,
+                to_screen(edit.crop, picture, scale),
+                !edit.drawing,
+            );
+            paint_strokes(ui, &edit.strokes, picture);
             ui.scope_builder(
                 egui::UiBuilder::new()
                     .max_rect(top)
@@ -195,12 +251,102 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     {
                         change = Some(Change::Turn { clockwise: false });
                     }
+                    if draw_toggle(ui, &palette, locale, edit.drawing).clicked() {
+                        change = Some(Change::SetDrawing(!edit.drawing));
+                    }
                 },
             );
+            if edit.drawing {
+                let strip_rect = Rect::from_min_size(
+                    pos2(room.min.x, bottom.min.y - TOOLBAR),
+                    vec2(room.width(), TOOLBAR),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(strip_rect)
+                        .layout(Layout::right_to_left(Align::Center)),
+                    |ui| {
+                        let has_strokes = !edit.strokes.is_empty();
+                        ui.add_enabled_ui(has_strokes, |ui| {
+                            let clear = crate::i18n::gettext(locale, "Clear strokes");
+                            if theme::icon_button(
+                                ui,
+                                Icon::Eraser,
+                                18.0,
+                                palette.secondary,
+                                palette.text,
+                                &clear,
+                            )
+                            .clicked()
+                            {
+                                change = Some(Change::ClearStrokes);
+                            }
+                            let undo = crate::i18n::gettext(locale, "Undo stroke");
+                            if theme::icon_button(
+                                ui,
+                                Icon::Undo,
+                                18.0,
+                                palette.secondary,
+                                palette.text,
+                                &undo,
+                            )
+                            .clicked()
+                            {
+                                change = Some(Change::UndoStroke);
+                            }
+                        });
+                        ui.add_space(8.0);
+                        for (index, diameter) in [6.0f32, 12.0, 20.0].iter().enumerate() {
+                            let label = crate::i18n::gettext(
+                                locale,
+                                ["Thin stroke", "Medium stroke", "Thick stroke"][index],
+                            );
+                            if width_pick(
+                                ui,
+                                &palette,
+                                *diameter,
+                                edit.stroke_width as usize == index,
+                                &label,
+                            )
+                            .clicked()
+                            {
+                                change = Some(Change::SetWidth(index as u8));
+                            }
+                        }
+                        ui.add_space(8.0);
+                        for (index, name) in [
+                            "White", "Black", "Red", "Orange", "Yellow", "Green", "Blue", "Pink",
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            let label = crate::i18n::gettext(locale, name);
+                            if color_pick(
+                                ui,
+                                &palette,
+                                PICTURE_STROKE_COLORS[index],
+                                edit.stroke_color as usize == index,
+                                &label,
+                            )
+                            .clicked()
+                            {
+                                change = Some(Change::SetColor(index as u8));
+                            }
+                        }
+                    },
+                );
+            }
         });
     match change {
         Some(Change::Reset) => edit = edit.reset(),
         Some(Change::Turn { clockwise }) => edit = edit.turned(clockwise),
+        Some(Change::SetDrawing(drawing)) => edit.drawing = drawing,
+        Some(Change::SetColor(color)) => edit.stroke_color = color,
+        Some(Change::SetWidth(width)) => edit.stroke_width = width,
+        Some(Change::UndoStroke) => {
+            edit.strokes.pop();
+        }
+        Some(Change::ClearStrokes) => edit.strokes.clear(),
         None => {}
     }
     app.picture_edit = Some(edit);
@@ -365,9 +511,195 @@ fn cursor(edge: CropEdge) -> egui::CursorIcon {
     }
 }
 
+/// The Draw toggle: a pencil in a circle that fills with the accent while
+/// drawing, exposed to readers and keyboard users as a checkbox, as the
+/// composer's view-once choice is.
+fn draw_toggle(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    drawing: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(KEEP), Sense::click());
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, KEEP / 2.0);
+    let label = crate::i18n::gettext(locale, "Draw");
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::CheckBox,
+            ui.is_enabled(),
+            drawing,
+            label.clone(),
+        )
+    });
+    #[cfg(any(test, feature = "demo"))]
+    crate::ui::focus::name_button(ui.ctx(), &label, response.id);
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered() || response.has_focus();
+        let fill = if drawing {
+            if hovered {
+                palette.accent_hover
+            } else {
+                palette.accent
+            }
+        } else if hovered {
+            palette.surface_hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().circle_filled(rect.center(), KEEP / 2.0, fill);
+        let color = if drawing {
+            palette.on_accent
+        } else {
+            palette.secondary
+        };
+        theme::paint_icon(ui, Icon::Pencil, rect, 20.0, color);
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+}
+
+/// A stroke colour choice: a disc of the colour itself, ringed in the
+/// accent while it is the colour the next stroke takes.
+fn color_pick(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    color: [u8; 3],
+    current: bool,
+    label: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(PICK), Sense::click());
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, PICK / 2.0);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled(),
+            current,
+            label.to_owned(),
+        )
+    });
+    #[cfg(any(test, feature = "demo"))]
+    crate::ui::focus::name_button(ui.ctx(), label, response.id);
+    if ui.is_rect_visible(rect) {
+        let centre = rect.center();
+        ui.painter().circle_filled(
+            centre,
+            SWATCH / 2.0,
+            Color32::from_rgb(color[0], color[1], color[2]),
+        );
+        if current {
+            ui.painter().rect_stroke(
+                Rect::from_center_size(centre, Vec2::splat(SWATCH)),
+                SWATCH / 2.0,
+                Stroke::new(2.0, palette.accent),
+                StrokeKind::Inside,
+            );
+        }
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_stroke(
+                Rect::from_center_size(centre, Vec2::splat(SWATCH)),
+                SWATCH / 2.0,
+                Stroke::new(1.0, palette.secondary.gamma_multiply(0.5)),
+                StrokeKind::Inside,
+            );
+        }
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label.to_owned())
+}
+
+/// A stroke width choice: a disc of the width itself, ringed in the accent
+/// while it is the width the next stroke takes.
+fn width_pick(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    diameter: f32,
+    current: bool,
+    label: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(PICK), Sense::click());
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, PICK / 2.0);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled(),
+            current,
+            label.to_owned(),
+        )
+    });
+    #[cfg(any(test, feature = "demo"))]
+    crate::ui::focus::name_button(ui.ctx(), label, response.id);
+    if ui.is_rect_visible(rect) {
+        let centre = rect.center();
+        ui.painter()
+            .circle_filled(centre, diameter / 2.0, palette.text);
+        if current {
+            ui.painter().rect_stroke(
+                Rect::from_center_size(centre, Vec2::splat(diameter.max(SWATCH))),
+                diameter.max(SWATCH) / 2.0,
+                Stroke::new(2.0, palette.accent),
+                StrokeKind::Inside,
+            );
+        }
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label.to_owned())
+}
+
+/// Draws the strokes over the picture (and over the shade outside the
+/// crop, so what will be cut away still shows). A lone point paints its
+/// disc; joined points get round joins from the discs at each point.
+fn paint_strokes(ui: &egui::Ui, strokes: &[PictureStroke], picture: Rect) {
+    let short = picture.width().min(picture.height());
+    for stroke in strokes {
+        let color = Color32::from_rgb(stroke.color[0], stroke.color[1], stroke.color[2]);
+        let width = (stroke.width * short).max(1.0);
+        let points: Vec<Pos2> = stroke
+            .points
+            .iter()
+            .map(|point| to_screen_point(*point, picture))
+            .collect();
+        for pair in points.windows(2) {
+            ui.painter()
+                .line_segment([pair[0], pair[1]], Stroke::new(width, color));
+        }
+        for point in &points {
+            ui.painter().circle_filled(*point, width / 2.0, color);
+        }
+    }
+}
+
+/// A pointer position on the picture as normalised coordinates, clamped to
+/// the picture: a drag runs past its edge and the stroke hugs it instead.
+fn to_normalized(at: Pos2, picture: Rect) -> (f32, f32) {
+    (
+        ((at.x - picture.min.x) / picture.width()).clamp(0.0, 1.0),
+        ((at.y - picture.min.y) / picture.height()).clamp(0.0, 1.0),
+    )
+}
+
+/// A stroke point's place on screen.
+fn to_screen_point(point: (f32, f32), picture: Rect) -> Pos2 {
+    pos2(
+        picture.min.x + point.0 * picture.width(),
+        picture.min.y + point.1 * picture.height(),
+    )
+}
+
 /// Fades what the crop leaves out toward the window, and marks the crop's
-/// border and handles in the theme's accent.
-fn shade_outside(ui: &egui::Ui, palette: theme::Palette, picture: Rect, crop: Rect) {
+/// border in the theme's accent, with its handles unless drawing took them.
+fn shade_outside(
+    ui: &egui::Ui,
+    palette: theme::Palette,
+    picture: Rect,
+    crop: Rect,
+    show_handles: bool,
+) {
     let shade = palette.window.gamma_multiply(0.7);
     for outside in [
         Rect::from_min_max(picture.min, pos2(picture.max.x, crop.min.y)),
@@ -391,6 +723,9 @@ fn shade_outside(ui: &egui::Ui, palette: theme::Palette, picture: Rect, crop: Re
         Stroke::new(BORDER, palette.accent),
         StrokeKind::Inside,
     );
+    if !show_handles {
+        return;
+    }
     for (_, at) in handles(crop) {
         let handle = Rect::from_center_size(at, Vec2::splat(HANDLE));
         ui.painter().rect_filled(handle, 2.0, palette.accent);
@@ -416,6 +751,21 @@ mod tests {
         assert_eq!(wide.center(), room.center());
         let tall = fitted(vec2(100.0, 1000.0), room);
         assert!((tall.height() - 500.0).abs() < 0.01 && tall.width() < 60.0);
+    }
+
+    #[test]
+    fn a_point_round_trips_between_screen_and_normalised() {
+        let picture = Rect::from_min_size(pos2(10.0, 20.0), vec2(200.0, 100.0));
+        for point in [(0.0, 0.0), (0.25, 0.5), (1.0, 1.0), (0.9, 0.1)] {
+            assert_eq!(
+                to_normalized(to_screen_point(point, picture), picture),
+                point,
+                "{point:?} comes back as itself"
+            );
+        }
+        // Past the edges, a point hugs the picture instead of leaving it.
+        assert_eq!(to_normalized(pos2(-50.0, 500.0), picture), (0.0, 1.0));
+        assert_eq!(to_normalized(pos2(500.0, -50.0), picture), (1.0, 0.0));
     }
 
     #[test]

@@ -384,21 +384,33 @@ and shows how much has been sent and, after the first second, about how long
 the rest takes; it leaves when the file has gone, or if the send fails. Its
 close button cancels the send, and nothing reaches the chat.
 
-Select a picture in the review area and click **Edit picture** to crop it
-before sending. The picture opens over the window with the region to keep marked, and you can drag that
+Select a picture in the review area and click **Edit picture** to crop it,
+turn it, or draw on it before sending. The picture opens over the window with the region to keep marked, and you can drag that
 region by its edges and corners or move it whole. **Turn left** and **Turn
 right** turn the picture a quarter at a time, and **Reset** puts it back the way
-it started. Press Enter or click the check to keep the crop, or Escape or the
+it started, strokes undone with everything else. Press Enter or click the check to keep the crop, or Escape or the
 close button to leave the picture as it was. Opened from the keyboard, the
 cropper puts focus on the check (**Keep this crop**), Tab moves between its
 buttons, and Enter or Space presses the focused one, so Enter on the close
 button cancels. The region itself moves and resizes with the pointer only.
 
+Click **Draw** and drag on the picture with the pointer to draw on it: pick a
+colour and a stroke size from the strip above the controls, then drag. The
+crop's handles step aside while drawing, but its border stays, and anything
+drawn outside the region is cut away with the rest. **Undo stroke** takes back
+the last stroke and **Clear strokes** takes them all; neither affects the
+crop or the turn. Press Enter or click the check and the strokes are baked
+into the kept picture with the crop. A picture drawn on this way can still go
+view-once, like any other staged photo.
+
 Keeping a crop does not change the file you picked. ZapWell writes the cropped
 picture beside its other media and sends that one, keeping any see-through
 parts of it. Opening the cropper again
 starts from your original with the crop you chose, so you can widen it back out
-without a second pass over the picture.
+without a second pass over the picture, and any strokes you drew are still
+there to adjust or clear, rather than drawn over the kept copy. GIFs never
+open the editor, since keeping one would flatten it to a still; they are sent
+animated as they are.
 
 Pictures and videos sent as a WhatsApp album appear together in a grid, and so
 do four or more photos in a row from one person on one day, without captions.

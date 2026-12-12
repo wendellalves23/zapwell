@@ -2641,6 +2641,33 @@ pub enum PictureSource {
     Pasted(Arc<Vec<u8>>),
 }
 
+/// Colours offered for a drawn stroke, as straight RGB triples. The index
+/// names the swatch the editor shows; 2 (red) is the default.
+pub const PICTURE_STROKE_COLORS: [[u8; 3]; 8] = [
+    [255, 255, 255],
+    [0, 0, 0],
+    [255, 59, 48],
+    [255, 149, 0],
+    [255, 204, 0],
+    [52, 199, 89],
+    [10, 132, 255],
+    [255, 45, 85],
+];
+
+/// Stroke widths offered, as a fraction of the picture's shorter side.
+pub const PICTURE_STROKE_WIDTHS: [f32; 3] = [0.004, 0.009, 0.020];
+
+/// One freehand stroke drawn on a staged picture. Points are normalised to
+/// the picture as shown (after its turns, before its crop), so 0.5 is the
+/// middle whichever way the picture faces; turning carries them round.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureStroke {
+    pub color: [u8; 3],
+    /// Fraction of the picture's shorter side, as in [`PICTURE_STROKE_WIDTHS`].
+    pub width: f32,
+    pub points: Vec<(f32, f32)>,
+}
+
 /// A staged picture on its way to being cropped and sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PictureEdit {
@@ -2654,6 +2681,14 @@ pub struct PictureEdit {
     pub crop: PictureCrop,
     /// Quarter turns clockwise already applied to the source.
     pub turns: u8,
+    /// Strokes drawn on the picture as shown, baked in when it is kept.
+    pub strokes: Vec<PictureStroke>,
+    /// Whether the editor is in draw mode rather than crop mode.
+    pub drawing: bool,
+    /// Index into [`PICTURE_STROKE_COLORS`] for the next stroke.
+    pub stroke_color: u8,
+    /// Index into [`PICTURE_STROKE_WIDTHS`] for the next stroke.
+    pub stroke_width: u8,
 }
 
 impl PictureEdit {
@@ -2671,6 +2706,10 @@ impl PictureEdit {
             height: height.max(1),
             crop: PictureCrop::full(width, height),
             turns: 0,
+            strokes: Vec::new(),
+            drawing: false,
+            stroke_color: 2,
+            stroke_width: 1,
         }
     }
 
@@ -2683,7 +2722,10 @@ impl PictureEdit {
         }
     }
 
-    /// Turns the picture, carrying the selection round with it.
+    /// Turns the picture, carrying the selection and any strokes round
+    /// with it. A point at `(u, v)` of the picture as shown lands at
+    /// `(1 - v, u)` after a clockwise quarter turn, because the former
+    /// height becomes the width, and at `(v, 1 - u)` anticlockwise.
     pub fn turned(self, clockwise: bool) -> Self {
         let (width, height) = self.displayed_size();
         let crop = if clockwise {
@@ -2691,6 +2733,20 @@ impl PictureEdit {
         } else {
             self.crop.turned_counter_clockwise(width)
         };
+        let strokes = self
+            .strokes
+            .into_iter()
+            .map(|mut stroke| {
+                for point in &mut stroke.points {
+                    *point = if clockwise {
+                        (1.0 - point.1, point.0)
+                    } else {
+                        (point.1, 1.0 - point.0)
+                    };
+                }
+                stroke
+            })
+            .collect();
         Self {
             turns: if clockwise {
                 (self.turns + 1) % 4
@@ -2698,17 +2754,19 @@ impl PictureEdit {
                 (self.turns + 3) % 4
             },
             crop,
+            strokes,
             ..self
         }
     }
 
-    /// The whole picture again, the way it started: no turn and nothing
-    /// cropped away. This is what the editor's Reset does, so it has to undo
-    /// the turn as well as the region.
+    /// The whole picture again, the way it started: no turn, nothing
+    /// cropped away, and no strokes. This is what the editor's Reset does,
+    /// so it has to undo the turn and the drawing as well as the region.
     pub fn reset(self) -> Self {
         Self {
             crop: PictureCrop::full(self.width, self.height),
             turns: 0,
+            strokes: Vec::new(),
             ..self
         }
     }
@@ -2724,6 +2782,7 @@ pub struct PictureOrigin {
     pub height: u32,
     pub crop: PictureCrop,
     pub turns: u8,
+    pub strokes: Vec<PictureStroke>,
 }
 
 /// A picture on its way to becoming a sticker.
@@ -4379,12 +4438,44 @@ mod tests {
 
     #[test]
     fn resetting_puts_the_picture_back_the_way_it_started() {
-        let edit = PictureEdit::new(0, PictureSource::File(PathBuf::from("photo.jpg")), 800, 600)
-            .turned(true)
-            .reset();
+        let mut edit =
+            PictureEdit::new(0, PictureSource::File(PathBuf::from("photo.jpg")), 800, 600);
+        edit.strokes.push(super::PictureStroke {
+            color: [255, 59, 48],
+            width: super::PICTURE_STROKE_WIDTHS[1],
+            points: vec![(0.25, 0.5)],
+        });
+        let edit = edit.turned(true).reset();
         assert_eq!(edit.turns, 0, "the turn goes back too");
         assert_eq!(edit.displayed_size(), (800, 600));
         assert_eq!(edit.crop, PictureCrop::full(800, 600));
+        assert!(edit.strokes.is_empty(), "and the drawing goes back too");
+    }
+
+    #[test]
+    fn turning_carries_strokes_round_with_the_picture() {
+        let mut edit =
+            PictureEdit::new(0, PictureSource::File(PathBuf::from("photo.jpg")), 800, 600);
+        edit.strokes.push(super::PictureStroke {
+            color: [255, 59, 48],
+            width: super::PICTURE_STROKE_WIDTHS[1],
+            points: vec![(0.25, 0.5)],
+        });
+        let clockwise = edit.clone().turned(true);
+        assert_eq!(clockwise.strokes[0].points, [(0.5, 0.25)]);
+        assert_eq!(clockwise.strokes[0].width, edit.strokes[0].width);
+        // Back the other way, and the point is where it started.
+        let back = clockwise.clone().turned(false);
+        assert_eq!(back.strokes[0].points, [(0.25, 0.5)]);
+        // Four clockwise turns come back to the same place.
+        let round = edit
+            .clone()
+            .turned(true)
+            .turned(true)
+            .turned(true)
+            .turned(true);
+        assert_eq!(round.strokes[0].points, [(0.25, 0.5)]);
+        assert_eq!(round.turns, 0);
     }
 
     use super::*;
