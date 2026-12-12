@@ -208,6 +208,36 @@ stays in the queue until you delete it. Clearing or deleting a chat cancels
 that chat's waiting and failed scheduled messages, and the confirmation says
 how many. There is no separate setting for scheduled messages.
 
+## Snoozing a chat
+
+A chat can stay out of your list until later, in ZapWell only. Right-click a
+chat and choose **Snooze until…**, or choose the same in the chat header's menu.
+The dialog offers **In 1 hour**, **Tomorrow at 9:00**, and **Next week at
+9:00**, or a date from today through 14 days and a time in 5-minute steps. The
+chosen time must be at least a minute and at most 14 days ahead. Snoozing the
+open chat closes it.
+
+While a chat is snoozed it leaves the main list, the **Unread**, **Favorites**
+and label chips, and the tray and app-icon unread counts, and its messages do
+not notify. Search still finds it. Pinning, favoriting, archiving, muting, and
+labeling still work on it, and it keeps its place in those states: an archived
+chat that is snoozed comes back still archived, and a pinned one kept under
+**Snoozed** comes back still pinned. The **Snoozed** item in the rail, shown
+while any chat is snoozed, lists snoozed chats in the order they come back,
+each with its return time. Choosing **Unsnooze** there, in a chat's menu, or in
+the header menu brings a chat back at once. Opening a snoozed chat from search
+does not unsnooze it.
+
+A snooze never leaves this computer: nothing is sent to WhatsApp or your phone,
+and other linked devices do not see it. There is no daemon either. If ZapWell
+is closed when the time comes, the chat comes back when ZapWell opens again;
+while ZapWell is open, it returns on its own. When a chat comes back, ZapWell
+shows a short notice in the window and sends at most one desktop notification
+for the return. A muted chat, a chat archived underneath its snooze, and a
+locked chat stay silent. Behind the app lock, or with notification content
+turned off, the notification names no chat. Locking a chat drops its snooze.
+There is no separate setting for snoozing.
+
 ## Selecting messages
 
 Choose **Select messages** in the chat's menu (the three dots at the top),
@@ -994,7 +1024,8 @@ The chips under the search bar narrow the list to **Unread**, **Private**
 Followed channels have their own **Channels** chip. **Archived**, in the rail
 on the left above **Settings**, opens the archived chats in the list, and
 shows how many of them are unread; with no chat open, Escape goes back to
-the chats. A chip with unread chats shows how many it has. Click the active
+the chats. **Snoozed** appears beside it while any chat is snoozed, and
+lists those chats by when they come back. A chip with unread chats shows how many it has. Click the active
 chip again, or **All**, to see every chat. The filter applies only to this list: search and the archive still show everything.
 ZapWell remembers the chip or label each account last showed and comes back
 to it at the next start.
@@ -1212,8 +1243,8 @@ active label chip again, or **All**, to see every chat.
 
 A thin rail runs down the left of the chat list: **Chats** and **Calls**
 (`Ctrl+Shift+1` and `Ctrl+Shift+2`, Command on macOS) at the top;
-**Starred**, **Archived** and **Locked** (while you have archived or locked
-chats), **Settings**, and your own picture (the account switcher) at the
+**Starred**, **Archived**, **Snoozed** and **Locked** (while you have
+archived, snoozed or locked chats), **Settings**, and your own picture (the account switcher) at the
 bottom. The one on screen is lit. The chat list's header keeps its title, **New
 chat**, and the button beside it (`Ctrl+B`), which hides the list: the chats'
 avatars then fill the rail between its top and bottom buttons. Unread chats
@@ -1282,7 +1313,7 @@ asks once for permission to show notifications. On Linux, a notification that ar
 window is open behind others also highlights ZapWell in the taskbar until you
 switch to it. GNOME and Hyprland get no highlight: GNOME would show a second
 notice, and Hyprland can bring the window to the front instead. Muted chats do not send notifications, and
-archived chats stay quiet while they remain archived. You can change both settings.
+archived chats stay quiet while they remain archived. A snoozed chat stays quiet too while it is snoozed; when it comes back, ZapWell sends one notification for the return, unless the chat is muted, locked, or archived underneath its snooze. You can change both settings.
 With several numbers linked, turning a mouse wheel over your picture moves to
 the next or previous number. The bell beside a number in the account switcher
 mutes all of that number's notifications while it stays connected, and leaves
@@ -1293,7 +1324,7 @@ notifications are on. Each entry shows the chat picture and a one-line preview
 of its last message; an incoming group message includes the sender's first
 name. Clicking one opens that chat in its number and brings the window up.
 When more unread chats remain, **More unread chats** opens the chat list on its
-**Unread** chip. Archived, locked, muted, and channel chats are not listed;
+**Unread** chip. Archived, locked, muted, snoozed, and channel chats are not listed;
 the unread badge leaves out the same chats.
 
 To keep messages off the screen, turn off **Show message content in

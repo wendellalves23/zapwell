@@ -3559,8 +3559,18 @@ impl App {
                     message,
                 }),
                 // A call's notification brings the window up, where the call
-                // is waiting.
-                None => self.actions.push(Action::ReturnToCall),
+                // is waiting. A returning snoozed chat that never held a
+                // message carries no message either; with no call live on
+                // its account, its click simply opens the chat.
+                None => {
+                    let call_live = self.call_account.as_ref() == Some(&target.account)
+                        && self.call.as_ref().is_some_and(|call| call.phase.is_live());
+                    if call_live {
+                        self.actions.push(Action::ReturnToCall);
+                    } else {
+                        self.actions.push(Action::OpenChat(target.chat));
+                    }
+                }
             }
             self.actions.push(Action::ShowWindow);
         }
@@ -3693,6 +3703,129 @@ impl App {
             move || waker.wake(),
             limited,
         );
+    }
+
+    /// Announces chats coming back from a snooze: a toast in the window when
+    /// this is the account on screen, and at most one desktop notification.
+    /// A chat still archived underneath its snooze, muted, locked, or being
+    /// read in the focused window stays silent on the desktop. Behind the
+    /// app lock, or with notification content off, the desktop version names
+    /// no chat and carries no picture, like a message notification then.
+    fn notify_snooze_returned(&mut self, items: &[crate::model::SnoozeReturn], live: bool) {
+        if items.is_empty() {
+            return;
+        }
+        let now = crate::util::now();
+        let reading = |app: &App, chat_id: &str| {
+            !app.events_hidden
+                && !app.window_hidden
+                && app.window_focused
+                && app.chat_view()
+                && app.open_chat.as_deref() == Some(chat_id)
+        };
+        if live && !self.app_lock.is_locked() {
+            let read_single = items.len() == 1 && reading(self, &items[0].chat);
+            if !read_single {
+                if items.len() == 1 {
+                    if let Some(chat) = self.chat(&items[0].chat) {
+                        let name = self.chat_title(chat);
+                        self.toast(
+                            crate::i18n::gettext(self.locale, "{name} is back from snooze")
+                                .replace("{name}", &name),
+                        );
+                    }
+                } else {
+                    self.toast(
+                        crate::i18n::gettext(self.locale, "{count} chats are back from snooze")
+                            .replace("{count}", &items.len().to_string()),
+                    );
+                }
+            }
+        }
+        if !self.account().settings.notifications || self.power.conditions().display_off {
+            return;
+        }
+        let eligible: Vec<crate::model::SnoozeReturn> = items
+            .iter()
+            .filter(|item| {
+                self.chat(&item.chat).is_some_and(|chat| {
+                    !chat.archived && !chat.muted(now) && !chat.locked && !reading(self, &item.chat)
+                })
+            })
+            .cloned()
+            .collect();
+        if eligible.is_empty() {
+            return;
+        }
+        self.wants_attention = true;
+        let first = &eligible[0];
+        let target = crate::notify::NotificationTarget {
+            account: self.account().id.clone(),
+            chat: first.chat.clone(),
+            message: first.last_message.clone(),
+        };
+        let waker = self.waker.clone();
+        let opened = std::sync::Arc::clone(&self.notification_opens);
+        if self.app_lock.is_locked() || !self.settings.notification_content {
+            self.notifications.show(
+                "ZapWell".to_owned(),
+                crate::i18n::gettext(self.locale, "A snoozed chat came back").into_owned(),
+                None,
+                notification_sound(&self.settings, None, false, false),
+                target,
+                opened,
+                move || waker.wake(),
+                false,
+            );
+            return;
+        }
+        if eligible.len() == 1 {
+            let Some(chat) = self.chat(&first.chat).cloned() else {
+                return;
+            };
+            let name = self.chat_title(&chat);
+            let account = self
+                .has_several_accounts()
+                .then(|| self.account().display_label(self.locale));
+            let (title, body) = crate::notify::lines(
+                &name,
+                false,
+                "",
+                &crate::i18n::gettext(self.locale, "Back from snooze"),
+                account.as_deref(),
+            );
+            let picture = self
+                .avatar(&first.chat)
+                .or_else(|| self.cached_avatar(&first.chat));
+            let sound = notification_sound(
+                &self.settings,
+                chat.notification_sound.clone(),
+                chat.is_group(),
+                false,
+            );
+            self.notifications.show(
+                title,
+                body,
+                picture,
+                sound,
+                target,
+                opened,
+                move || waker.wake(),
+                false,
+            );
+        } else {
+            self.notifications.show(
+                "ZapWell".to_owned(),
+                crate::i18n::gettext(self.locale, "{count} chats came back from snooze")
+                    .replace("{count}", &eligible.len().to_string()),
+                None,
+                self.settings.message_sound.clone(),
+                target,
+                opened,
+                move || waker.wake(),
+                false,
+            );
+        }
     }
 
     /// Every id a member list may name us by: the phone number and, before
@@ -4005,10 +4138,15 @@ impl App {
     /// Archived and locked chats are left out, because the label's chip does
     /// not list them.
     pub fn label_unread(&self, id: &str) -> usize {
+        let now = crate::util::now();
         self.chats
             .iter()
             .filter(|chat| {
-                !chat.archived && !chat.locked && chat.unread > 0 && self.chat_wears(chat, id)
+                !chat.archived
+                    && !chat.locked
+                    && !chat.snoozed(now)
+                    && chat.unread > 0
+                    && self.chat_wears(chat, id)
             })
             .count()
     }
@@ -4050,6 +4188,7 @@ impl App {
         self.label_filter = label;
         self.chat_filter = ChatFilter::All;
         self.show_archived = false;
+        self.show_snoozed = false;
         self.unread_kept.clear();
         self.remember_list_filter();
     }
@@ -4477,6 +4616,7 @@ impl App {
             && !chat.looks_unread()
             && chat.labels.is_empty()
             && !chat.locked
+            && !chat.snoozed(crate::util::now())
             && !self.has_draft(&chat.id)
     }
 
@@ -4487,12 +4627,21 @@ impl App {
     pub fn visible_chats(&self) -> Vec<&Chat> {
         let needle = crate::util::search_key(self.search.trim());
         let locked = self.locked_folder_open();
-        let filtering = !locked && needle.is_empty() && !self.show_archived;
+        let now = crate::util::now();
+        let filtering = !locked && needle.is_empty() && !self.show_archived && !self.show_snoozed;
         let mut chats: Vec<&Chat> = self
             .chats
             .iter()
             .filter(|chat| chat.locked == locked)
-            .filter(|chat| locked || chat.archived == self.show_archived || !needle.is_empty())
+            .filter(|chat| {
+                locked
+                    || !needle.is_empty()
+                    || if self.show_snoozed {
+                        chat.snoozed(now)
+                    } else {
+                        !chat.snoozed(now) && chat.archived == self.show_archived
+                    }
+            })
             // Searching still finds people never written to, and one being
             // opened stays.
             .filter(|chat| {
@@ -4528,6 +4677,17 @@ impl App {
                         .is_some_and(|note| self.text_matches(note, &needle))
             })
             .collect();
+        // The Snoozed view lists chats by when they come back, pins included
+        // (a pin still holds in every other view).
+        if self.show_snoozed && !locked && needle.is_empty() {
+            chats.sort_by(|a, b| {
+                a.snoozed_until
+                    .cmp(&b.snoozed_until)
+                    .then_with(|| b.last_activity.cmp(&a.last_activity))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            return chats;
+        }
         // The Favorites chip keeps the phone's order below the pinned chats.
         let favorites_order = self.favorites_order();
         chats.sort_by(|a, b| {
@@ -4596,11 +4756,31 @@ impl App {
         contacts
     }
 
-    /// Archived chats with unread messages, for the Archived chip.
+    /// Archived chats with unread messages, for the Archived chip. A snoozed
+    /// chat's unread count waits with it, so it is left out here too.
     pub fn archived_unread(&self) -> usize {
+        let now = crate::util::now();
         self.chats
             .iter()
-            .filter(|chat| chat.archived && !chat.locked && chat.unread > 0)
+            .filter(|chat| chat.archived && !chat.locked && !chat.snoozed(now) && chat.unread > 0)
+            .count()
+    }
+
+    /// Chats currently snoozed, for offering the Snoozed view.
+    pub fn snoozed_count(&self) -> usize {
+        let now = crate::util::now();
+        self.chats
+            .iter()
+            .filter(|chat| !chat.locked && chat.snoozed(now))
+            .count()
+    }
+
+    /// Snoozed chats with unread messages, for the Snoozed chip's badge.
+    pub fn snoozed_unread(&self) -> usize {
+        let now = crate::util::now();
+        self.chats
+            .iter()
+            .filter(|chat| !chat.locked && chat.snoozed(now) && chat.looks_unread())
             .count()
     }
 
@@ -4613,10 +4793,15 @@ impl App {
 
     /// Unarchived chats with unread messages that a filter would list.
     pub fn unread_chats(&self, filter: ChatFilter) -> usize {
+        let now = crate::util::now();
         self.chats
             .iter()
             .filter(|chat| {
-                !chat.archived && !chat.locked && chat.looks_unread() && filter.matches(chat)
+                !chat.archived
+                    && !chat.locked
+                    && !chat.snoozed(now)
+                    && chat.looks_unread()
+                    && filter.matches(chat)
             })
             .count()
     }
@@ -6325,6 +6510,7 @@ impl App {
             // live there; only the window's toasts wait for that account to
             // be on screen.
             Event::Scheduled(items) => self.account_mut().scheduled = items,
+            Event::SnoozeReturned(items) => self.notify_snooze_returned(&items, live),
             Event::ScheduleStored {
                 request, due_at, ..
             } => {
@@ -6738,6 +6924,31 @@ impl App {
                 self.open_chat = None;
             }
         }
+        // Snoozing the open (or remembered, on a hidden account) chat closes
+        // it, as becoming archived does. Only a chat that just became
+        // snoozed: a message arriving in one already snoozed, an unsnooze
+        // and a return from snooze never close or reopen anything. Opening
+        // a snoozed chat never clears its snooze.
+        let now = crate::util::now();
+        if (is_open || (!live && remembered))
+            && chat.snoozed(now)
+            && self.chat(&chat.id).is_none_or(|known| !known.snoozed(now))
+        {
+            self.account_mut().schedule_draft = None;
+            self.account_mut().snooze_draft = None;
+            if live {
+                self.actions.push(Action::CloseChat);
+                if let Some(until) = chat.snoozed_until {
+                    let stamp = crate::util::schedule_stamp(self.locale, until);
+                    self.toast(
+                        crate::i18n::gettext(self.locale, "Snoozed until {when}")
+                            .replace("{when}", &stamp),
+                    );
+                }
+            } else {
+                self.open_chat = None;
+            }
+        }
         let newly_locked = chat.locked && self.chat(&chat.id).is_none_or(|known| !known.locked);
         let locked_id = chat.id.clone();
         match self.chats.iter_mut().find(|known| known.id == chat.id) {
@@ -6816,6 +7027,7 @@ impl App {
         self.dialog = None;
         self.chat_filter = ChatFilter::All;
         self.show_archived = false;
+        self.show_snoozed = false;
         self.page = Page::Chats;
         self.sidebar_visible = true;
         // A locked chat's panel opened before this can be listed now.
@@ -10847,6 +11059,11 @@ impl App {
             Action::SetArchived(chat, archived) => {
                 self.backend.send(Command::SetArchived(chat, archived));
             }
+            Action::SetSnoozed(chat, until) => {
+                // No optimistic change: the worker stores the snooze and
+                // confirms it with the chat, which closes it if it is open.
+                self.backend.send(Command::SetSnoozed(chat, until));
+            }
             // The chat leaves the list once the phone confirmed, through
             // `Event::ChatRemoved`.
             Action::DeleteChat(chat) => self.backend.send(Command::DeleteChat(chat)),
@@ -10984,6 +11201,24 @@ impl App {
                 if matches!(dialog, Dialog::ScheduledQueue(_)) {
                     self.backend.send(Command::LoadScheduled);
                 }
+                if let Dialog::SnoozeChat(chat) = &dialog {
+                    // A stale action must not offer to snooze a chat that is
+                    // gone or locked.
+                    if !self.chat(chat).is_some_and(|chat| !chat.locked) {
+                        return;
+                    }
+                    let due = crate::util::next_schedule_slot(crate::util::now(), 60 * 60, 5 * 60);
+                    let Some(when) = crate::util::local_datetime(due) else {
+                        return;
+                    };
+                    self.account_mut().snooze_draft = Some(crate::model::SnoozeDraft {
+                        chat: chat.clone(),
+                        date: when.date(),
+                        hour: when.hour(),
+                        minute: when.minute(),
+                        preset: Some(crate::model::SnoozePreset::In1Hour),
+                    });
+                }
                 self.contact_edit = None;
                 self.contact_note_edit = None;
                 self.group_name_edit = None;
@@ -11002,6 +11237,7 @@ impl App {
                     return;
                 }
                 self.account_mut().schedule_draft = None;
+                self.account_mut().snooze_draft = None;
                 if let Some((chat, round)) = self
                     .new_group
                     .as_ref()
@@ -11140,6 +11376,7 @@ impl App {
                 self.chat_filter = filter;
                 self.label_filter = None;
                 self.show_archived = false;
+                self.show_snoozed = false;
                 self.unread_kept.clear();
                 self.remember_list_filter();
             }
@@ -11189,7 +11426,23 @@ impl App {
                     self.search_hits.clear();
                 }
                 self.show_archived = show;
+                if show {
+                    self.show_snoozed = false;
+                }
                 self.unread_kept.clear();
+            }
+            Action::ShowSnoozed(show) => {
+                if show {
+                    if self.locked_folder {
+                        self.close_locked_folder();
+                        self.search.clear();
+                        self.search_hits.clear();
+                    }
+                    self.show_archived = false;
+                    self.show_starred = false;
+                    self.unread_kept.clear();
+                }
+                self.show_snoozed = show;
             }
             Action::ToggleStarred => {
                 // The rail, the list header's Back and Escape all land here. The
@@ -11198,6 +11451,7 @@ impl App {
                 self.show_starred = !self.show_starred;
                 if self.show_starred {
                     self.show_archived = false;
+                    self.show_snoozed = false;
                     // The starred list takes the panel the folder held, and
                     // the folder is a locked one: leave it on the way in.
                     if self.locked_folder {
@@ -17315,7 +17569,7 @@ fn hyprland(signature: bool, desktop: Option<&str>) -> bool {
 }
 
 fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
-    if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked {
+    if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked || chat.snoozed(now) {
         return false;
     }
     now - message_at <= 60
@@ -38071,6 +38325,476 @@ mod app_lock_tests {
         assert!(
             app.backend.take_demo_commands().is_empty(),
             "nothing reaches the worker while locked"
+        );
+    }
+
+    fn snooze_chat(id: &str, name: &str, activity: i64, until: i64) -> Chat {
+        let mut chat = Chat::new(id.into(), name.into());
+        chat.last_activity = activity;
+        chat.unread = 1;
+        chat.snoozed_until = Some(until);
+        chat
+    }
+
+    /// A snoozed chat leaves the main list, every chip's count and the app
+    /// badge, still lists under search, and shows in the Snoozed view by
+    /// return time (its pin and archive state kept underneath) until the
+    /// time passes.
+    #[test]
+    fn snoozed_chats_leave_the_list_and_counts_until_they_return() {
+        let mut app = unlocked_app();
+        let now = crate::util::now();
+        let mut ada = snooze_chat("1@s.whatsapp.net", "Ada", 30, now + 7200);
+        ada.pinned = true;
+        let mut bob = snooze_chat("2@s.whatsapp.net", "Bob", 20, now + 3600);
+        bob.favorite = true;
+        bob.unread = 2;
+        bob.labels = vec!["label-1".into()];
+        let mut cy = Chat::new("3@s.whatsapp.net".into(), "Cy".into());
+        cy.last_activity = 10;
+        cy.unread = 1;
+        let mut dee = snooze_chat("4@s.whatsapp.net", "Dee", 40, now + 1800);
+        dee.archived = true;
+        app.chats = vec![ada, bob, cy, dee];
+
+        let ids: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert_eq!(ids, ["3@s.whatsapp.net"], "only the unsnoozed chat lists");
+        assert_eq!(app.unread_chat_count(), 1);
+        assert_eq!(app.unread_chats(ChatFilter::Unread), 1);
+        assert_eq!(app.archived_unread(), 0, "Dee's unread waits with her");
+        assert_eq!(app.snoozed_count(), 3);
+        assert_eq!(app.snoozed_unread(), 3);
+        app.chat_filter = ChatFilter::Favorites;
+        assert!(app.visible_chats().is_empty(), "a snoozed favorite is out");
+        app.chat_filter = ChatFilter::All;
+        app.label_filter = Some("label-1".into());
+        assert!(
+            app.visible_chats().is_empty(),
+            "a snoozed labeled chat is out"
+        );
+        assert_eq!(app.label_unread("label-1"), 0);
+        app.label_filter = None;
+
+        app.show_snoozed = true;
+        let ids: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["4@s.whatsapp.net", "2@s.whatsapp.net", "1@s.whatsapp.net"],
+            "by return time, archived Dee included, pinned Ada not first"
+        );
+        app.search = "Ada".into();
+        let ids: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert!(ids.contains(&"1@s.whatsapp.net"), "search still finds her");
+        app.search.clear();
+        app.show_snoozed = false;
+
+        // Once Bob's time has passed he lists and counts again, snooze or not.
+        if let Some(bob) = app
+            .chats
+            .iter_mut()
+            .find(|chat| chat.id == "2@s.whatsapp.net")
+        {
+            bob.snoozed_until = Some(now - 1);
+        }
+        let ids: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert!(ids.contains(&"2@s.whatsapp.net"), "Bob is back");
+        assert_eq!(app.unread_chat_count(), 2);
+    }
+
+    /// A locked chat is never snoozed by the worker, but a row shaped like
+    /// one (a synthetic state) shows only inside the locked folder.
+    #[test]
+    fn a_locked_snoozed_chat_shows_only_in_the_locked_folder() {
+        let mut app = unlocked_app();
+        let now = crate::util::now();
+        let mut eve = snooze_chat("5@s.whatsapp.net", "Eve", 50, now + 3600);
+        eve.locked = true;
+        let mut cy = Chat::new("3@s.whatsapp.net".into(), "Cy".into());
+        cy.last_activity = 10;
+        app.chats = vec![eve, cy];
+        let ids: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert_eq!(ids, ["3@s.whatsapp.net"]);
+        app.show_snoozed = true;
+        assert!(app.visible_chats().is_empty(), "not in the Snoozed view");
+        assert_eq!(app.snoozed_count(), 0, "locked chats are not counted");
+        app.show_snoozed = false;
+        app.settings.set_chat_lock_code(Some("fixture-code"));
+        app.search = "fixture-code".into();
+        app.locked_folder = true;
+        let ids: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert_eq!(ids, ["5@s.whatsapp.net"], "only in the locked folder");
+    }
+
+    /// Every way of leaving for another view leaves the Snoozed view, as it
+    /// leaves the archive; entering it leaves the archive, starred and the
+    /// locked folder.
+    #[test]
+    fn switching_views_leaves_the_snoozed_view() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app();
+        app.show_snoozed = true;
+        app.apply(Action::ShowArchived(true), &ctx);
+        assert!(
+            app.show_archived && !app.show_snoozed,
+            "the archive leaves it"
+        );
+
+        app.show_snoozed = true;
+        app.show_archived = false;
+        app.apply(Action::ToggleStarred, &ctx);
+        assert!(app.show_starred && !app.show_snoozed, "starred leaves it");
+        app.apply(Action::ToggleStarred, &ctx);
+
+        app.show_snoozed = true;
+        app.apply(Action::SetChatFilter(ChatFilter::Groups), &ctx);
+        assert!(!app.show_snoozed, "a chip leaves it");
+
+        app.show_snoozed = true;
+        app.apply(Action::SelectLabel(Some("label-1".into())), &ctx);
+        assert!(!app.show_snoozed, "a label leaves it");
+
+        app.show_archived = true;
+        app.show_starred = true;
+        app.locked_folder = true;
+        app.apply(Action::ShowSnoozed(true), &ctx);
+        assert!(app.show_snoozed);
+        assert!(!app.show_archived && !app.show_starred && !app.locked_folder);
+
+        app.enter_locked_folder();
+        assert!(
+            !app.show_snoozed && app.locked_folder,
+            "the folder leaves it"
+        );
+    }
+
+    /// Setting a snooze only asks the worker; the chat changes (and an open
+    /// one closes) once the worker confirms it, and clearing one closes
+    /// nothing.
+    #[test]
+    fn snoozing_the_open_chat_closes_it_when_the_worker_confirms() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let mut chat = Chat::new(CHAT.into(), "Ada".into());
+        chat.last_activity = 10;
+        app.chats = vec![chat.clone()];
+        app.open_chat = Some(CHAT.into());
+        app.page = Page::Chats;
+        let until = crate::util::now() + 3600;
+        app.apply(Action::SetSnoozed(CHAT.into(), Some(until)), &ctx);
+        assert_eq!(
+            app.chats[0].snoozed_until, None,
+            "no optimistic change before the confirmation"
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SetSnoozed(ref id, Some(when))) if id == CHAT && when == until
+        ));
+
+        let mut updated = chat.clone();
+        updated.snoozed_until = Some(until);
+        app.handle_chat_updated(updated, true);
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::CloseChat)),
+            "the confirmed snooze closes the open chat"
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("Snoozed until")),
+            "the toast says until when: {:?}",
+            app.toasts
+                .iter()
+                .map(|toast| &toast.message)
+                .collect::<Vec<_>>()
+        );
+
+        app.actions.clear();
+        app.toasts.clear();
+        app.open_chat = Some(CHAT.into());
+        let mut cleared = app.chats[0].clone();
+        cleared.snoozed_until = None;
+        app.handle_chat_updated(cleared, true);
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::CloseChat)),
+            "unsnoozing closes nothing"
+        );
+        assert_eq!(app.open_chat.as_deref(), Some(CHAT), "and reopens nothing");
+    }
+
+    fn returned(app: &mut App, items: Vec<crate::model::SnoozeReturn>) {
+        app.apply_backend_event(crate::backend::Event::SnoozeReturned(items), true);
+    }
+
+    fn back(anchor: &str, message: Option<&str>) -> crate::model::SnoozeReturn {
+        crate::model::SnoozeReturn {
+            chat: anchor.into(),
+            last_message: message.map(Into::into),
+        }
+    }
+
+    /// One chat back: named, with its picture and its own sound, and a toast.
+    #[test]
+    fn one_returned_chat_notifies_by_name() {
+        let mut app = unlocked_app();
+        let mut chat = Chat::new(CHAT.into(), "Ada Lovelace".into());
+        chat.unread = 1;
+        chat.notification_sound = Some(crate::settings::NotificationSound::Alert);
+        app.chats = vec![chat];
+        app.adopt_avatar(CHAT, PathBuf::from("/fixture/ada.jpg"));
+        returned(&mut app, vec![back(CHAT, Some("m1"))]);
+        assert_eq!(app.notifications.shown.len(), 1);
+        let shown = app.notifications.shown.last().unwrap();
+        assert_eq!(shown.title, "Ada Lovelace");
+        assert_eq!(shown.body, "Back from snooze");
+        assert_eq!(
+            shown.picture.as_deref(),
+            Some(std::path::Path::new("/fixture/ada.jpg"))
+        );
+        assert_eq!(shown.sound, crate::settings::NotificationSound::Alert);
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "Ada Lovelace is back from snooze"),
+            "a toast in the window too"
+        );
+    }
+
+    /// Muted, archived-underneath and being-read returns stay off the desktop;
+    /// a read chat is not toasted either.
+    #[test]
+    fn muted_archived_and_read_returns_stay_silent() {
+        let mut app = unlocked_app();
+        let mut chat = Chat::new(CHAT.into(), "Ada".into());
+        chat.unread = 1;
+        chat.muted_until = Some(crate::util::now() + 3600);
+        app.chats = vec![chat.clone()];
+        returned(&mut app, vec![back(CHAT, Some("m1"))]);
+        assert!(app.notifications.shown.is_empty(), "muted");
+
+        app.chats[0].muted_until = None;
+        app.chats[0].archived = true;
+        returned(&mut app, vec![back(CHAT, Some("m1"))]);
+        assert!(app.notifications.shown.is_empty(), "archived underneath");
+
+        app.chats[0].archived = false;
+        app.window_hidden = false;
+        app.window_focused = true;
+        app.page = Page::Chats;
+        app.open_chat = Some(CHAT.into());
+        app.toasts.clear();
+        returned(&mut app, vec![back(CHAT, Some("m1"))]);
+        assert!(app.notifications.shown.is_empty(), "being read");
+        assert!(app.toasts.is_empty(), "no toast either");
+    }
+
+    /// Behind the app lock, and with notification content off, a return names
+    /// no chat, shows no picture and plays no chat sound.
+    #[test]
+    fn a_return_behind_the_lock_or_without_content_names_no_chat() {
+        let mut app = app_with(settings(Some(PASSWORD)));
+        assert!(app.app_lock.is_locked());
+        let mut chat = Chat::new(CHAT.into(), "Ada Lovelace".into());
+        chat.unread = 1;
+        chat.notification_sound = Some(crate::settings::NotificationSound::Alert);
+        app.chats = vec![chat];
+        app.adopt_avatar(CHAT, PathBuf::from("/fixture/ada.jpg"));
+        returned(&mut app, vec![back(CHAT, Some("m1"))]);
+        let shown = app.notifications.shown.last().unwrap().clone();
+        assert_eq!(shown.title, "ZapWell");
+        assert_eq!(shown.body, "A snoozed chat came back");
+        assert_eq!(shown.picture, None);
+        assert_eq!(shown.sound, app.settings.message_sound);
+        assert!(app.toasts.is_empty(), "no toast behind the lock");
+
+        let mut app = unlocked_app();
+        app.settings.notification_content = false;
+        let mut chat = Chat::new(CHAT.into(), "Ada Lovelace".into());
+        chat.unread = 1;
+        app.chats = vec![chat];
+        returned(&mut app, vec![back(CHAT, Some("m1"))]);
+        let shown = app.notifications.shown.last().unwrap();
+        assert_eq!(shown.title, "ZapWell");
+        assert_eq!(shown.body, "A snoozed chat came back");
+        assert_eq!(shown.picture, None);
+    }
+
+    /// Several returns at once (a restart past their times): one summary
+    /// notification and one counting toast, not three of either.
+    #[test]
+    fn several_returns_notify_once() {
+        let mut app = unlocked_app();
+        app.chats = ["1@s.whatsapp.net", "2@s.whatsapp.net", "3@s.whatsapp.net"]
+            .iter()
+            .map(|id| {
+                let mut chat = Chat::new((*id).into(), (*id).into());
+                chat.unread = 1;
+                chat
+            })
+            .collect();
+        returned(
+            &mut app,
+            vec![
+                back("1@s.whatsapp.net", Some("m1")),
+                back("2@s.whatsapp.net", Some("m2")),
+                back("3@s.whatsapp.net", None),
+            ],
+        );
+        assert_eq!(app.notifications.shown.len(), 1);
+        let shown = app.notifications.shown.last().unwrap();
+        assert_eq!(shown.title, "ZapWell");
+        assert_eq!(shown.body, "3 chats came back from snooze");
+        assert_eq!(shown.picture, None);
+        assert_eq!(shown.sound, app.settings.message_sound);
+        let toasts: Vec<&str> = app
+            .toasts
+            .iter()
+            .map(|toast| toast.message.as_str())
+            .collect();
+        assert_eq!(
+            toasts,
+            ["3 chats are back from snooze"],
+            "one counting toast"
+        );
+    }
+
+    /// A hidden account's returns still notify on the desktop, under that
+    /// account, with no toast in the window on screen.
+    #[test]
+    fn a_hidden_accounts_return_notifies_under_its_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (second, events) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        let mut chat = Chat::new(CHAT.into(), "Ada Lovelace".into());
+        chat.unread = 1;
+        let mut second = second;
+        second.chats = vec![chat];
+        app.accounts.push(second);
+        app.active = 0;
+        events
+            .send(crate::backend::Event::SnoozeReturned(vec![back(
+                CHAT,
+                Some("m1"),
+            )]))
+            .unwrap();
+        app.handle_events();
+        assert!(app.toasts.is_empty(), "no toast for the account off screen");
+        assert_eq!(app.notifications.shown.len(), 1);
+        assert_eq!(
+            app.notifications
+                .pending_for_test(&AccountId::parse("2").unwrap()),
+            1,
+            "the click target carries the second account"
+        );
+        assert_eq!(
+            app.notifications.pending_for_test(&AccountId::first()),
+            0,
+            "and not the one on screen"
+        );
+    }
+
+    /// A return notification for a chat that never held a message carries no
+    /// message: with no call live on its account the click opens the chat,
+    /// and with one live it returns to the call as before.
+    #[test]
+    fn a_messageless_return_click_opens_the_chat_unless_a_call_is_live() {
+        let mut app = unlocked_app();
+        app.chats = vec![Chat::new(CHAT.into(), "Ada".into())];
+        app.notification_opens
+            .lock()
+            .unwrap()
+            .push(crate::notify::NotificationTarget {
+                account: AccountId::first(),
+                chat: CHAT.into(),
+                message: None,
+            });
+        app.handle_notification_opens();
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::OpenChat(id) if id == CHAT)),
+            "opens the chat: {:?}",
+            app.actions
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::ReturnToCall)),
+        );
+
+        app.actions.clear();
+        app.call_account = Some(AccountId::first());
+        app.call = Some(crate::calls::CallUpdate {
+            generation: 1,
+            chat: "9@s.whatsapp.net".into(),
+            direction: crate::model::CallDirection::Incoming,
+            video: false,
+            phase: crate::calls::CallPhase::Incoming,
+            started: None,
+            muted: false,
+            camera_on: false,
+            screen: crate::calls::LocalScreen::Idle,
+            remote_video: false,
+            remote_screen: false,
+            video_requested: false,
+            outcome: None,
+            peer_audio: None,
+            lost_devices: Vec::new(),
+            microphone: None,
+            speaker: None,
+            camera: None,
+            group: None,
+        });
+        app.notification_opens
+            .lock()
+            .unwrap()
+            .push(crate::notify::NotificationTarget {
+                account: AccountId::first(),
+                chat: CHAT.into(),
+                message: None,
+            });
+        app.handle_notification_opens();
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::ReturnToCall)),
+            "a live call keeps its click: {:?}",
+            app.actions
         );
     }
 

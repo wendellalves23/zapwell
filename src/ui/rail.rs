@@ -1,7 +1,7 @@
 //! The navigation rail on the left of the chat list, as WhatsApp's desktop
-//! clients have it: Chats and Calls at the top; Starred, Archived and Locked
-//! chats (while there are any), Settings and our own avatar (the account
-//! switcher) at the bottom. While the chat list is hidden, the chats'
+//! clients have it: Chats and Calls at the top; Starred, Archived, Snoozed
+//! and Locked chats (while there are any), Settings and our own avatar (the
+//! account switcher) at the bottom. While the chat list is hidden, the chats'
 //! avatars fill the rail between the two, so every chat is still one click
 //! away. Beside the list they would only repeat it.
 
@@ -66,6 +66,7 @@ pub enum Destination {
     Calls,
     Starred,
     Archived,
+    Snoozed,
     Locked,
     Settings,
 }
@@ -75,20 +76,25 @@ impl Destination {
     pub fn lit(self, app: &App) -> bool {
         let chats = app.page == Page::Chats && !app.show_starred;
         match self {
-            Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
+            Self::Chats => {
+                chats && !app.show_archived && !app.show_snoozed && !app.locked_folder_open()
+            }
             Self::Calls => app.page == Page::Calls,
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Archived => chats && app.show_archived,
+            Self::Snoozed => chats && app.show_snoozed,
             Self::Locked => chats && app.locked_folder_open(),
             Self::Settings => matches!(app.page, Page::Settings | Page::Wallpaper),
         }
     }
 
     /// Whether the rail offers this destination: Archived while chats are
-    /// archived and Locked while chats are locked, as their chips used to.
+    /// archived, Snoozed while chats are snoozed and Locked while chats are
+    /// locked, as their chips used to.
     pub fn offered(self, app: &App) -> bool {
         match self {
             Self::Archived => app.archived_count() > 0 || app.show_archived,
+            Self::Snoozed => app.snoozed_count() > 0 || app.show_snoozed,
             Self::Locked => app.locked_count() > 0 || app.locked_folder_open(),
             _ => true,
         }
@@ -111,6 +117,9 @@ impl Destination {
                 to_chats(&mut actions);
                 if app.show_archived {
                     actions.push(Action::ShowArchived(false));
+                }
+                if app.show_snoozed {
+                    actions.push(Action::ShowSnoozed(false));
                 }
                 if app.locked_folder {
                     actions.push(Action::CloseLockedFolder);
@@ -137,6 +146,17 @@ impl Destination {
                         actions.push(Action::ToggleSidebar);
                     }
                     actions.push(Action::ShowArchived(true));
+                }
+            }
+            Self::Snoozed => {
+                if !self.lit(app) {
+                    to_chats(&mut actions);
+                    // The snoozed list opens in the list column, as the
+                    // archive does.
+                    if !app.sidebar_visible {
+                        actions.push(Action::ToggleSidebar);
+                    }
+                    actions.push(Action::ShowSnoozed(true));
                 }
             }
             Self::Locked => {
@@ -201,6 +221,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         let bottom: Vec<Destination> = [
             Destination::Starred,
             Destination::Archived,
+            Destination::Snoozed,
             Destination::Locked,
             Destination::Settings,
         ]
@@ -338,6 +359,15 @@ fn destination_button(
                 gettext(app.locale, "Archived").into_owned(),
             )
         }
+        Destination::Snoozed => {
+            // The count the Snoozed view carries: snoozed chats unread.
+            badge = app.snoozed_unread() as u32;
+            (
+                Icon::Timer,
+                Stop::Snoozed,
+                gettext(app.locale, "Snoozed").into_owned(),
+            )
+        }
         Destination::Locked => (
             Icon::Lock,
             Stop::Locked,
@@ -427,6 +457,7 @@ mod tests {
                 Destination::Calls,
                 Destination::Starred,
                 Destination::Archived,
+                Destination::Snoozed,
                 Destination::Locked,
                 Destination::Settings,
             ]
@@ -438,6 +469,9 @@ mod tests {
         app.show_archived = true;
         assert_eq!(lit(&app), [Destination::Archived]);
         app.show_archived = false;
+        app.show_snoozed = true;
+        assert_eq!(lit(&app), [Destination::Snoozed]);
+        app.show_snoozed = false;
         app.show_starred = true;
         assert_eq!(lit(&app), [Destination::Starred]);
         app.page = Page::Calls;
@@ -495,6 +529,34 @@ mod tests {
         assert!(matches!(
             Destination::Chats.actions(&app).as_slice(),
             [Action::ShowArchived(false)]
+        ));
+    }
+
+    /// Snoozed mirrors Archived: offered only while a chat is snoozed, opens
+    /// in the list column, and Chats leaves it. Its badge counts snoozed
+    /// unread chats.
+    #[test]
+    fn snoozed_opens_in_the_list_and_chats_leaves_it() {
+        let (_root, mut app) = app();
+        assert!(!Destination::Snoozed.offered(&app));
+        let mut chat = crate::model::Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        chat.snoozed_until = Some(crate::util::now() + 3600);
+        chat.unread = 2;
+        chat.last_activity = 1;
+        app.chats.push(chat);
+        assert!(Destination::Snoozed.offered(&app));
+        assert_eq!(app.snoozed_unread(), 1, "the badge's count");
+        app.sidebar_visible = false;
+        assert!(matches!(
+            Destination::Snoozed.actions(&app).as_slice(),
+            [Action::ToggleSidebar, Action::ShowSnoozed(true)]
+        ));
+        app.sidebar_visible = true;
+        app.show_snoozed = true;
+        assert!(Destination::Snoozed.actions(&app).is_empty());
+        assert!(matches!(
+            Destination::Chats.actions(&app).as_slice(),
+            [Action::ShowSnoozed(false)]
         ));
     }
 }

@@ -45,6 +45,8 @@ pub struct Account {
     pub scheduled: Vec<crate::model::ScheduledMessage>,
     /// The date and time the schedule dialog is choosing, while it is open.
     pub schedule_draft: Option<crate::model::ScheduleDraft>,
+    /// The date and time the snooze dialog is choosing, while it is open.
+    pub snooze_draft: Option<crate::model::SnoozeDraft>,
     /// The number the next scheduled submission carries.
     pub(crate) schedule_sequence: u64,
     /// The submission whose answer the window waits for.
@@ -145,6 +147,9 @@ pub struct Account {
     pub(crate) new_group_request: Option<u64>,
     pub pair_phone: String,
     pub show_archived: bool,
+    /// Shows the snoozed chats in the list column instead of the ordinary
+    /// list. Not persisted.
+    pub show_snoozed: bool,
     pub chat_filter: ChatFilter,
     /// The chip the Calls page's history shows.
     pub call_filter: crate::model::CallFilter,
@@ -229,6 +234,7 @@ impl Account {
             open_chat,
             scheduled: Vec::new(),
             schedule_draft: None,
+            snooze_draft: None,
             schedule_sequence: 0,
             schedule_awaiting: None,
             prefetch_sent: None,
@@ -290,6 +296,7 @@ impl Account {
             new_group_request: None,
             pair_phone: String::new(),
             show_archived: false,
+            show_snoozed: false,
             chat_filter,
             call_filter,
             labels: Vec::new(),

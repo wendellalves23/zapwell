@@ -364,6 +364,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChat);
         } else if app.locked_folder {
             actions.push(Action::CloseLockedFolder);
+        } else if app.show_snoozed {
+            actions.push(Action::ShowSnoozed(false));
         } else if app.show_archived {
             // As the locked folder above and WhatsApp Web: with no chat open,
             // Escape goes back from the archive to the chats.
@@ -1915,6 +1917,24 @@ mod tests {
         app.show_archived = false;
         escape(&mut app, &ctx);
         assert!(app.actions.is_empty(), "the chats have nothing to leave");
+    }
+
+    #[test]
+    fn escape_leaves_the_snoozed_view() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        app.page = Page::Chats;
+        app.show_snoozed = true;
+        let ctx = egui::Context::default();
+        escape(&mut app, &ctx);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::ShowSnoozed(false)]
+        ));
     }
 
     #[test]

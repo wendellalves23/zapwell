@@ -860,6 +860,12 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     } else {
                         crate::i18n::gettext(app.locale, "Archive")
                     };
+                    let snoozed = chat.snoozed(crate::util::now());
+                    let snooze_label = if snoozed {
+                        crate::i18n::gettext(app.locale, "Unsnooze")
+                    } else {
+                        crate::i18n::gettext(app.locale, "Snooze until…")
+                    };
                     let export_label = crate::i18n::gettext(app.locale, "Export chat…");
                     let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
                     let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
@@ -880,6 +886,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         select_messages_label.as_ref(),
                         pin_label.as_ref(),
                         archive_label.as_ref(),
+                        snooze_label.as_ref(),
                         clear_label.as_ref(),
                         export_label.as_ref(),
                         leave_label.as_ref(),
@@ -983,6 +990,29 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             ) {
                                 app.actions
                                     .push(Action::SetArchived(chat.id.clone(), !chat.archived));
+                            }
+                            // Beside Archive: snoozing is local to this
+                            // client, and a locked chat is never snoozed.
+                            if !chat.locked {
+                                if snoozed {
+                                    if widgets::menu_item(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Timer),
+                                        snooze_label.as_ref(),
+                                    ) {
+                                        app.actions.push(Action::SetSnoozed(chat.id.clone(), None));
+                                    }
+                                } else if widgets::menu_item(
+                                    ui,
+                                    &palette,
+                                    Some(Icon::Timer),
+                                    snooze_label.as_ref(),
+                                ) {
+                                    app.actions.push(Action::ShowDialog(Dialog::SnoozeChat(
+                                        chat.id.clone(),
+                                    )));
+                                }
                             }
                             // Folded, the chip has no room on the bar, so the
                             // same choices live here.

@@ -288,6 +288,42 @@ pub struct ScheduleDraft {
     pub preset: Option<SchedulePreset>,
 }
 
+/// One chat snoozed in this client only, until `snoozed_until` (Unix seconds).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnoozedChat {
+    pub chat: ChatId,
+    pub snoozed_until: i64,
+    pub created_at: i64,
+}
+
+/// A chat coming back from a snooze, as the interface is told about it: the
+/// chat and its newest message, so a click can land on that message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnoozeReturn {
+    pub chat: ChatId,
+    pub last_message: Option<String>,
+}
+
+/// The quick choice a snooze draft came from, kept lit in the dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnoozePreset {
+    In1Hour,
+    TomorrowAt9,
+    NextWeekAt9,
+}
+
+/// The date and time chosen in the snooze dialog for one chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnoozeDraft {
+    pub chat: ChatId,
+    pub date: jiff::civil::Date,
+    pub hour: i8,
+    pub minute: i8,
+    /// The quick choice that set this time; picking a date or time by hand
+    /// clears it.
+    pub preset: Option<SnoozePreset>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatKind {
@@ -573,6 +609,9 @@ pub struct Chat {
     pub unread_mention: Option<String>,
     /// This chat's own voice message speed; `None` follows Settings.
     pub voice_speed: Option<f32>,
+    /// When this chat comes back from a snooze, in Unix seconds. Local to
+    /// this client only; it never leaves the computer.
+    pub snoozed_until: Option<i64>,
 }
 
 /// A group's permissions and admins, as its metadata says. Kept in the
@@ -660,6 +699,7 @@ impl Chat {
             notification_sound: None,
             unread_mention: None,
             voice_speed: None,
+            snoozed_until: None,
         }
     }
 
@@ -696,7 +736,13 @@ impl Chat {
             && !self.archived
             && !self.locked
             && !self.muted(now)
+            && !self.snoozed(now)
             && !self.is_channel()
+    }
+
+    /// Whether this chat is snoozed at `now`: set aside until a later time.
+    pub fn snoozed(&self, now: i64) -> bool {
+        self.snoozed_until.is_some_and(|until| until > now)
     }
 
     /// Whether Leave is offered. `ours` holds every id we may be listed
@@ -2951,6 +2997,8 @@ pub enum Dialog {
     SendLocation(ChatId),
     /// Chooses when the composer's text and attachments go out.
     ScheduleMessage(ChatId),
+    /// Chooses until when a chat is snoozed in this client only.
+    SnoozeChat(ChatId),
     /// Lists the scheduled messages of one chat.
     ScheduledQueue(ChatId),
     PollResults {
@@ -3705,6 +3753,8 @@ pub enum Action {
     DeleteLabel(String),
     /// Shows or leaves the archived chats.
     ShowArchived(bool),
+    /// Shows or leaves the snoozed chats.
+    ShowSnoozed(bool),
     /// Shows or hides the starred messages in the left panel.
     ToggleStarred,
     /// Mutes (`true`) or unmutes every followed channel.
@@ -3932,6 +3982,9 @@ pub enum Action {
     SetAccountNotifications(AccountId, bool),
     /// Mutes until Unix time, indefinitely with `Some(0)`, or unmutes with `None`.
     SetMuted(ChatId, Option<i64>),
+    /// Snoozes a chat in this client only until Unix time, or unsnoozes it
+    /// with `None`.
+    SetSnoozed(ChatId, Option<i64>),
     /// Moves a chat into or out of the locked folder.
     SetLocked(ChatId, bool),
     /// Sends pending attachments with the composer text as caption.
@@ -4216,6 +4269,13 @@ mod tests {
         assert!(!chat.counts_unread(now), "muted");
         chat.muted_until = Some(now - 60);
         assert!(chat.counts_unread(now), "a mute that ended");
+        chat.muted_until = None;
+
+        chat.snoozed_until = Some(now + 60);
+        assert!(!chat.counts_unread(now), "snoozed");
+        chat.snoozed_until = Some(now);
+        assert!(chat.counts_unread(now), "a snooze that ended");
+        chat.snoozed_until = None;
 
         let mut channel = Chat::new("2@newsletter".into(), "Channel".into());
         channel.unread = 3;

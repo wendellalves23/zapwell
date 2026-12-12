@@ -41,6 +41,7 @@ pub enum Stop {
     Calls,
     Starred,
     Archived,
+    Snoozed,
     Locked,
     Settings,
     Profile,

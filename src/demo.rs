@@ -15,7 +15,8 @@ use crate::model::CallDirection;
 use crate::model::{
     Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LinkPreview, Media,
     MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft, SchedulePreset,
-    ScheduledAttachment, ScheduledError, ScheduledMessage, ScheduledStatus,
+    ScheduledAttachment, ScheduledError, ScheduledMessage, ScheduledStatus, SnoozeDraft,
+    SnoozePreset,
 };
 use crate::settings::ThemeChoice;
 
@@ -3582,6 +3583,35 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .filter(|row| row.status == ScheduledStatus::Queued)
                     .collect();
                 app.dialog = Some(Dialog::ScheduledQueue(chat));
+            }
+            // Two chats snoozed in this client only: Grace returns first,
+            // ahead of the pinned, unread Ada, by when each comes back.
+            "snoozed" => {
+                let now = crate::util::now();
+                for chat in app.chats.iter_mut() {
+                    if chat.id == SAMPLES[2].id {
+                        chat.snoozed_until = Some(now + 60 * 60);
+                    } else if chat.id == SAMPLES[0].id {
+                        chat.snoozed_until = Some(now + 26 * 60 * 60);
+                    }
+                }
+                app.show_snoozed = true;
+            }
+            // The snooze dialog for Ada, an hour out.
+            "snooze-dialog" => {
+                let chat = SAMPLES[0].id.to_owned();
+                app.open_chat = Some(chat.clone());
+                let due = crate::util::next_schedule_slot(crate::util::now(), 60 * 60, 5 * 60);
+                if let Some(when) = crate::util::local_datetime(due) {
+                    app.account_mut().snooze_draft = Some(SnoozeDraft {
+                        chat: chat.clone(),
+                        date: when.date(),
+                        hour: when.hour(),
+                        minute: when.minute(),
+                        preset: Some(SnoozePreset::In1Hour),
+                    });
+                }
+                app.dialog = Some(Dialog::SnoozeChat(chat));
             }
             // The location dialog, with a spot pasted in.
             "location" => {
@@ -10650,6 +10680,8 @@ mod tests {
             "schedule",
             "scheduled",
             "scheduled-waiting",
+            "snoozed",
+            "snooze-dialog",
             "theme=Catppuccin.json",
             "theme=Catppuccin Latte.json",
             "theme=Nord.json",
@@ -11062,6 +11094,8 @@ mod tests {
             ("empty,nosidebar", wide),
             ("calls,nosidebar", wide),
             ("archived", wide),
+            ("snoozed", wide),
+            ("snooze-dialog", wide),
             ("archived,nosidebar", wide),
             ("locked-open", wide),
             ("app-lock", wide),
@@ -22585,6 +22619,36 @@ mod tests {
                     out
                 });
             let inside = |pos: egui::Pos2| menu.contains(pos);
+            // A label drawn whole can itself end in an ellipsis ("Snooze
+            // until…"): only a prefix of a label, ending in one, is cut.
+            let complete: Vec<std::borrow::Cow<'static, str>> = [
+                "Mark as read",
+                "Mark as unread",
+                "Pin to top",
+                "Unpin",
+                "Add to favorites",
+                "Remove from favorites",
+                "Archive",
+                "Unarchive",
+                "Snooze until…",
+                "Unsnooze",
+                "Leave group",
+                "Leave channel",
+                "Unmute",
+                "Mute",
+                "Lock chat",
+                "Unlock chat",
+                "Copy number",
+                "Info",
+                "Clear chat",
+                "Delete chat",
+                "Block contact",
+                "Unblock contact",
+            ]
+            .iter()
+            .copied()
+            .map(|label| crate::i18n::gettext(locale, label))
+            .collect();
             let delete = crate::i18n::gettext(locale, "Delete chat");
             let (_, edge, _) = drawn
                 .iter()
@@ -22595,7 +22659,10 @@ mod tests {
             let rows: Vec<(&str, bool)> = drawn
                 .iter()
                 .filter(|(_, pos, _)| pos.x == edge.x && inside(*pos))
-                .map(|(text, _, cut)| (*text, *cut))
+                .map(|(text, _, cut)| {
+                    let whole = complete.iter().any(|label| label.as_ref() == *text);
+                    (*text, *cut && !whole)
+                })
                 .collect();
             assert!(
                 rows.len() >= 8,
@@ -25044,6 +25111,7 @@ mod tests {
             "schedule",
             "scheduled",
             "scheduled-waiting",
+            "snooze-dialog",
         ] {
             let mut app = app();
             apply_flags(&mut app, Some(page));

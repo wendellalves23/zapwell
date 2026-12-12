@@ -65,6 +65,7 @@ mod poll_history;
 mod polls;
 mod prefetch;
 mod scheduled;
+mod snoozed;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
@@ -1162,6 +1163,7 @@ pub async fn run(
     };
     worker.load_state();
     worker.recover_scheduled();
+    worker.pump_snoozed();
     worker.backfill();
     worker.backfill_lottie_stickers();
     worker.backfill_extended_polls();
@@ -1282,6 +1284,7 @@ pub async fn run(
                 worker.pump_labels();
                 worker.pump_prefetch();
                 worker.pump_scheduled();
+                worker.pump_snoozed();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
                 worker.prune_group_history();
@@ -5292,6 +5295,7 @@ impl Worker {
         self.emit_stickers();
         self.emit_starred();
         self.emit_scheduled();
+        self.pump_snoozed();
         // Answer the reads made while content was withheld, now that the
         // chat list they belong to has been sent.
         for page in std::mem::take(&mut self.withheld_pages) {
@@ -6046,6 +6050,7 @@ impl Worker {
                 self.pump_read_sync();
                 self.pump_favorite_chats();
                 self.pump_scheduled();
+                self.pump_snoozed();
                 self.poll_history.reconnect(Instant::now());
                 self.resume_channel();
                 self.push_favorites();
@@ -11720,6 +11725,7 @@ impl Worker {
                 Err(error) => log::warn!("could not delete label: {error}"),
             },
             Command::SetChatLabels { chat, labels } => self.set_chat_labels(chat, labels),
+            Command::SetSnoozed(chat, until) => self.set_snoozed(chat, until),
             Command::SetLocked(chat, locked) => {
                 let _ = self.archive.set_locked(&chat, locked);
                 self.emit_chat(&chat);

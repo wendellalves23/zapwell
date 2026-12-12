@@ -38,6 +38,7 @@ mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;
 mod scheduled;
+mod snoozed;
 mod stars;
 mod stickers;
 pub use polls::PollVote;
@@ -252,7 +253,7 @@ const CHAT_COLUMNS: &str =
                     c.notification_sound, c.marked_unread,
                     (SELECT f.position FROM favorites f WHERE f.chat = c.id), c.left,
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
-                    c.group_settings";
+                    c.group_settings, s.snoozed_until";
 
 /// Adds columns introduced after the initial schema when missing.
 const MIGRATIONS: &[(&str, &str, &str)] = &[
@@ -353,6 +354,7 @@ fn replaceable(content: &Content) -> bool {
 }
 
 const CHAT_JOIN: &str = "FROM chats c
+             LEFT JOIN snoozed_chats s ON s.chat = c.id
              LEFT JOIN messages m ON m.chat = c.id AND m.rowid = (
                  SELECT rowid FROM messages WHERE chat = c.id ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC LIMIT 1
              )";
@@ -412,6 +414,7 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
         group_settings: row
             .get::<_, Option<String>>(27)?
             .and_then(|settings| serde_json::from_str(&settings).ok()),
+        snoozed_until: row.get(28)?,
     })
 }
 
@@ -606,6 +609,7 @@ impl Archive {
         connection.execute_batch(polls::SCHEMA)?;
         connection.execute_batch(drafts::SCHEMA)?;
         connection.execute_batch(scheduled::SCHEMA)?;
+        connection.execute_batch(snoozed::SCHEMA)?;
         connection.execute_batch(auto_reply::SCHEMA)?;
         connection.execute_batch(stickers::SCHEMA)?;
         connection.execute_batch(favorites::SCHEMA)?;
@@ -890,21 +894,34 @@ impl Archive {
 
     /// Records history metadata only until app-state provides its version.
     pub fn set_locked_snapshot(&self, id: &str, locked: bool) -> Result<()> {
-        self.connection.execute(
+        let applied = self.connection.execute(
             "UPDATE chats SET locked = ?2 WHERE id = ?1 AND lock_updated_at IS NULL",
             params![id, locked],
         )?;
+        if locked && applied > 0 {
+            self.drop_snooze(id)?;
+        }
         Ok(())
     }
 
     /// Apply lock state in timestamp order, like pin and mute, so an old
     /// replay cannot undo a lock change just received from the phone.
     pub fn set_locked_at(&self, id: &str, locked: bool, timestamp: i64) -> Result<()> {
-        self.connection.execute(
+        let applied = self.connection.execute(
             "UPDATE chats SET locked = ?2, lock_updated_at = ?3 WHERE id = ?1
                 AND (lock_updated_at IS NULL OR lock_updated_at <= ?3)",
             params![id, locked, timestamp],
         )?;
+        if locked && applied > 0 {
+            self.drop_snooze(id)?;
+        }
+        Ok(())
+    }
+
+    /// A locked chat is never snoozed: locking drops any snooze it held.
+    fn drop_snooze(&self, id: &str) -> Result<()> {
+        self.connection
+            .execute("DELETE FROM snoozed_chats WHERE chat = ?1", params![id])?;
         Ok(())
     }
 
@@ -1438,6 +1455,20 @@ impl Archive {
         )? + transaction.execute(
             "UPDATE scheduled_messages SET quoting_chat = ?2 WHERE quoting_chat = ?1",
             params![lid_chat, phone_chat],
+        )?;
+        // A snooze made under the privacy id moves to the phone-number chat;
+        // where both held one, the later return time wins.
+        transaction.execute(
+            "INSERT INTO snoozed_chats (chat, snoozed_until, created_at)
+             SELECT ?2, snoozed_until, created_at FROM snoozed_chats WHERE chat = ?1
+             ON CONFLICT(chat) DO UPDATE SET
+                 snoozed_until = MAX(snoozed_chats.snoozed_until, excluded.snoozed_until),
+                 created_at = excluded.created_at",
+            params![lid_chat, phone_chat],
+        )?;
+        transaction.execute(
+            "DELETE FROM snoozed_chats WHERE chat = ?1",
+            params![lid_chat],
         )?;
         transaction.execute(
             "INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
@@ -2475,6 +2506,7 @@ impl Archive {
             "drafts",
             "ai_auto_reply",
             "scheduled_messages",
+            "snoozed_chats",
             "stars",
             "newsletter_messages",
             "newsletter_updates",
@@ -3205,7 +3237,7 @@ impl Archive {
     pub fn clear(&self) -> Result<()> {
         let batch = Batch::begin(&self.connection)?;
         batch.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM contact_notes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM contact_notes;",
         )?;
         batch.commit()
     }

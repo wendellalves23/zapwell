@@ -95,8 +95,8 @@ protocol. These notes are for coding agents and new contributors.
   A navigation rail (`src/ui/rail.rs`) runs down the left of the chat list
   on every platform, 52 points wide and a shade darker than the list:
   Chats and Calls at the top, the one on screen lit (Calls and Starred
-  are left through Chats or Escape, never toggled); Starred, Archived and
-  Locked (while there are such chats; they open in the list column),
+  are left through Chats or Escape, never toggled); Starred, Archived,
+  Snoozed and Locked (while there are such chats; they open in the list column),
   Settings and our own avatar at the bottom. While the list is hidden the
   chats' avatars fill it between the two (`chats::compact_list`); beside the
   list they would only repeat it. On macOS the traffic lights reach
@@ -141,6 +141,19 @@ protocol. These notes are for coding agents and new contributors.
   is at most once: a part left mid-send is marked interrupted at the next
   start and never retried. There is no daemon, so a closed app sends the queue
   at its next start and connection.
+- Snoozed chats are local rows in the encrypted archive (`snoozed_chats`, one
+  per chat, in Unix seconds), never sent to WhatsApp or any other device.
+  `Command::SetSnoozed` stores or clears one (a minute to fourteen days ahead;
+  a locked or unknown chat is refused) and sends nothing; the worker's
+  five-second tick expires due rows once the privacy recovery has finished,
+  re-emits each chat, and reports the returns in one
+  `Event::SnoozeReturned`, which the window announces like a scheduled send's
+  queue but keeps to one desktop notification. A closed app returns its due
+  chats at the next start. Snoozing is not muting, archiving, or a scheduled
+  message reminder: the chat keeps its unread count, pin, favorite, labels,
+  and archive state underneath, counts toward nothing while snoozed, and its
+  own messages do not notify until it returns. Locking, clearing, or deleting
+  a chat drops its row, and a privacy-id merge moves the later return time.
 - `src/model.rs` holds the app's own types. Views never touch a protobuf;
   the worker translates in `classify()` and `parse_conversation()`.
 - A motion photo is a photo plus a short clip sent as a second message in an

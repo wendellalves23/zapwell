@@ -76,7 +76,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::CreatePoll(_) => 420.0,
                 Dialog::SendLocation(_) => 420.0,
-                Dialog::ScheduleMessage(_) | Dialog::ScheduledQueue(_) => 420.0,
+                Dialog::ScheduleMessage(_) | Dialog::ScheduledQueue(_) | Dialog::SnoozeChat(_) => {
+                    420.0
+                }
                 Dialog::PollResults { .. }
                 | Dialog::InteractiveList { .. }
                 | Dialog::MessageInfo { .. } => {
@@ -96,6 +98,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
                 Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
                 Dialog::ScheduleMessage(chat) => super::schedule::compose(app, ui, &chat),
+                Dialog::SnoozeChat(chat) => super::schedule::snooze(app, ui, &chat),
                 Dialog::ScheduledQueue(chat) => super::schedule::queue(app, ui, &chat),
                 Dialog::PollResults { chat, message } => {
                     super::polls::results(app, ui, &chat, &message)

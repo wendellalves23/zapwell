@@ -839,6 +839,9 @@ pub enum Command {
     },
     /// Syncs chat mute state. `Some(0)` is indefinite and `None` unmutes.
     SetMuted(ChatId, Option<i64>),
+    /// Snoozes a chat in this client only until Unix time, or unsnoozes it
+    /// with `None`. Local only: nothing is sent to WhatsApp.
+    SetSnoozed(ChatId, Option<i64>),
     /// Locks or unlocks a chat (the locked folder).
     SetLocked(ChatId, bool),
     /// Creates a label; the worker owns the clock for its id. `sync` creates
@@ -2242,6 +2245,8 @@ pub enum Event {
     },
     /// Every scheduled part still stored for this account, soonest first.
     Scheduled(Vec<crate::model::ScheduledMessage>),
+    /// Chats whose snooze came due, in return order.
+    SnoozeReturned(Vec<crate::model::SnoozeReturn>),
     /// A submission was stored and will go out at `due_at`.
     ScheduleStored {
         request: u64,

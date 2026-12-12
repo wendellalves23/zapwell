@@ -206,7 +206,9 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
-                    } else if app.page != Page::Calls && (app.show_archived || app.locked_folder) {
+                    } else if app.page != Page::Calls
+                        && (app.show_archived || app.show_snoozed || app.locked_folder)
+                    {
                         if theme::icon_button(
                             ui,
                             Icon::ArrowLeft,
@@ -219,6 +221,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                         .clicked()
                         {
                             app.show_archived = false;
+                            app.show_snoozed = false;
                             if app.locked_folder {
                                 app.actions.push(Action::CloseLockedFolder);
                             }
@@ -229,6 +232,8 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                                 app.locale,
                                 if app.locked_folder {
                                     "Locked chats"
+                                } else if app.show_snoozed {
+                                    "Snoozed"
                                 } else {
                                     "Archived"
                                 },
@@ -541,7 +546,9 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         header_buttons_width(ui, &buttons),
                     );
-                } else if app.page != Page::Calls && (app.show_archived || app.locked_folder) {
+                } else if app.page != Page::Calls
+                    && (app.show_archived || app.show_snoozed || app.locked_folder)
+                {
                     if theme::icon_button(
                         ui,
                         Icon::ArrowLeft,
@@ -554,6 +561,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                     .clicked()
                     {
                         app.show_archived = false;
+                        app.show_snoozed = false;
                         if app.locked_folder {
                             app.actions.push(Action::CloseLockedFolder);
                         }
@@ -564,6 +572,8 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                             app.locale,
                             if app.locked_folder {
                                 "Locked chats"
+                            } else if app.show_snoozed {
+                                "Snoozed"
                             } else {
                                 "Archived"
                             },
@@ -616,6 +626,10 @@ pub(super) const CHIP_FADE: f32 = 16.0;
 /// Filter chips under the search field. Search lists every match, so the
 /// chips hide there.
 fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
+    if app.show_snoozed {
+        // The snoozed panel replaces the chat list, so its filters go with it.
+        return;
+    }
     if app.show_starred {
         // The starred panel replaces the chat list, so its filters go with it.
         return;
@@ -954,7 +968,9 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         // The favorites title is translated, so it is bound here: the tuple
         // below borrows it for this frame, and every other arm stays a literal.
         let favorites_title;
-        let (title, body) = if app.show_archived {
+        let (title, body) = if app.show_snoozed {
+            ("Nothing snoozed", "Snoozed chats appear here.")
+        } else if app.show_archived {
             ("Nothing archived", "Archived chats appear here.")
         } else if app.chat_filter != ChatFilter::All {
             let title = match app.chat_filter {
@@ -1053,7 +1069,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
             ui.ctx().data_mut(|data| {
                 data.insert_temp(chat_row_id(&chat.id).with("widget"), response.id);
             });
-            if response.clicked() && !app.show_archived {
+            if response.clicked() && !app.show_archived && !app.show_snoozed {
                 app.actions.push(Action::KeepUnread(chat.id.clone()));
             }
         }
@@ -1600,7 +1616,11 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
 
         let left = rect.left() + 76.0;
         let right = rect.right() - 14.0;
-        let stamp = if chat.last_activity > 0 {
+        let stamp = if app.show_snoozed {
+            chat.snoozed_until.map_or_else(String::new, |until| {
+                crate::util::schedule_stamp(app.locale, until)
+            })
+        } else if chat.last_activity > 0 {
             crate::util::chat_stamp(app.locale, chat.last_activity)
         } else {
             String::new()
@@ -1661,6 +1681,12 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             let icon_rect =
                 Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
             Icon::Pin.image(palette.dim, 14.0).paint_at(ui, icon_rect);
+            badge_right -= 20.0;
+        }
+        if chat.snoozed(now) {
+            let icon_rect =
+                Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
+            Icon::Timer.image(palette.dim, 14.0).paint_at(ui, icon_rect);
             badge_right -= 20.0;
         }
         if !chat.is_group()
@@ -1811,6 +1837,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             favorite_label.as_ref(),
             &crate::i18n::gettext(app.locale, "Archive"),
             &crate::i18n::gettext(app.locale, "Unarchive"),
+            &crate::i18n::gettext(app.locale, "Snooze until…"),
+            &crate::i18n::gettext(app.locale, "Unsnooze"),
             &crate::i18n::gettext(app.locale, "Leave group"),
             &crate::i18n::gettext(app.locale, "Leave channel"),
             &crate::i18n::gettext(app.locale, "Unmute"),
@@ -2224,6 +2252,28 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     if widgets::menu_item(ui, palette, Some(Icon::Archive), archive_label.as_ref()) {
         app.actions
             .push(Action::SetArchived(chat.id.clone(), !chat.archived));
+    }
+    // Snoozing is local to this client: no connection needed, and a locked
+    // chat is never snoozed.
+    if !chat.locked {
+        if chat.snoozed(crate::util::now()) {
+            if widgets::menu_item(
+                ui,
+                palette,
+                Some(Icon::Timer),
+                &crate::i18n::gettext(locale, "Unsnooze"),
+            ) {
+                app.actions.push(Action::SetSnoozed(chat.id.clone(), None));
+            }
+        } else if widgets::menu_item(
+            ui,
+            palette,
+            Some(Icon::Timer),
+            &crate::i18n::gettext(locale, "Snooze until…"),
+        ) {
+            app.actions
+                .push(Action::ShowDialog(Dialog::SnoozeChat(chat.id.clone())));
+        }
     }
     // Bound before the call so the translated text outlives the borrow.
     let leave_label = if chat.is_channel() {
@@ -2672,6 +2722,113 @@ mod tests {
 
         assert!(app.actions.is_empty(), "{:?}", app.actions);
         assert_eq!(app.open_chat.as_deref(), Some(open.id.as_str()));
+    }
+
+    /// Opens a chat row's context menu and clicks `label` in it, when the
+    /// label is there. False means the menu offered no such item.
+    fn click_chat_menu_item(app: &mut App, chat: &Chat, label: &str) -> bool {
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut frame = |events| {
+            let mut response = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| response = Some(row(app, ui, chat)),
+            );
+            output.textures_delta.clear();
+            (response.unwrap(), output.shapes)
+        };
+        let (response, _) = frame(vec![]);
+        let position = response.rect.left_center() + vec2(20.0, 0.0);
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame(vec![]).1;
+        }
+        let popup = response.id.with("popup");
+        if !egui::Popup::is_id_open(&ctx, popup) {
+            return false;
+        }
+        let menu = ctx.read_response(popup).expect("chat context menu").rect;
+        let Some(position) = shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                let position = text.visual_bounding_rect().center();
+                (clipped.clip_rect.contains(position) && menu.contains(position))
+                    .then_some(position)
+            }
+            _ => None,
+        }) else {
+            return false;
+        };
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        true
+    }
+
+    #[test]
+    fn snooze_until_in_the_list_menu_opens_the_snooze_dialog() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.locale = crate::i18n::Locale::English;
+        let chat = Chat::new("fixture@s.whatsapp.net".into(), "Fixture".into());
+        assert!(click_chat_menu_item(&mut app, &chat, "Snooze until…"));
+        assert_eq!(
+            app.actions,
+            [Action::ShowDialog(Dialog::SnoozeChat(chat.id.clone()))]
+        );
+    }
+
+    #[test]
+    fn unsnooze_in_the_list_menu_clears_the_snooze() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.locale = crate::i18n::Locale::English;
+        let mut chat = Chat::new("fixture@s.whatsapp.net".into(), "Fixture".into());
+        chat.snoozed_until = Some(crate::util::now() + 3600);
+        assert!(click_chat_menu_item(&mut app, &chat, "Unsnooze"));
+        assert_eq!(app.actions, [Action::SetSnoozed(chat.id.clone(), None)]);
+    }
+
+    #[test]
+    fn a_locked_chat_offers_no_snooze_in_the_list_menu() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        app.locale = crate::i18n::Locale::English;
+        let mut chat = Chat::new("fixture@s.whatsapp.net".into(), "Fixture".into());
+        chat.locked = true;
+        assert!(!click_chat_menu_item(&mut app, &chat, "Snooze until…"));
+        assert!(!click_chat_menu_item(&mut app, &chat, "Unsnooze"));
+        assert!(
+            !app.actions.iter().any(|action| matches!(
+                action,
+                Action::SetSnoozed(_, _) | Action::ShowDialog(Dialog::SnoozeChat(_))
+            )),
+            "nothing snoozes a locked chat: {:?}",
+            app.actions
+        );
     }
 
     #[test]

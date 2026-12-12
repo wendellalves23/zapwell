@@ -552,6 +552,12 @@ pub fn schedule_timestamp(date: Date, hour: i8, minute: i8) -> Option<i64> {
     Some(ambiguous.compatible().ok()?.timestamp().as_second())
 }
 
+/// How soon a snoozed chat may come back, in seconds.
+pub const SNOOZE_MIN_LEAD: i64 = 60;
+
+/// How far ahead a chat may be snoozed, in seconds: fourteen days.
+pub const SNOOZE_MAX_LEAD: i64 = 14 * 24 * 60 * 60;
+
 /// A local calendar date `days` later, or `None` past the representable end.
 pub fn add_days(date: Date, days: i64) -> Option<Date> {
     date.checked_add(jiff::Span::new().days(days)).ok()

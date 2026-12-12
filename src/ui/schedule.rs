@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use egui::{Align, Layout, Margin};
 
 use crate::app::{App, Pending, ScheduleProblem};
-use crate::model::{Action, SchedulePreset, ScheduledError, ScheduledMessage, ScheduledStatus};
+use crate::model::{
+    Action, SchedulePreset, ScheduledError, ScheduledMessage, ScheduledStatus, SnoozePreset,
+};
 use crate::theme::{self, Icon};
 
 /// The words for a scheduled send that did not go out. An upload failure is
@@ -147,6 +149,41 @@ fn set_draft_time(app: &mut App, due: i64, preset: SchedulePreset) {
         draft.minute = when.minute();
         draft.preset = Some(preset);
     }
+}
+
+/// When a snooze preset comes due, from `now` on `today`. A preset whose
+/// time the clock skips (a daylight-saving gap) has no instant: `None`, and
+/// the preset is not applied rather than guessed at.
+fn snooze_preset_due(preset: SnoozePreset, now: i64, today: jiff::civil::Date) -> Option<i64> {
+    match preset {
+        SnoozePreset::In1Hour => Some(crate::util::next_schedule_slot(now, 60 * 60, 5 * 60)),
+        SnoozePreset::TomorrowAt9 => crate::util::add_days(today, 1)
+            .and_then(|date| crate::util::schedule_timestamp(date, 9, 0)),
+        SnoozePreset::NextWeekAt9 => crate::util::add_days(today, 7)
+            .and_then(|date| crate::util::schedule_timestamp(date, 9, 0)),
+    }
+}
+
+fn set_snooze_preset(app: &mut App, preset: SnoozePreset) {
+    let Some(due) = snooze_preset_due(preset, crate::util::now(), crate::util::today()) else {
+        return;
+    };
+    let Some(when) = crate::util::local_datetime(due) else {
+        return;
+    };
+    if let Some(draft) = app.account_mut().snooze_draft.as_mut() {
+        draft.date = when.date();
+        draft.hour = when.hour();
+        draft.minute = when.minute();
+        draft.preset = Some(preset);
+    }
+}
+
+/// A snooze time inside the allowed window, when `due` is one.
+fn snoozed_valid(due: Option<i64>, now: i64) -> Option<i64> {
+    due.filter(|due| {
+        *due >= now + crate::util::SNOOZE_MIN_LEAD && *due <= now + crate::util::SNOOZE_MAX_LEAD
+    })
 }
 
 /// Chooses when the open composer's submission goes out.
@@ -427,6 +464,190 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     });
 }
 
+/// Chooses until when a chat stays out of the list, in this client only.
+/// Unlike a scheduled send there is nothing to wait for in the composer and
+/// no connection to check: the choice is stored locally and takes effect
+/// when the worker confirms it.
+pub fn snooze(app: &mut App, ui: &mut egui::Ui, chat: &str) {
+    if app
+        .account()
+        .snooze_draft
+        .as_ref()
+        .is_none_or(|draft| draft.chat != chat)
+    {
+        app.actions.push(Action::CloseDialog);
+        return;
+    }
+    let palette = app.palette;
+    let locale = app.locale;
+    title(app, ui, &crate::i18n::gettext(locale, "Snooze until…"));
+    ui.add_space(4.0);
+    if let Some(row) = app.chat(chat) {
+        let name = app.chat_title(row);
+        theme::paragraph(ui, name, theme::semibold(14.0), palette.text);
+    }
+    ui.add_space(4.0);
+
+    let today = crate::util::today();
+    {
+        let Some(draft) = app.account_mut().snooze_draft.as_mut() else {
+            app.actions.push(Action::CloseDialog);
+            return;
+        };
+        ui.horizontal(|ui| {
+            let date_width = (ui.available_width() - 170.0).clamp(110.0, 220.0);
+            egui::ComboBox::from_id_salt("snooze-date")
+                .selected_text(crate::util::schedule_date_label(locale, draft.date))
+                .width(date_width)
+                .show_ui(ui, |ui| {
+                    for days in 0..=14 {
+                        let date = crate::util::add_days(today, days).unwrap_or(today);
+                        if ui
+                            .selectable_label(
+                                draft.date == date,
+                                crate::util::schedule_date_label(locale, date),
+                            )
+                            .clicked()
+                        {
+                            draft.date = date;
+                            draft.preset = None;
+                        }
+                    }
+                });
+            egui::ComboBox::from_id_salt("snooze-hour")
+                .selected_text(hour_label(draft.hour))
+                .width(70.0)
+                .show_ui(ui, |ui| {
+                    for hour in 0..=23 {
+                        if ui
+                            .selectable_label(draft.hour == hour, hour_label(hour))
+                            .clicked()
+                        {
+                            draft.hour = hour;
+                            draft.preset = None;
+                        }
+                    }
+                });
+            egui::ComboBox::from_id_salt("snooze-minute")
+                .selected_text(format!("{:02}", draft.minute))
+                .width(60.0)
+                .show_ui(ui, |ui| {
+                    for minute in (0..60).step_by(5) {
+                        if ui
+                            .selectable_label(draft.minute == minute, format!("{minute:02}"))
+                            .clicked()
+                        {
+                            draft.minute = minute;
+                            draft.preset = None;
+                        }
+                    }
+                });
+        });
+    }
+    let preset = app
+        .account()
+        .snooze_draft
+        .as_ref()
+        .and_then(|draft| draft.preset);
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if theme::soft_button(
+            ui,
+            &palette,
+            None,
+            &crate::i18n::gettext(locale, "In 1 hour"),
+            preset == Some(SnoozePreset::In1Hour),
+        )
+        .clicked()
+        {
+            set_snooze_preset(app, SnoozePreset::In1Hour);
+        }
+        if theme::soft_button(
+            ui,
+            &palette,
+            None,
+            &crate::i18n::gettext(locale, "Tomorrow at 9:00"),
+            preset == Some(SnoozePreset::TomorrowAt9),
+        )
+        .clicked()
+        {
+            set_snooze_preset(app, SnoozePreset::TomorrowAt9);
+        }
+        if theme::soft_button(
+            ui,
+            &palette,
+            None,
+            &crate::i18n::gettext(locale, "Next week at 9:00"),
+            preset == Some(SnoozePreset::NextWeekAt9),
+        )
+        .clicked()
+        {
+            set_snooze_preset(app, SnoozePreset::NextWeekAt9);
+        }
+    });
+    ui.add_space(6.0);
+
+    let draft = app.account().snooze_draft.clone();
+    let due = draft
+        .as_ref()
+        .and_then(|draft| crate::util::schedule_timestamp(draft.date, draft.hour, draft.minute));
+    let valid_due = snoozed_valid(due, crate::util::now());
+    if let Some(due) = valid_due {
+        theme::text(
+            ui,
+            crate::util::schedule_stamp(locale, due),
+            theme::medium(13.5),
+            palette.accent,
+        );
+    } else {
+        theme::paragraph(
+            ui,
+            crate::i18n::gettext(
+                locale,
+                "Choose a time between 1 minute and 14 days from now.",
+            ),
+            theme::regular(12.5),
+            palette.danger,
+        );
+    }
+    ui.add_space(4.0);
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            locale,
+            "This chat stays out of your list until then. If ZapWell is closed, it comes back when ZapWell opens again.",
+        ),
+        theme::regular(11.5),
+        palette.dim,
+    );
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if theme::soft_button(
+            ui,
+            &palette,
+            None,
+            &crate::i18n::gettext(locale, "Cancel"),
+            false,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::CloseDialog);
+        }
+        if ui
+            .add_enabled_ui(valid_due.is_some(), |ui| {
+                theme::pill_button(ui, &palette, &crate::i18n::gettext(locale, "Snooze"), true)
+            })
+            .inner
+            .clicked()
+            && let Some(due) = valid_due
+        {
+            app.actions
+                .push(Action::SetSnoozed(chat.to_owned(), Some(due)));
+            app.actions.push(Action::CloseDialog);
+        }
+    });
+}
+
 /// Lists the chat's scheduled submissions, soonest first, with a way to
 /// cancel each one that is not already being sent.
 pub fn queue(app: &mut App, ui: &mut egui::Ui, chat: &str) {
@@ -640,6 +861,215 @@ mod tests {
         assert_eq!(
             batch_status(&[row]),
             (ScheduledStatus::Failed, Some(ScheduledError::Unavailable))
+        );
+    }
+
+    /// Tuesday 14 November 2023, 22:13:20 UTC: a fixed clock for the snooze
+    /// dialog's presets, so their times are exact.
+    const SNOOZE_NOW: i64 = 1_700_000_000;
+    const SNOOZE_CHAT: &str = "1@s.whatsapp.net";
+
+    fn snooze_clock() -> crate::util::fixed_clock::Guard {
+        crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: SNOOZE_NOW,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        })
+    }
+
+    #[test]
+    fn snooze_presets_land_on_their_times() {
+        let _clock = snooze_clock();
+        let today = jiff::civil::date(2023, 11, 14);
+        assert_eq!(
+            snooze_preset_due(SnoozePreset::In1Hour, SNOOZE_NOW, today),
+            Some(1_700_003_700),
+            "23:15 today, the next five-minute slot past an hour from now"
+        );
+        assert_eq!(
+            snooze_preset_due(SnoozePreset::TomorrowAt9, SNOOZE_NOW, today),
+            Some(1_700_038_800),
+            "09:00 tomorrow"
+        );
+        assert_eq!(
+            snooze_preset_due(SnoozePreset::NextWeekAt9, SNOOZE_NOW, today),
+            Some(1_700_557_200),
+            "09:00 seven days on"
+        );
+        assert_eq!(
+            snoozed_valid(Some(SNOOZE_NOW + 59), SNOOZE_NOW),
+            None,
+            "too soon"
+        );
+        assert_eq!(
+            snoozed_valid(Some(SNOOZE_NOW + 60), SNOOZE_NOW),
+            Some(SNOOZE_NOW + 60),
+            "a minute ahead is allowed"
+        );
+        assert_eq!(
+            snoozed_valid(Some(SNOOZE_NOW + crate::util::SNOOZE_MAX_LEAD), SNOOZE_NOW),
+            Some(SNOOZE_NOW + crate::util::SNOOZE_MAX_LEAD),
+            "fourteen days ahead is allowed"
+        );
+        assert_eq!(
+            snoozed_valid(
+                Some(SNOOZE_NOW + crate::util::SNOOZE_MAX_LEAD + 1),
+                SNOOZE_NOW
+            ),
+            None,
+            "further is not"
+        );
+        assert_eq!(
+            snoozed_valid(None, SNOOZE_NOW),
+            None,
+            "no instant, no snooze"
+        );
+    }
+
+    fn snooze_app() -> (tempfile::TempDir, App, egui::Context) {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        app.chats = vec![crate::model::Chat::new(
+            SNOOZE_CHAT.into(),
+            "Ada Lovelace".into(),
+        )];
+        app.account_mut().snooze_draft = Some(crate::model::SnoozeDraft {
+            chat: SNOOZE_CHAT.into(),
+            date: jiff::civil::date(2023, 11, 14),
+            hour: 11,
+            minute: 15,
+            preset: Some(SnoozePreset::In1Hour),
+        });
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        (root, app, ctx)
+    }
+
+    fn snooze_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| snooze(app, ui, SNOOZE_CHAT),
+        );
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    fn label_at(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<egui::Pos2> {
+        shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                let position = text.visual_bounding_rect().center();
+                clipped.clip_rect.contains(position).then_some(position)
+            }
+            _ => None,
+        })
+    }
+
+    fn click_snooze_label(app: &mut App, ctx: &egui::Context, label: &str) {
+        let shapes = snooze_frame(app, ctx, vec![]);
+        let position =
+            label_at(&shapes, label).unwrap_or_else(|| panic!("no {label:?} in the snooze dialog"));
+        for pressed in [true, false] {
+            snooze_frame(
+                app,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        snooze_frame(app, ctx, vec![]);
+    }
+
+    #[test]
+    fn snooze_preset_buttons_set_and_light_the_draft() {
+        let _clock = snooze_clock();
+        let (_root, mut app, ctx) = snooze_app();
+        click_snooze_label(&mut app, &ctx, "Tomorrow at 9:00");
+        let draft = app.account().snooze_draft.clone().expect("the draft");
+        assert_eq!(draft.preset, Some(SnoozePreset::TomorrowAt9));
+        assert_eq!(draft.date, jiff::civil::date(2023, 11, 15));
+        assert_eq!((draft.hour, draft.minute), (9, 0));
+
+        click_snooze_label(&mut app, &ctx, "Next week at 9:00");
+        let draft = app.account().snooze_draft.clone().expect("the draft");
+        assert_eq!(draft.preset, Some(SnoozePreset::NextWeekAt9));
+        assert_eq!(draft.date, jiff::civil::date(2023, 11, 21));
+        assert_eq!((draft.hour, draft.minute), (9, 0));
+    }
+
+    /// Picking an hour by hand is a custom choice, so no preset stays lit.
+    #[test]
+    fn picking_an_hour_by_hand_clears_the_preset() {
+        let _clock = snooze_clock();
+        let (_root, mut app, ctx) = snooze_app();
+        // The hour combo shows the draft's hour, 11; opening it lists the
+        // hours, and 08 is one of the visible ones.
+        click_snooze_label(&mut app, &ctx, "11");
+        // The combo's popup shows its first hours without scrolling.
+        click_snooze_label(&mut app, &ctx, "08");
+        let draft = app.account().snooze_draft.clone().expect("the draft");
+        assert_eq!(draft.hour, 8);
+        assert_eq!(draft.preset, None, "a manual pick clears the preset");
+    }
+
+    /// A chosen time in the past cannot be confirmed; a valid one pushes the
+    /// snooze for the dialog's chat and closes.
+    #[test]
+    fn a_past_choice_cannot_confirm_and_a_valid_one_snoozes() {
+        let _clock = snooze_clock();
+        let (_root, mut app, ctx) = snooze_app();
+        if let Some(draft) = app.account_mut().snooze_draft.as_mut() {
+            draft.hour = 9;
+            draft.minute = 0;
+            draft.preset = None;
+        }
+        click_snooze_label(&mut app, &ctx, "Snooze");
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::SetSnoozed(_, _))),
+            "a past time snoozes nothing: {:?}",
+            app.actions
+        );
+
+        if let Some(draft) = app.account_mut().snooze_draft.as_mut() {
+            draft.hour = 23;
+            draft.minute = 15;
+        }
+        click_snooze_label(&mut app, &ctx, "Snooze");
+        assert!(
+            app.actions.iter().any(|action| matches!(
+                action,
+                Action::SetSnoozed(id, Some(1_700_003_700)) if id == SNOOZE_CHAT
+            )),
+            "confirms with the dialog's chat and time: {:?}",
+            app.actions
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::CloseDialog)),
+            "and closes the dialog"
         );
     }
 }

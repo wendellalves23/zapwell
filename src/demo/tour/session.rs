@@ -61,6 +61,14 @@ pub fn respond(app: &mut App) {
                     }
                 }
             }
+            Command::SetSnoozed(chat, until) => {
+                if let Some(shown) = app.chats.iter_mut().find(|shown| shown.id == chat) {
+                    shown.snoozed_until = until;
+                    if until.is_some() && app.open_chat.as_deref() == Some(chat.as_str()) {
+                        app.actions.push(crate::model::Action::CloseChat);
+                    }
+                }
+            }
             Command::CreatePoll { chat, draft } => {
                 let state = crate::model::PollState {
                     selectable: draft.selectable(),
