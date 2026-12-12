@@ -89,6 +89,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // A name typed in the info panel keeps Tab between its fields.
         && !(app.info_visible()
             && (app.contact_edit.is_some()
+                || app.contact_note_edit.is_some()
                 || app.group_name_edit.is_some()
                 || app.group_description_edit.is_some()))
         && !egui::Popup::is_any_open(ctx);

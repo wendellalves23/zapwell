@@ -392,6 +392,27 @@ mod tests {
         assert!(!text.contains("must stay out"));
     }
 
+    /// A local contact note rides with the archive, never with its exports:
+    /// only the chat's messages go into the file.
+    #[test]
+    fn text_export_excludes_the_contacts_local_note() {
+        let archive = fixture();
+        archive
+            .insert_message(&message(CHAT, "row-0", 100, false), None)
+            .unwrap();
+        archive
+            .set_contact_note(CHAT, "note-only harbour secret", 200)
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("chat.txt");
+        archive
+            .export_chat(CHAT, &target, false, &AtomicBool::new(false), |_| {})
+            .unwrap();
+        let text = std::fs::read_to_string(target).unwrap();
+        assert!(!text.contains("note-only harbour secret"));
+        assert!(!text.contains("harbour"));
+    }
+
     /// ZIP export assigns distinct safe names and reports unavailable attachment slots.
     #[test]
     fn zip_keeps_duplicate_files_separate_and_reports_missing_files() {

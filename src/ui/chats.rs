@@ -1663,6 +1663,18 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             Icon::Pin.image(palette.dim, 14.0).paint_at(ui, icon_rect);
             badge_right -= 20.0;
         }
+        if !chat.is_group()
+            && !chat.is_channel()
+            && (!chat.locked || app.locked_folder_open())
+            && app.contact_notes.contains_key(&chat.id)
+        {
+            let icon_rect =
+                Rect::from_center_size(pos2(badge_right - 8.0, line_y + 8.0), Vec2::splat(14.0));
+            Icon::FileText
+                .image(palette.dim, 14.0)
+                .paint_at(ui, icon_rect);
+            badge_right -= 20.0;
+        }
         let mut x = left;
         let typing = app.typing_in(&chat.id);
         let preview_color = if unread && !muted {

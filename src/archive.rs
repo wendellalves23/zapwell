@@ -16,6 +16,7 @@ mod broadcast_lists;
 pub use broadcast_lists::Adopted;
 mod calls;
 pub mod chat_export;
+mod contact_notes;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
@@ -611,6 +612,7 @@ impl Archive {
         connection.execute_batch(stars::SCHEMA)?;
         connection.execute_batch(pins::SCHEMA)?;
         connection.execute_batch(newsletter::SCHEMA)?;
+        connection.execute_batch(contact_notes::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
             let exists = connection
                 .prepare(&format!("PRAGMA table_info({table})"))?
@@ -1447,6 +1449,19 @@ impl Archive {
                 updated_at = excluded.updated_at
              WHERE excluded.updated_at > ai_auto_reply.updated_at",
             params![lid_chat, phone_chat],
+        )?;
+        transaction.execute(
+            "INSERT INTO contact_notes (contact, text, updated_at)
+             SELECT ?2, text, updated_at FROM contact_notes WHERE contact = ?1
+             ON CONFLICT(contact) DO UPDATE SET
+                text = excluded.text,
+                updated_at = excluded.updated_at
+             WHERE excluded.updated_at > contact_notes.updated_at",
+            params![lid_chat, phone_chat],
+        )?;
+        transaction.execute(
+            "DELETE FROM contact_notes WHERE contact = ?1",
+            params![lid_chat],
         )?;
         let changed = self.connection.execute(
             "INSERT INTO chats (id, name, kind, pinned, pinned_at, pin_updated_at,
@@ -3190,7 +3205,7 @@ impl Archive {
     pub fn clear(&self) -> Result<()> {
         let batch = Batch::begin(&self.connection)?;
         batch.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM contact_notes;",
         )?;
         batch.commit()
     }

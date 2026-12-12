@@ -109,7 +109,8 @@ with `app-lock` (the password is `demo-password`), `app-lock-wrong`,
 chat's New group with two people picked and a search, `new-group-name` the
 group being named, and `new-group-creating` it on its way; `group-info`,
 `group-info-rename`, `group-info-saving`, and `group-info-locked` a group's
-editable info; `meta-ai` a Meta AI reply with code and a table.
+editable info; `info` a contact's info with Ada's local note, and `info-note`
+that note's editor open; `meta-ai` a Meta AI reply with code and a table.
 The editable group includes a multiline description; the locked group has none.
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy

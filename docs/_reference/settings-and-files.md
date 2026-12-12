@@ -117,7 +117,9 @@ The message archive is a SQLCipher database. Its key is a random 256-bit
 secret in the OS credential store: Secret Service on Linux (GNOME Keyring, or
 KeePassXC with Secret Service enabled), Keychain on macOS, or Windows
 Credential Manager. Back up both the archive and its keyring entry: copying
-only `archive.db` to another computer is not enough.
+only `archive.db` to another computer is not enough. Local contact notes are
+stored in this archive, so they are included when the archive and its key
+are backed up together.
 
 If the keyring is locked or unavailable, unlock it and click **Retry**;
 ZapWell keeps the archive intact and waits before connecting. It never saves
@@ -519,3 +521,4 @@ Exports are unencrypted. Locked chats cannot be exported. Cancel stops the job;
 locking the app, clearing/deleting the chat or unlinking the account also cancels
 it. A cancelled or failed export removes its partial files and preserves an
 existing destination. Completed exports remain where you chose to save them.
+Exports contain messages only; local contact notes are not included.

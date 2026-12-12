@@ -1447,6 +1447,8 @@ pub const GROUP_NAME_LIMIT: usize = whatsapp_rust::wacore::iq::groups::GROUP_SUB
 /// The longest group description WhatsApp takes.
 pub const GROUP_DESCRIPTION_LIMIT: usize =
     whatsapp_rust::wacore::iq::groups::GROUP_DESCRIPTION_MAX_LENGTH;
+/// The longest local note kept on a contact, in characters.
+pub const CONTACT_NOTE_LIMIT: usize = 2000;
 
 /// WhatsApp's longest live location share, in seconds.
 pub const LIVE_LOCATION_LIMIT: i64 = 8 * 60 * 60;
@@ -3175,6 +3177,8 @@ pub enum Action {
     RetryInfoMedia,
     /// Closes the contact name editor without saving.
     CloseContactEdit,
+    /// Closes the contact note editor without saving.
+    CloseContactNoteEdit,
     /// Replaces the query of the open chat's search.
     ChatSearch(String),
     /// Restricts the in-chat search to a local calendar day.
@@ -3551,6 +3555,15 @@ pub enum Action {
         id: String,
         first: String,
         last: String,
+    },
+    /// Opens the local note editor for `contact`, prefilled with its note.
+    EditContactNote {
+        contact: String,
+    },
+    /// Saves a local note on a contact; an empty text deletes it.
+    SaveContactNote {
+        contact: String,
+        text: String,
     },
     /// Checks a number, optionally saves it, and opens its chat.
     /// `to_phone` is the dialog's "Save to phone" choice; `None` uses the

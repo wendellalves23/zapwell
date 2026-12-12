@@ -255,6 +255,28 @@ pub fn respond(app: &mut App) {
                 app.gif_pending = false;
                 app.gif_error = None;
             }
+            Command::SaveContactNote { contact, text } => {
+                let trimmed = text.trim().to_owned();
+                if trimmed.is_empty() {
+                    app.account_mut().contact_notes.remove(&contact);
+                    app.backend
+                        .deliver_demo_event(crate::backend::Event::ContactNoteSaved {
+                            contact,
+                            note: None,
+                            stored: true,
+                        });
+                } else {
+                    app.account_mut()
+                        .contact_notes
+                        .insert(contact.clone(), trimmed.clone());
+                    app.backend
+                        .deliver_demo_event(crate::backend::Event::ContactNoteSaved {
+                            contact,
+                            note: Some(trimmed),
+                            stored: true,
+                        });
+                }
+            }
             Command::SetBlocked { chat, blocked } => {
                 let ids = app.blocklist.ids.get_or_insert_with(Default::default);
                 if blocked {

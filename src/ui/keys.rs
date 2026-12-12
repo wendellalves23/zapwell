@@ -324,6 +324,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseGroupDescription);
         } else if app.info_visible() && app.contact_edit.is_some() {
             actions.push(Action::CloseContactEdit);
+        } else if app.info_visible() && app.contact_note_edit.is_some() {
+            // Cancels the note edit and keeps the panel open.
+            actions.push(Action::CloseContactNoteEdit);
         } else if app.info_visible() {
             // After what the composer was in the middle of: the media view
             // goes back to the overview, and the overview closes the panel.

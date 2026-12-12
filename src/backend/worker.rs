@@ -3067,6 +3067,8 @@ impl Worker {
                     | Event::Drafts(_)
                     | Event::AutoReplyRulesLoaded(_)
                     | Event::ChatAutoReplySaved { .. }
+                    | Event::ContactNotesLoaded(_)
+                    | Event::ContactNoteSaved { .. }
                     | Event::LiveIncoming { .. }
                     | Event::AiAutoReplyDone { .. }
                     | Event::ChatHits { .. }
@@ -3422,6 +3424,9 @@ impl Worker {
                 self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
                 self.emit(Event::AutoReplyRulesLoaded(
                     self.archive.auto_reply_rules().unwrap_or_default(),
+                ));
+                self.emit(Event::ContactNotesLoaded(
+                    self.archive.contact_notes().unwrap_or_default(),
                 ));
             }
             Err(error) => log::warn!("could not list chats: {error}"),
@@ -6826,6 +6831,7 @@ impl Worker {
         self.emit(Event::Drafts(Vec::new()));
         self.emit(Event::Scheduled(Vec::new()));
         self.emit(Event::AutoReplyRulesLoaded(Vec::new()));
+        self.emit(Event::ContactNotesLoaded(Vec::new()));
         for (_, handle) in self.ai_auto_tasks.drain() {
             handle.abort();
         }
@@ -9618,6 +9624,25 @@ impl Worker {
                 if let Err(error) = self.archive.set_draft(&chat, &text, at) {
                     eprintln!("draft not stored: {error}");
                 }
+            }
+            // Stores a contact's local note, or clears it when blank. A note
+            // stays in the encrypted archive and never goes to WhatsApp.
+            Command::SaveContactNote { contact, text } => {
+                let contact = self.canonical_str(&contact);
+                let trimmed = text.trim();
+                let note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                let stored = self
+                    .archive
+                    .set_contact_note(&contact, &text, crate::util::now())
+                    .is_ok();
+                if !stored {
+                    log::warn!("could not store a contact note");
+                }
+                self.emit(Event::ContactNoteSaved {
+                    contact,
+                    note,
+                    stored,
+                });
             }
             Command::Composing { chat, composing } => {
                 let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
@@ -24548,6 +24573,47 @@ mod receipt_tests {
         // names: the queue it belonged to is gone.
         worker.advance_serial_forward("a");
         assert!(worker.forward_queue.is_none());
+    }
+
+    /// A note saved under a privacy id is stored under the phone-number
+    /// contact it maps to, and confirmed as stored.
+    #[tokio::test]
+    async fn a_contact_note_saved_under_a_lid_is_stored_under_the_phone_number() {
+        let (mut worker, events, _inbox, _wa) = worker();
+        worker.learn_lid("167650256810092", "4917663430455");
+        worker
+            .handle_command(Command::SaveContactNote {
+                contact: PEER_LID.into(),
+                text: "  lid note  ".into(),
+            })
+            .await;
+        assert_eq!(
+            worker.archive.contact_note(PEER).unwrap().as_deref(),
+            Some("lid note")
+        );
+        assert_eq!(worker.archive.contact_note(PEER_LID).unwrap(), None);
+        let saved = events.try_iter().find_map(|event| match event {
+            Event::ContactNoteSaved {
+                contact,
+                note,
+                stored,
+            } => Some((contact, note, stored)),
+            _ => None,
+        });
+        assert_eq!(
+            saved,
+            Some((PEER.to_owned(), Some("lid note".to_owned()), true))
+        );
+
+        // The bulk load that accompanies every chat listing carries the note
+        // under the phone number too, so a merge re-keys the account's map.
+        let _: Vec<Event> = events.try_iter().collect();
+        worker.emit_chats();
+        let loaded = events.try_iter().find_map(|event| match event {
+            Event::ContactNotesLoaded(notes) => Some(notes),
+            _ => None,
+        });
+        assert_eq!(loaded, Some(vec![(PEER.to_owned(), "lid note".to_owned())]));
     }
 
     pub(crate) fn worker() -> (

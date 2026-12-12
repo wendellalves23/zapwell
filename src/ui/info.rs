@@ -24,7 +24,8 @@ const GAP: f32 = 4.0;
 const ROW_HEIGHT: f32 = 60.0;
 /// The panel's Tab stops after its close button, in reading order: the
 /// group photo, the rename pencil, the name editor's check, the action
-/// buttons, the media row, the group's permissions row, Add members, the
+/// buttons, the contact note and its editor, the media row, the group's
+/// permissions row, Add members, the
 /// invite link's buttons, the media view's tabs (or the permission
 /// switches), Leave, and Try again; a person's groups in common come last, one
 /// stop per row.
@@ -33,11 +34,14 @@ const PENCIL_STOP: u8 = 1;
 const NAME_CHECK_STOP: u8 = 2;
 const ACTION_STOP: u8 = 3;
 const BLOCK_STOP: u8 = 9;
-pub const MEDIA_ROW_STOP: u8 = 10;
-const PERMISSIONS_STOP: u8 = 11;
-const ADD_MEMBERS_STOP: u8 = 12;
-const COPY_LINK_STOP: u8 = 13;
-const RESET_LINK_STOP: u8 = 14;
+const NOTE_STOP: u8 = 10;
+const NOTE_CHECK_STOP: u8 = 11;
+const NOTE_CANCEL_STOP: u8 = 12;
+pub const MEDIA_ROW_STOP: u8 = 13;
+const PERMISSIONS_STOP: u8 = 14;
+const ADD_MEMBERS_STOP: u8 = 15;
+const COPY_LINK_STOP: u8 = 16;
+const RESET_LINK_STOP: u8 = 17;
 const TAB_STOP: u8 = 20;
 const LEAVE_STOP: u8 = 30;
 const RETRY_STOP: u8 = 31;
@@ -752,6 +756,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 }
             });
     }
+    note_section(app, ui, shown, mine);
     // A locked chat's media stays in the locked folder: the section is not
     // there, rather than empty.
     if app.info_media_allowed() {
@@ -2264,6 +2269,191 @@ fn linked_text(
     }
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     response.clicked().then(|| url.to_owned())
+}
+
+/// A person's local note, under the group description's place in the panel.
+/// A group, a channel, our own panel and a locked chat outside its folder
+/// have no such section at all: the note is not there rather than hidden.
+fn note_section(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool) {
+    let palette = app.palette;
+    let id = shown.id.as_str();
+    let allowed = app.contact_note_allowed(id);
+    // Taken every frame and restored below only while this editor is still
+    // open for this contact; entering a locked chat drops the buffer.
+    let editing = app
+        .contact_note_edit
+        .take()
+        .filter(|(contact, _)| contact == id && allowed);
+    if shown.group || shown.channel || mine || !allowed {
+        return;
+    }
+    if let Some((_, mut draft)) = editing {
+        ui.add_space(8.0);
+        match contact_note_field(app, ui, &mut draft) {
+            Some(true) => app.actions.push(Action::SaveContactNote {
+                contact: id.to_owned(),
+                text: draft,
+            }),
+            Some(false) => app.actions.push(Action::CloseContactNoteEdit),
+            None => app.contact_note_edit = Some((id.to_owned(), draft)),
+        }
+        return;
+    }
+    let Some(note) = app.contact_notes.get(id).cloned() else {
+        ui.add_space(8.0);
+        theme::text(
+            ui,
+            crate::i18n::gettext(app.locale, "Note"),
+            theme::medium(12.5),
+            palette.secondary,
+        );
+        ui.add_space(4.0);
+        let add = crate::i18n::gettext(app.locale, "Add note");
+        if widgets::menu_item_response(ui, &palette, Some(Icon::Pencil), add.as_ref(), true)
+            .tab_stop(Stop::InfoControl(NOTE_STOP))
+            .clicked()
+        {
+            app.actions.push(Action::EditContactNote {
+                contact: id.to_owned(),
+            });
+        }
+        return;
+    };
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            crate::i18n::gettext(app.locale, "Note"),
+            theme::medium(12.5),
+            palette.secondary,
+        );
+        if theme::icon_button(
+            ui,
+            Icon::Pencil,
+            15.0,
+            palette.secondary,
+            palette.text,
+            &crate::i18n::gettext(app.locale, "Edit note"),
+        )
+        .tab_stop(Stop::InfoControl(NOTE_STOP))
+        .clicked()
+        {
+            app.actions.push(Action::EditContactNote {
+                contact: id.to_owned(),
+            });
+        }
+    });
+    ui.add_space(4.0);
+    // A long note scrolls in place, so the media row stays close under it.
+    // A note is plain text: no markup or links are read into it.
+    egui::ScrollArea::vertical()
+        .id_salt("contact-note")
+        .max_height(120.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            theme::selectable_text(ui, note, theme::regular(13.5), palette.text);
+        });
+}
+
+/// The note's editor: `Some(true)` to save (an empty note deletes it) and
+/// `Some(false)` to cancel. Enter starts a new line, as a note may run to
+/// several; the command key plus Enter saves.
+fn contact_note_field(app: &App, ui: &mut egui::Ui, draft: &mut String) -> Option<bool> {
+    let palette = app.palette;
+    let field_id = contact_note_field_id();
+    let mut outcome = None;
+    if ui.memory(|memory| memory.focused()) == Some(field_id) {
+        let saved = ui.input_mut(|input| {
+            let mut found = false;
+            input.events.retain(|event| {
+                let is_save = matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && !modifiers.shift && !modifiers.alt
+                );
+                found |= is_save;
+                !is_save
+            });
+            found
+        });
+        if saved {
+            outcome = Some(true);
+        }
+    }
+    let hint = crate::i18n::gettext(app.locale, "Note");
+    let field = Frame::new()
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(draft)
+                    .id(field_id)
+                    .hint_text(
+                        egui::RichText::new(hint.as_ref())
+                            .color(palette.dim)
+                            .font(theme::regular(13.5)),
+                    )
+                    .font(theme::regular(13.5))
+                    .text_color(palette.text)
+                    .frame(Frame::NONE)
+                    .char_limit(crate::model::CONTACT_NOTE_LIMIT)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY),
+            )
+        });
+    theme::focus_outline(
+        ui,
+        field.inner.id,
+        field.response.rect,
+        f32::from(theme::RADIUS),
+    );
+    if ui.memory(|memory| memory.focused().is_none()) {
+        field.inner.request_focus();
+    }
+    ui.horizontal(|ui| {
+        if theme::icon_button(
+            ui,
+            Icon::Check,
+            18.0,
+            palette.secondary,
+            palette.accent,
+            &crate::i18n::gettext(app.locale, "Save note"),
+        )
+        .tab_stop(Stop::InfoControl(NOTE_CHECK_STOP))
+        .clicked()
+        {
+            outcome = Some(true);
+        }
+        if theme::icon_button(
+            ui,
+            Icon::X,
+            18.0,
+            palette.secondary,
+            palette.text,
+            &crate::i18n::gettext(app.locale, "Cancel"),
+        )
+        .tab_stop(Stop::InfoControl(NOTE_CANCEL_STOP))
+        .clicked()
+        {
+            outcome = Some(false);
+        }
+    });
+    ui.add_space(4.0);
+    let shortcut_hint = super::keys::label(
+        crate::i18n::gettext(app.locale, "Ctrl+Enter saves · Escape cancels").as_ref(),
+    );
+    theme::paragraph(ui, shortcut_hint, theme::regular(12.5), palette.dim);
+    outcome
+}
+
+/// The contact note editor's text field.
+pub fn contact_note_field_id() -> egui::Id {
+    egui::Id::unique("contact-note-field")
 }
 
 /// The description's editor: `Some(true)` to save and `Some(false)` to cancel.

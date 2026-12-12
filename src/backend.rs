@@ -1259,6 +1259,12 @@ pub enum Command {
         first_name: Option<String>,
         to_phone: bool,
     },
+    /// Stores a note on a contact in the local encrypted archive only.
+    /// Unlike `SaveContact`, a note is never sent to or synced with WhatsApp.
+    SaveContactNote {
+        contact: String,
+        text: String,
+    },
     /// Internal contact-save result.
     ContactSaved {
         generation: u64,
@@ -1779,6 +1785,17 @@ pub enum Event {
     ChatAutoReplySaved {
         chat: ChatId,
         rule: crate::settings::ChatAutoReplyRule,
+        stored: bool,
+    },
+    /// Every stored local note on a contact, sent with the drafts so the
+    /// account restores them at startup and after a privacy-id merge.
+    ContactNotesLoaded(Vec<(String, String)>),
+    /// A contact's local note finished being stored here. `note` is `None`
+    /// when the saved text was blank and the note was deleted; `stored` is
+    /// false when the archive refused the write and the old note must be kept.
+    ContactNoteSaved {
+        contact: String,
+        note: Option<String>,
         stored: bool,
     },
     /// The starred messages of one chat, for the mark in the conversation.

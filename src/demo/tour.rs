@@ -1430,6 +1430,100 @@ mod tests {
         assert!(app.contact_edit.is_some(), "the edit is still open");
     }
 
+    /// Ada's local note shows in her panel, its editor takes the keyboard,
+    /// Escape closes only the editor, and Command+Enter saves through the
+    /// offline session.
+    #[test]
+    fn the_contact_note_editor_focuses_escapes_and_saves() {
+        let mut app = super::super::tests::app();
+        prepare(&mut app);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let mut tour = Tour::new(None, None);
+        let size = vec2(1280.0, 800.0);
+        let ada = super::super::sample_ids()[0].to_owned();
+        app.actions
+            .push(crate::model::Action::OpenChat(ada.clone()));
+        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
+        super::super::apply_flags(&mut app, Some("info"));
+        for _ in 0..3 {
+            frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
+        }
+        assert!(app.info.is_some(), "the panel is open");
+        let stored = app
+            .contact_notes
+            .get(&ada)
+            .cloned()
+            .expect("Ada's sample note");
+        assert!(
+            stored.contains("Engine"),
+            "the panel sample carries it: {stored}"
+        );
+
+        // Opening the editor fills it with the stored note, and the field
+        // takes the keyboard once nothing else holds it (as after a click).
+        app.actions.push(crate::model::Action::EditContactNote {
+            contact: ada.clone(),
+        });
+        if let Some(focused) = ctx.memory(|memory| memory.focused()) {
+            ctx.memory_mut(|memory| memory.surrender_focus(focused));
+        }
+        for _ in 0..3 {
+            frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
+        }
+        assert_eq!(
+            app.contact_note_edit,
+            Some((ada.clone(), stored.clone())),
+            "the editor opens with the stored text"
+        );
+        let field = crate::ui::info::contact_note_field_id();
+        assert!(
+            ctx.memory(|memory| memory.has_focus(field)),
+            "the note field has the keyboard, not {:?}",
+            ctx.memory(|memory| memory.focused())
+        );
+
+        // Escape cancels the edit and keeps the panel.
+        let escape = Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame_sized(&mut app, &mut tour, &ctx, size, vec![escape]);
+        frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
+        assert!(app.contact_note_edit.is_none(), "Escape closes the editor");
+        assert!(app.info.is_some(), "not the panel");
+
+        // Command+Enter saves: plain Enter would only start a new line.
+        app.actions.push(crate::model::Action::EditContactNote {
+            contact: ada.clone(),
+        });
+        for _ in 0..3 {
+            frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
+        }
+        app.contact_note_edit.as_mut().expect("editing").1 = "Edited in the tour".into();
+        let save = Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frame_sized(&mut app, &mut tour, &ctx, size, vec![save]);
+        for _ in 0..3 {
+            frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
+        }
+        assert!(app.contact_note_edit.is_none(), "the editor closes on save");
+        assert_eq!(
+            app.contact_notes.get(&ada).map(String::as_str),
+            Some("Edited in the tour"),
+            "the offline session stored the note"
+        );
+        assert!(app.info.is_some(), "the panel stays");
+    }
+
     /// Enter on the "Media, links and docs" row opens the media view with
     /// the keyboard on Back, and Back puts it back on the row.
     #[test]

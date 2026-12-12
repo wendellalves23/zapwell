@@ -123,6 +123,10 @@ pub struct Account {
     pub poll_creating: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
     pub contact_edit: Option<(String, String)>,
+    /// Local notes kept on contacts, by contact id.
+    pub contact_notes: HashMap<String, String>,
+    /// The contact whose note is being edited, and the editor's text.
+    pub contact_note_edit: Option<(String, String)>,
     pub new_contact_phone: String,
     pub new_contact_name: String,
     pub new_contact_last: String,
@@ -271,6 +275,8 @@ impl Account {
             poll_creating: false,
             poll_voting: HashSet::new(),
             contact_edit: None,
+            contact_notes: HashMap::new(),
+            contact_note_edit: None,
             new_contact_phone: String::new(),
             new_contact_name: String::new(),
             new_contact_last: String::new(),

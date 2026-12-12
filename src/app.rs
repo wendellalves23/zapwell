@@ -4522,6 +4522,10 @@ impl App {
                         .last
                         .as_ref()
                         .is_some_and(|last| self.text_matches(&last.summary, &needle))
+                    || self
+                        .contact_notes
+                        .get(&chat.id)
+                        .is_some_and(|note| self.text_matches(note, &needle))
             })
             .collect();
         // The Favorites chip keeps the phone's order below the pinned chats.
@@ -4580,6 +4584,10 @@ impl App {
                         .split('@')
                         .next()
                         .is_some_and(|phone| phone.contains(&needle))
+                    || self
+                        .contact_notes
+                        .get(&contact.id)
+                        .is_some_and(|note| self.text_matches(note, &needle))
             })
             .collect();
         contacts
@@ -5166,6 +5174,30 @@ impl App {
                 // A refused write keeps the rule the account already had.
                 if stored {
                     self.account_mut().ai_auto_reply_rules.insert(chat, rule);
+                }
+            }
+            Event::ContactNotesLoaded(notes) => {
+                self.account_mut().contact_notes = notes.into_iter().collect();
+            }
+            Event::ContactNoteSaved {
+                contact,
+                note,
+                stored,
+            } => {
+                if stored {
+                    match note {
+                        Some(note) => {
+                            self.account_mut().contact_notes.insert(contact, note);
+                        }
+                        None => {
+                            self.account_mut().contact_notes.remove(&contact);
+                        }
+                    }
+                } else {
+                    // A refused write keeps the note the account already had.
+                    self.toast_error(
+                        crate::i18n::gettext(self.locale, "Could not save the note").into_owned(),
+                    );
                 }
             }
             Event::Stars { chat, ids } => {
@@ -6919,6 +6951,7 @@ impl App {
         }
         self.close_chat_search();
         self.contact_edit = None;
+        self.contact_note_edit = None;
         self.group_name_edit = None;
         self.group_description_edit = None;
         self.clear_composer_popups();
@@ -6961,6 +6994,7 @@ impl App {
         self.info_invite = None;
         self.info_focus = None;
         self.contact_edit = None;
+        self.contact_note_edit = None;
         self.group_name_edit = None;
         self.group_description_edit = None;
     }
@@ -6992,6 +7026,13 @@ impl App {
         self.info.as_ref().is_some_and(|info| {
             !self.chat(&info.chat).is_some_and(|chat| chat.locked) || self.locked_folder_open()
         })
+    }
+
+    /// Whether a local note on `id` may be shown or changed: a locked chat's
+    /// note stays in the locked folder, keyed on the note's own contact so a
+    /// member's panel from an unlocked group hides it too.
+    pub fn contact_note_allowed(&self, id: &str) -> bool {
+        !self.chat(id).is_some_and(|chat| chat.locked) || self.locked_folder_open()
     }
 
     fn request_info_media(&mut self) {
@@ -10938,6 +10979,7 @@ impl App {
                     self.backend.send(Command::LoadScheduled);
                 }
                 self.contact_edit = None;
+                self.contact_note_edit = None;
                 self.group_name_edit = None;
                 self.group_description_edit = None;
                 self.dialog = Some(dialog);
@@ -10994,6 +11036,7 @@ impl App {
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
                 self.contact_edit = None;
+                self.contact_note_edit = None;
                 self.group_name_edit = None;
                 self.group_description_edit = None;
                 // A group on its way still opens once WhatsApp makes it.
@@ -11002,7 +11045,32 @@ impl App {
             }
             Action::EditContact { id, name } => {
                 let first = self.contacts.get(&id).and_then(Contact::first_name);
-                self.contact_edit = Some(crate::util::editor_names(&name, first));
+                let editor = crate::util::editor_names(&name, first);
+                self.contact_note_edit = None;
+                self.contact_edit = Some(editor);
+            }
+            Action::EditContactNote { contact } => {
+                self.contact_edit = None;
+                if !self.contact_note_allowed(&contact) {
+                    self.contact_note_edit = None;
+                    return;
+                }
+                let text = self
+                    .contact_notes
+                    .get(&contact)
+                    .cloned()
+                    .unwrap_or_default();
+                self.contact_note_edit = Some((contact, text));
+            }
+            Action::SaveContactNote { contact, text } => {
+                self.contact_note_edit = None;
+                if !self.contact_note_allowed(&contact) {
+                    return;
+                }
+                self.backend.send(Command::SaveContactNote {
+                    contact,
+                    text: text.trim().to_owned(),
+                });
             }
             Action::SaveContact { id, first, last } => {
                 self.contact_edit = None;
@@ -11479,6 +11547,7 @@ impl App {
             }
             Action::RetryInfoMedia => self.request_info_media(),
             Action::CloseContactEdit => self.contact_edit = None,
+            Action::CloseContactNoteEdit => self.contact_note_edit = None,
             Action::CloseChatSearch => {
                 self.close_chat_search();
                 self.refocus_composer(ctx);
@@ -34756,6 +34825,294 @@ mod tests {
         // A change in that chat does not ask either.
         events_for(&mut app, Event::ChatSharedChanged(mira.into()));
         assert!(media_requests(&mut commands).is_empty());
+    }
+
+    #[test]
+    fn a_contact_note_opens_saves_trims_and_survives_a_refused_write() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let ada = "1@s.whatsapp.net";
+        let bob = "2@s.whatsapp.net";
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
+        app.chats.push(Chat::new(bob.into(), "Bob".into()));
+        app.apply_backend_event(
+            Event::ContactNotesLoaded(vec![(ada.into(), "old note".into())]),
+            true,
+        );
+        assert_eq!(
+            app.contact_notes.get(ada).map(String::as_str),
+            Some("old note")
+        );
+
+        // Editing opens with the stored text and closes the name editor.
+        app.contact_edit = Some(("Ada".into(), String::new()));
+        app.apply(
+            Action::EditContactNote {
+                contact: ada.into(),
+            },
+            &ctx,
+        );
+        assert_eq!(
+            app.contact_note_edit,
+            Some((ada.to_owned(), "old note".to_owned()))
+        );
+        assert!(app.contact_edit.is_none());
+
+        // Saving trims, clears the editor and sends exactly one command.
+        let _: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        app.apply(
+            Action::SaveContactNote {
+                contact: ada.into(),
+                text: "  new note  ".into(),
+            },
+            &ctx,
+        );
+        assert!(app.contact_note_edit.is_none());
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        let notes: Vec<&Command> = sent
+            .iter()
+            .filter(|command| matches!(command, Command::SaveContactNote { .. }))
+            .collect();
+        assert_eq!(notes.len(), 1, "one note command, got {sent:?}");
+        assert!(matches!(
+            notes[0],
+            Command::SaveContactNote { contact, text }
+                if contact == ada && text == "new note"
+        ));
+
+        app.apply_backend_event(
+            Event::ContactNoteSaved {
+                contact: ada.into(),
+                note: Some("new note".into()),
+                stored: true,
+            },
+            true,
+        );
+        assert_eq!(
+            app.contact_notes.get(ada).map(String::as_str),
+            Some("new note")
+        );
+
+        // A refused write keeps the old note and says so without its text.
+        app.apply_backend_event(
+            Event::ContactNoteSaved {
+                contact: ada.into(),
+                note: Some("refused text".into()),
+                stored: false,
+            },
+            true,
+        );
+        assert_eq!(
+            app.contact_notes.get(ada).map(String::as_str),
+            Some("new note")
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "Could not save the note"),
+            "a generic failure toast: {:?}",
+            app.toasts
+                .iter()
+                .map(|toast| &toast.message)
+                .collect::<Vec<_>>()
+        );
+
+        // A bulk load replaces the map wholesale, so a privacy-id merge
+        // re-keys it; a saved blank removes its entry again.
+        app.apply_backend_event(
+            Event::ContactNotesLoaded(vec![(bob.into(), "bob note".into())]),
+            true,
+        );
+        assert!(!app.contact_notes.contains_key(ada));
+        assert_eq!(
+            app.contact_notes.get(bob).map(String::as_str),
+            Some("bob note")
+        );
+        app.apply_backend_event(
+            Event::ContactNoteSaved {
+                contact: bob.into(),
+                note: None,
+                stored: true,
+            },
+            true,
+        );
+        assert!(app.contact_notes.is_empty());
+
+        // The name editor and the note editor take each other's place, and
+        // opening or closing the panel drops a note edit in progress.
+        app.contact_note_edit = Some((bob.into(), "draft".into()));
+        app.apply(
+            Action::EditContact {
+                id: bob.into(),
+                name: "Bob".into(),
+            },
+            &ctx,
+        );
+        assert!(app.contact_note_edit.is_none());
+        assert!(app.contact_edit.is_some());
+        app.apply(Action::OpenChat(ada.into()), &ctx);
+        app.contact_note_edit = Some((ada.into(), "draft".into()));
+        app.apply(Action::OpenInfo(ada.into()), &ctx);
+        assert!(
+            app.contact_note_edit.is_none(),
+            "opening the panel cancels it"
+        );
+        app.contact_note_edit = Some((ada.into(), "draft".into()));
+        app.apply(Action::CloseInfo, &ctx);
+        assert!(
+            app.contact_note_edit.is_none(),
+            "closing the panel cancels it"
+        );
+    }
+
+    #[test]
+    fn a_locked_contacts_note_refuses_until_the_folder_opens() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let mira = "2@s.whatsapp.net";
+        let mut private = Chat::new(mira.into(), "Mira".into());
+        private.locked = true;
+        app.chats.push(private);
+        app.contact_notes.insert(mira.into(), "private note".into());
+        app.settings.set_chat_lock_code(Some("123456"));
+
+        assert!(!app.contact_note_allowed(mira));
+        app.apply(
+            Action::EditContactNote {
+                contact: mira.into(),
+            },
+            &ctx,
+        );
+        assert!(
+            app.contact_note_edit.is_none(),
+            "no editor outside the folder"
+        );
+        app.contact_note_edit = Some((mira.into(), "changed".into()));
+        let _: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        app.apply(
+            Action::SaveContactNote {
+                contact: mira.into(),
+                text: "changed".into(),
+            },
+            &ctx,
+        );
+        assert!(app.contact_note_edit.is_none(), "the buffer is dropped");
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter()
+                .all(|command| !matches!(command, Command::SaveContactNote { .. })),
+            "nothing is sent while the folder is closed: {sent:?}"
+        );
+
+        // Opening the folder makes the note editable and saveable again.
+        app.apply(Action::UnlockLockedFolder("123456".into()), &ctx);
+        assert!(app.contact_note_allowed(mira));
+        let _: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        app.apply(
+            Action::EditContactNote {
+                contact: mira.into(),
+            },
+            &ctx,
+        );
+        assert_eq!(
+            app.contact_note_edit,
+            Some((mira.to_owned(), "private note".to_owned()))
+        );
+        app.apply(
+            Action::SaveContactNote {
+                contact: mira.into(),
+                text: "changed".into(),
+            },
+            &ctx,
+        );
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert_eq!(
+            sent.iter()
+                .filter(|command| matches!(command, Command::SaveContactNote { .. }))
+                .count(),
+            1,
+            "one note command once the folder is open: {sent:?}"
+        );
+
+        // The app lock drops a save outright, command and all.
+        app.app_lock = crate::app_lock::AppLock::new(true);
+        let _: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        app.apply(
+            Action::SaveContactNote {
+                contact: mira.into(),
+                text: "while locked".into(),
+            },
+            &ctx,
+        );
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter()
+                .all(|command| !matches!(command, Command::SaveContactNote { .. })),
+            "the app lock drops the save: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn search_finds_notes_but_not_a_locked_chats_outside_its_folder() {
+        let mut app = app();
+        let ada = "1@s.whatsapp.net";
+        let mira = "2@s.whatsapp.net";
+        let dorothy = "12025550137@s.whatsapp.net";
+        let mut ada_chat = Chat::new(ada.into(), "Ada".into());
+        ada_chat.last_activity = 10;
+        let mut mira_chat = Chat::new(mira.into(), "Mira".into());
+        mira_chat.last_activity = 20;
+        mira_chat.locked = true;
+        app.chats = vec![ada_chat, mira_chat];
+        app.contacts.insert(
+            dorothy.into(),
+            Contact {
+                id: dorothy.into(),
+                full_name: Some("Dorothy Vaughan".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        app.contact_notes
+            .insert(ada.into(), "harbour cottage".into());
+        app.contact_notes
+            .insert(mira.into(), "harbour secret".into());
+        app.contact_notes
+            .insert(dorothy.into(), "harbour master".into());
+
+        app.search = "harbour".into();
+        let visible: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert_eq!(visible, vec![ada], "the locked chat stays out of the list");
+        let contacts: Vec<&str> = app
+            .matching_contacts()
+            .iter()
+            .map(|contact| contact.id.as_str())
+            .collect();
+        assert_eq!(contacts, vec![dorothy]);
+
+        app.search = "unrelated".into();
+        assert!(app.visible_chats().is_empty());
+        assert!(app.matching_contacts().is_empty());
+
+        // Inside the locked folder the same word finds the locked chat.
+        app.settings.set_chat_lock_code(Some("123456"));
+        let ctx = egui::Context::default();
+        app.apply(Action::UnlockLockedFolder("123456".into()), &ctx);
+        app.search = "harbour".into();
+        let visible: Vec<&str> = app
+            .visible_chats()
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect();
+        assert_eq!(visible, vec![mira]);
     }
 
     /// Delivers one event through the app's channel.

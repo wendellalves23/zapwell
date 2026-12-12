@@ -913,7 +913,8 @@ add someone, ZapWell names them after the group is created, and you can send
 them the group's invite link from its details. **Back** steps back, unchecking everyone returns to the
 contact list, and Escape closes the dialog.
 
-The search bar finds chats by name, number, or latest message; searches all
+The search bar finds chats by name, number, latest message, or a word in a
+contact note (see below); searches all
 messages stored on this computer; and finds contacts without an existing chat.
 Names match as they do in **New chat**: each word you type can start a word of
 the name, in order, so `will shak` finds William Shakespeare. Case and accents in
@@ -1026,7 +1027,18 @@ in messages. When WhatsApp lets you edit a group's info, change its description 
 pencil beside it, and rename it with the
 pencil beside its name and click its photo to change it. Clicking a
 `chat.whatsapp.com` invite link shows the group and joins it without leaving
-ZapWell.
+ZapWell. A person's info panel also carries a local **Note**: choose **Add
+note**, or the pencil beside an existing note, type up to 2000 characters of
+plain text, and save with `Ctrl+Enter` (Command+Enter on macOS) or the check
+button; `Escape` or the cross cancels, and saving an empty note deletes it.
+The note is stored only in this computer's encrypted archive for this
+account: it is never sent to or synced with WhatsApp, it is not included in
+chat exports, and it rides along when the archive (with its key) is backed
+up. Clearing or deleting the chat keeps the note; unlinking the account
+removes it. A chat with a note shows a file icon in the chat list. Notes are
+hidden while the app is locked, and a locked chat's note stays hidden until
+the locked folder is opened. The chat list's search (above) finds chats and
+contacts by a word in their note.
 
 The details of a group you run (as one of its admins) also let you manage it,
 as WhatsApp's own apps do:

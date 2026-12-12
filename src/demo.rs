@@ -469,6 +469,11 @@ pub fn populate(app: &mut App) {
             push_name: None,
         },
     );
+    // Ada carries a local note, so the info panel and the list badge show it.
+    app.contact_notes.insert(
+        SAMPLES[0].id.to_owned(),
+        "Prefers a call before eleven; working on the Engine together.".to_owned(),
+    );
     for sample in SAMPLES {
         let mut chat = Chat::new(sample.id.to_owned(), sample.name.to_owned());
         chat.last_activity = now - sample.minutes_ago * 60;
@@ -3602,7 +3607,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     message.status = crate::model::Delivery::Failed;
                 }
             }
-            "info" | "info-media" | "info-docs" | "info-links" => {
+            "info" | "info-media" | "info-docs" | "info-links" | "info-note" => {
                 let view = match part {
                     "info-media" => InfoView::Media(MediaTab::Media),
                     "info-docs" => InfoView::Media(MediaTab::Docs),
@@ -3611,6 +3616,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 };
                 if let Some(chat) = app.open_chat.clone() {
                     info_sample(app, &chat, view);
+                    if part == "info-note" {
+                        let text = app.contact_notes.get(&chat).cloned().unwrap_or_default();
+                        app.contact_note_edit = Some((chat, text));
+                    }
                 }
             }
             "group-admin"
@@ -10469,6 +10478,7 @@ mod tests {
             "about",
             "failed",
             "info",
+            "info-note",
             "info-media",
             "info-docs",
             "info-links",
