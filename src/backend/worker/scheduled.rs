@@ -252,7 +252,9 @@ impl Worker {
                         return Some(ScheduleFailure::UnsupportedViewOnce);
                     }
                     ScheduleAttachmentSource::File { path, .. } => {
-                        if !crate::app::Pending::is_view_once_photo_file(path) {
+                        if !crate::app::Pending::is_view_once_photo_file(path)
+                            && !crate::app::Pending::is_view_once_video_file(path)
+                        {
                             return Some(ScheduleFailure::UnsupportedViewOnce);
                         }
                     }
@@ -1190,6 +1192,54 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn scheduling_view_once_allows_one_mp4_only() {
+        let (worker, _events, _inbox) = worker_with_dirs();
+        store_chat(&worker, PEER, false, false);
+        let root = tempfile::tempdir().unwrap();
+        let now = crate::util::now();
+        let due_at = now + SCHEDULE_EARLIEST + 1;
+        let file = |name: &str| {
+            let path = root.path().join(name);
+            std::fs::write(&path, b"fixture").unwrap();
+            path
+        };
+        let part = |paths: Vec<PathBuf>, documents: bool| SchedulePart {
+            body: Some("caption".into()),
+            display: Some("caption".into()),
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: true,
+            attachments: paths
+                .into_iter()
+                .map(|path| ScheduleAttachmentSource::File { path, documents })
+                .collect(),
+        };
+        let mp4 = file("clip.mp4");
+        assert_eq!(
+            worker.schedule_failure(PEER, due_at, &[part(vec![mp4.clone()], false)], now),
+            None,
+            "one MP4 can be scheduled view-once"
+        );
+        assert_eq!(
+            worker.schedule_failure(PEER, due_at, &[part(vec![file("clip.mov")], false)], now),
+            Some(ScheduleFailure::UnsupportedViewOnce)
+        );
+        assert_eq!(
+            worker.schedule_failure(
+                PEER,
+                due_at,
+                &[part(vec![mp4.clone(), file("second.mp4")], false)],
+                now
+            ),
+            Some(ScheduleFailure::UnsupportedViewOnce)
+        );
+        assert_eq!(
+            worker.schedule_failure(PEER, due_at, &[part(vec![mp4], true)], now),
+            Some(ScheduleFailure::UnsupportedViewOnce)
+        );
     }
 
     #[tokio::test]

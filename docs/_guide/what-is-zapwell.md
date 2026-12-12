@@ -31,8 +31,8 @@ RAM, compared with 1.13 GB for WhatsApp Web and its Chromium processes.
   restart, and older messages are fetched from your phone as you scroll.
 - **Sends common message types.** Send formatted text, replies, edits,
   reactions, forwards, pictures, files, stickers, GIFs, and recorded voice
-  messages. You can add captions to attachments and send one photo as a
-  WhatsApp view-once message.
+  messages. You can add captions to attachments and send one photo, video, or
+  recorded voice message as a WhatsApp view-once message.
 - **Schedules a message.** Write text or stage attachments and choose when
   they go out, from 10 minutes to 14 days ahead. The queue stays on this
   computer and sends through the normal connection.

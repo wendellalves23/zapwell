@@ -127,7 +127,7 @@ pub enum ScheduledError {
     MissingFile,
     /// An attachment could not be uploaded or sent.
     UploadFailed,
-    /// A view-once send must be one photo.
+    /// A view-once send must be one photo or video.
     UnsupportedViewOnce,
     /// ZapWell stopped while the send was going out.
     Interrupted,
@@ -3307,6 +3307,8 @@ pub enum Action {
     StartRecording,
     CancelRecording,
     SendRecording,
+    /// Sets whether the recording in progress goes out view-once.
+    SetRecordingViewOnce(bool),
     /// Drops a voice message the worker refused to send.
     DiscardUnsentVoice,
     /// Opens a downloaded image in ZapWell's native preview. Only the file
@@ -3883,7 +3885,8 @@ pub enum Action {
     },
     /// Removes one pending attachment.
     RemovePending(usize),
-    /// Sends the one eligible staged photo as a WhatsApp view-once message.
+    /// Sends the one eligible staged photo or video as a WhatsApp view-once
+    /// message.
     SetPendingViewOnce(bool),
     /// Opens the cropper on a staged picture.
     EditPicture(crate::app::AttachmentId),

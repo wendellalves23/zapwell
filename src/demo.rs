@@ -821,6 +821,28 @@ pub fn populate(app: &mut App) {
                 once: Some(crate::model::OnceMedia::Photo),
             },
         ),
+        message(
+            ada,
+            "ada-view-once-video",
+            false,
+            older + 60 * 23,
+            Content::PhoneOnly {
+                view_once: true,
+                live_location: false,
+                once: Some(crate::model::OnceMedia::Video),
+            },
+        ),
+        message(
+            ada,
+            "ada-view-once-voice",
+            false,
+            older + 60 * 24,
+            Content::PhoneOnly {
+                view_once: true,
+                live_location: false,
+                once: Some(crate::model::OnceMedia::Voice),
+            },
+        ),
         message(ada, "ada-deleted", false, older + 60 * 25, Content::Revoked),
     ];
     let conversation = app.conversations.get_mut(ada).expect("sample chat");
@@ -4275,8 +4297,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "unsent-voice" => {
                 let chat = SAMPLES[0].id;
                 app.open_chat = Some(chat.to_owned());
-                app.unsent_voice =
-                    Some((chat.to_owned(), vec![0.0; crate::voice::RATE as usize * 6]));
+                app.unsent_voice = Some((
+                    chat.to_owned(),
+                    vec![0.0; crate::voice::RATE as usize * 6],
+                    false,
+                ));
             }
             // A photo of the album coming in, and a file going out.
             "transfers" => {
@@ -4428,6 +4453,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
             }
             "recording" => app.recording = Some(crate::audio::Recorder::rehearsal()),
+            "recording-view-once" => {
+                app.recording = Some(crate::audio::Recorder::rehearsal());
+                app.recording_view_once = true;
+            }
             // Shows the native image preview over the demo chat.
             "preview" => {
                 // Three photos with a text between the second and the third,
@@ -4505,6 +4534,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 let (photo, _) = sample_files(app);
                 app.stage(crate::app::Pending::File(photo));
                 app.pending_view_once = part == "view-once";
+                app.composer = "One moment, just for you.".into();
+            }
+            "view-once-video" => {
+                let video =
+                    stock::save(&app.dirs.media_cache_dir(), "demo-video.mp4", stock::VIDEO);
+                app.stage(crate::app::Pending::File(video));
+                app.pending_view_once = true;
                 app.composer = "One moment, just for you.".into();
             }
             "staged-large" => {
@@ -10532,6 +10568,7 @@ mod tests {
             "staged",
             "view-once-off",
             "view-once",
+            "view-once-video",
             "view-once,light",
             "attachment-draft-away",
             "attachment-draft-return",
@@ -10540,6 +10577,7 @@ mod tests {
             "voice",
             "voice,voice-menu",
             "recording",
+            "recording-view-once",
             "preview",
             "gifs",
             "gifs-badkey",
@@ -13352,7 +13390,7 @@ mod tests {
         let clip = vec![0.25; crate::voice::RATE as usize * 6];
         app.actions.push(crate::model::Action::OpenChat(other));
         render(&mut app, &ctx);
-        app.unsent_voice = Some((own.clone(), clip.clone()));
+        app.unsent_voice = Some((own.clone(), clip.clone(), false));
         let discard = |ctx: &egui::Context| {
             ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("unsent-voice-discard")))
         };
@@ -13392,7 +13430,7 @@ mod tests {
         );
         assert!(app.unsent_voice.is_none());
         // The strip's X discards a clip without sending it.
-        app.unsent_voice = Some((own, clip));
+        app.unsent_voice = Some((own, clip, false));
         render(&mut app, &ctx);
         let pos = discard(&ctx).unwrap().center();
         let click = |pressed| egui::Event::PointerButton {
@@ -14252,6 +14290,59 @@ mod tests {
         assert!(control(&ctx, Stop::ViewOnce).is_none());
     }
 
+    #[test]
+    fn view_once_video_toggle_supports_click_keyboard_and_send() {
+        use crate::ui::focus::{Stop, control};
+        let mut app = app();
+        apply_flags(&mut app, Some("view-once-video"));
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        assert!(app.pending_view_once);
+        let staged = match &app.pending[0].item {
+            crate::app::Pending::File(path) => path.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(staged.extension().and_then(|e| e.to_str()), Some("mp4"));
+
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
+        frame_with(&mut app, &ctx, tab());
+        assert_eq!(focused_stop(&ctx), Some(Stop::ViewOnce));
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Space, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert!(
+            !app.pending_view_once,
+            "Space switches the selected icon off"
+        );
+
+        press_labelled(&mut app, &ctx, "View once", egui::accesskit::Role::CheckBox);
+        assert!(app.pending_view_once);
+        app.backend.take_demo_commands();
+        press_labelled(&mut app, &ctx, "Send", egui::accesskit::Role::Button);
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command,
+            crate::backend::Command::SendFiles {
+                paths,
+                documents: false,
+                view_once: true,
+                caption: Some(caption),
+                ..
+            } if paths.as_slice() == std::slice::from_ref(&staged) && caption == "One moment, just for you."))
+        );
+        assert!(app.pending.is_empty());
+        assert!(!app.pending_view_once);
+        assert!(control(&ctx, Stop::ViewOnce).is_none());
+    }
+
     /// View-once stays beside the caption while Send fits in the strip, in both themes and narrow layouts.
     #[test]
     fn view_once_photo_control_fits_the_caption_in_both_themes_and_narrow_windows() {
@@ -14324,7 +14415,7 @@ mod tests {
     #[test]
     fn view_once_toggle_is_hidden_for_documents_batches_and_edits() {
         use crate::ui::focus::{Stop, control};
-        for kind in ["document", "batch", "video", "edit"] {
+        for kind in ["document", "batch", "mov", "edit"] {
             let mut app = app();
             apply_flags(&mut app, Some("view-once-off"));
             let path = match &app.pending[0].item {
@@ -14333,8 +14424,8 @@ mod tests {
             };
             match kind {
                 "document" => app.pending[0].item = crate::app::Pending::Document(path),
-                "video" => {
-                    app.pending[0].item = crate::app::Pending::File("/fixture/clip.mp4".into())
+                "mov" => {
+                    app.pending[0].item = crate::app::Pending::File("/fixture/clip.mov".into())
                 }
                 "batch" => {
                     app.stage(crate::app::Pending::File(path));
@@ -14347,6 +14438,17 @@ mod tests {
             render(&mut app, &ctx);
             assert!(control(&ctx, Stop::ViewOnce).is_none(), "{kind}");
         }
+        // An MP4 staged as media, unlike a QuickTime file, shows the control.
+        let mut app = app();
+        apply_flags(&mut app, Some("view-once-off"));
+        app.pending[0].item = crate::app::Pending::File("/fixture/clip.mp4".into());
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        assert!(
+            control(&ctx, Stop::ViewOnce).is_some(),
+            "one MP4 shows the view-once control"
+        );
     }
 
     /// New contact with a blank name messages a formatted number without
@@ -24288,6 +24390,63 @@ mod tests {
             "the waveform is {} wide",
             wave.width()
         );
+    }
+
+    /// With its view-once choice on, the recording strip shows the dashed
+    /// circle checked beside a waveform that still fills the field, and
+    /// pressing it switches the choice off.
+    #[test]
+    fn the_recorder_view_once_toggle_is_checked_and_clears_on_press() {
+        let mut app = app();
+        app.recording = Some(crate::audio::Recorder::rehearsal());
+        app.recording_view_once = true;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        }
+        let wave = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::recording_wave_id()))
+            .expect("the recorder is drawn");
+        assert!(
+            wave.width() > 300.0,
+            "the waveform is {} wide beside the toggle",
+            wave.width()
+        );
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+        let toggle = tree
+            .nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.label() == Some("View once"))
+            .expect("the recording toggle has a readable name");
+        assert_eq!(toggle.role(), egui::accesskit::Role::CheckBox);
+        assert_eq!(toggle.toggled(), Some(egui::accesskit::Toggled::True));
+        output.textures_delta.clear();
+
+        press_labelled(&mut app, &ctx, "View once", egui::accesskit::Role::CheckBox);
+        assert!(
+            !app.recording_view_once,
+            "pressing the toggle switches the choice off"
+        );
+        assert!(app.recording.is_some(), "the recording itself goes on");
     }
 
     #[test]

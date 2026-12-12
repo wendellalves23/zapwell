@@ -405,7 +405,7 @@ pub enum ScheduleFailure {
     Blocked,
     /// A staged source file disappeared or could not be read.
     MissingFile,
-    /// A view-once send must be one photo.
+    /// A view-once send must be one photo or video.
     UnsupportedViewOnce,
     /// The archive could not store the submission.
     Store,
@@ -773,7 +773,8 @@ pub enum Command {
         /// Sends every file as a document with its original bytes, instead
         /// of turning pictures, videos and audio into media messages.
         documents: bool,
-        /// Sends the one supported photo as a WhatsApp view-once message.
+        /// Sends the one supported photo or video as a WhatsApp view-once
+        /// message.
         view_once: bool,
         caption: Option<String>,
         mentions: Vec<String>,
@@ -866,6 +867,8 @@ pub enum Command {
     SendVoice {
         chat: ChatId,
         samples: Vec<f32>,
+        /// Sends this recording as a WhatsApp view-once message.
+        view_once: bool,
         quoting: Option<crate::model::ReplyTarget>,
     },
     /// Places a 1:1 call, or starts a call in a group for a group chat, offering video from the
@@ -2366,7 +2369,7 @@ pub enum Refusal {
     /// message is quoted from its row, without one). Sending anyway
     /// would deliver the reply without its quote.
     QuoteUnavailable,
-    /// View-once sends must be one photo, not a document or batch.
+    /// View-once sends must be one photo or video, not a document or batch.
     UnsupportedViewOnce,
 }
 
@@ -2380,7 +2383,10 @@ pub enum Unsent {
         latitude: f64,
         longitude: f64,
     },
-    Voice(Vec<f32>),
+    Voice {
+        samples: Vec<f32>,
+        view_once: bool,
+    },
     Files {
         paths: Vec<PathBuf>,
         documents: bool,

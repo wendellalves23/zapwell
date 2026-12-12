@@ -344,13 +344,13 @@ When sending several files, the caption and reply quote belong to the first
 one. Hover a tile to remove that file. Escape or the review area's close button
 discards all staged files, the caption and its reply quote.
 
-With exactly one supported photo (JPEG, PNG, or WebP) staged, select
+With exactly one supported photo (JPEG, PNG, or WebP) or one MP4 video staged, select
 the **View once** icon (a 1 inside a dashed circle) beside the caption. It lights
-up when enabled, and sends the photo as a WhatsApp view-once message. You can still
+up when enabled, and sends the photo or video as a WhatsApp view-once message. You can still
 add a caption. The sent message appears as a view-once placeholder in ZapWell;
 the recipient opens it on their phone. You can reply to a view-once message
 like any other. This option is not available for
-documents or batches of attachments.
+documents, audio, GIFs, or batches of attachments.
 If you add more attachments, or a refused send returns to a draft with other
 attachments, remove the extras or turn off **View once** before sending.
 ZapWell keeps this choice until you switch it off, send, or clear the draft.
@@ -628,7 +628,11 @@ microphone delivers sound: one the system had put to sleep can take a moment to
 wake, and anything said before then is not recorded. Press Enter or the send
 button to send the recording, or Escape or
 the delete button to discard it. ZapWell raises the volume of quiet recordings.
-Starting a reply before recording includes the quoted message.
+The recording strip's dashed-circle icon sends that one recording as a
+view-once message. It starts off for every recording, so turning it on
+affects only the recording in progress, and ZapWell keeps only the
+view-once placeholder for it, like a view-once photo. Starting a reply
+before recording includes the quoted message.
 When someone else records a voice message, a microphone replaces the typing dots.
 A voice message or audio file whose download fails says why in its player and
 retries when clicked, and the message keeps its width.

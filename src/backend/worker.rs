@@ -11128,8 +11128,9 @@ impl Worker {
             Command::SendVoice {
                 chat,
                 samples,
+                view_once,
                 quoting,
-            } => self.send_voice(chat, samples, quoting),
+            } => self.send_voice(chat, samples, view_once, quoting),
             Command::MarkPlayed {
                 chat,
                 message,
@@ -14498,9 +14499,10 @@ impl Worker {
         if view_once
             && (documents
                 || paths.len() != 1
-                || !paths
-                    .first()
-                    .is_some_and(|path| crate::app::Pending::is_view_once_photo_file(path)))
+                || !paths.first().is_some_and(|path| {
+                    crate::app::Pending::is_view_once_photo_file(path)
+                        || crate::app::Pending::is_view_once_video_file(path)
+                }))
         {
             return Err(RefusedSend {
                 unsent: unsent(paths, caption),
@@ -14593,7 +14595,7 @@ impl Worker {
                         .await?
                     };
                     if view_once {
-                        mark_view_once_photo(&mut prepared)?;
+                        mark_view_once(&mut prepared)?;
                     }
                     if uploading.cancelled() {
                         return Err(UPLOAD_CANCELLED.to_owned());
@@ -14712,7 +14714,7 @@ impl Worker {
                 )
                 .await?;
                 if view_once {
-                    mark_view_once_photo(&mut prepared)?;
+                    mark_view_once(&mut prepared)?;
                 }
                 if uploading.cancelled() {
                     return Err(UPLOAD_CANCELLED.to_owned());
@@ -14755,18 +14757,24 @@ impl Worker {
         &mut self,
         chat: ChatId,
         samples: Vec<f32>,
+        view_once: bool,
         quoting: Option<crate::model::ReplyTarget>,
     ) {
         let (context, shown) = match self.quote_target(&chat, quoting.as_ref()) {
             Ok(Some((context, shown))) => (Some(Box::new(context)), Some(shown)),
             Ok(None) => (None, None),
             Err(reason) => {
-                self.refuse(chat, quoting, Unsent::Voice(samples), reason);
+                self.refuse(chat, quoting, Unsent::Voice { samples, view_once }, reason);
                 return;
             }
         };
         let Some(client) = self.connected_client() else {
-            self.refuse(chat, quoting, Unsent::Voice(samples), Refusal::Offline);
+            self.refuse(
+                chat,
+                quoting,
+                Unsent::Voice { samples, view_once },
+                Refusal::Offline,
+            );
             return;
         };
         let commands = self.commands.clone();
@@ -14785,7 +14793,11 @@ impl Worker {
                 })
                 .await
                 .map_err(|error| error.to_string())??;
-                let prepared = prepare_voice(&client, bytes, seconds, waveform, context).await?;
+                let mut prepared =
+                    prepare_voice(&client, bytes, seconds, waveform, context).await?;
+                if view_once {
+                    mark_view_once(&mut prepared)?;
+                }
                 file_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new()).await
             }
             .await;
@@ -17239,16 +17251,39 @@ fn add_mentions(message: &mut wa::Message, mentions: &[String]) {
     message.set_context_info(context);
 }
 
-/// Marks a prepared photo for WhatsApp's view-once send path. The protocol
-/// library recognizes this field when it builds the outgoing stanza metadata.
-fn mark_view_once_photo(prepared: &mut Prepared) -> Result<(), String> {
-    if !matches!(&prepared.content, Content::Image { .. }) {
-        return Err("View once is only available for photos".to_owned());
+/// Marks a prepared photo, video, or voice message for WhatsApp's view-once
+/// send path. The protocol library recognizes this field when it builds the
+/// outgoing stanza metadata. A GIF or round video cannot be view-once, and
+/// neither can plain audio.
+fn mark_view_once(prepared: &mut Prepared) -> Result<(), String> {
+    let error = || "View once is only available for a photo, a video or a voice message".to_owned();
+    match &prepared.content {
+        Content::Image { .. } => {
+            let Some(image) = prepared.message.image_message.as_option_mut() else {
+                return Err(error());
+            };
+            image.view_once = Some(true);
+        }
+        Content::Video {
+            gif: false,
+            note: false,
+            ..
+        } => {
+            let Some(video) = prepared.message.video_message.as_option_mut() else {
+                return Err(error());
+            };
+            video.view_once = Some(true);
+        }
+        Content::Audio {
+            voice_note: true, ..
+        } => {
+            let Some(audio) = prepared.message.audio_message.as_option_mut() else {
+                return Err(error());
+            };
+            audio.view_once = Some(true);
+        }
+        _ => return Err(error()),
     }
-    let Some(image) = prepared.message.image_message.as_option_mut() else {
-        return Err("View once is only available for photos".to_owned());
-    };
-    image.view_once = Some(true);
     Ok(())
 }
 
@@ -17259,6 +17294,12 @@ fn attachment_archive_raw(message: &wa::Message) -> Vec<u8> {
         let mut archived = message.clone();
         if let Some(image) = archived.image_message.as_option_mut() {
             image.jpeg_thumbnail = None;
+        }
+        if let Some(video) = archived.video_message.as_option_mut() {
+            video.jpeg_thumbnail = None;
+        }
+        if let Some(audio) = archived.audio_message.as_option_mut() {
+            audio.waveform = None;
         }
         archived.encode_to_vec()
     } else {
@@ -17297,8 +17338,17 @@ pub(super) async fn file_outbound(
     let mut content = prepared.content;
     let thumbnail = if prepared.message.is_view_once() {
         let once = crate::model::OnceMedia::of(&content)
-            .filter(|kind| *kind == crate::model::OnceMedia::Photo)
-            .ok_or_else(|| "View once is only available for photos".to_owned())?;
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    crate::model::OnceMedia::Photo
+                        | crate::model::OnceMedia::Video
+                        | crate::model::OnceMedia::Voice
+                )
+            })
+            .ok_or_else(|| {
+                "View once is only available for a photo, a video or a voice message".to_owned()
+            })?;
         content = Content::PhoneOnly {
             view_once: true,
             live_location: false,
@@ -21405,7 +21455,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn outgoing_view_once_photos_preserve_wire_metadata_without_caching_the_photo() {
+    async fn outgoing_view_once_media_preserve_wire_metadata_without_caching_the_media() {
         let directory = tempfile::tempdir().unwrap();
         let store = whatsapp_rust::store::SqliteStore::open(
             directory.path().join("session.db").to_str().unwrap(),
@@ -21429,32 +21479,84 @@ mod tests {
         context.stanza_id = Some(quote.id.clone());
         context.participant = Some(quote.sender.clone());
         context.quoted_message = MessageField::some(wa::Message::text("Original"));
-        for view_once in [false, true] {
-            let cache = directory
-                .path()
-                .join(if view_once { "once" } else { "ordinary" });
-            let mut prepared = Prepared {
-                message: {
-                    let mut message = wa::Message::default();
-                    message.image_message = MessageField::some({
-                        let mut image = wa::message::ImageMessage::default();
-                        image.jpeg_thumbnail = Some(vec![1, 2, 3]);
-                        image
-                    });
-                    message
+        for (kind_name, view_once) in [
+            ("photo", false),
+            ("photo", true),
+            ("video", true),
+            ("voice", true),
+        ] {
+            let cache = directory.path().join(format!(
+                "{kind_name}-{}",
+                if view_once { "once" } else { "ordinary" }
+            ));
+            let mut prepared = match kind_name {
+                "video" => Prepared {
+                    message: {
+                        let mut message = wa::Message::default();
+                        message.video_message = MessageField::some({
+                            let mut video = wa::message::VideoMessage::default();
+                            video.jpeg_thumbnail = Some(vec![1, 2, 3]);
+                            video
+                        });
+                        message
+                    },
+                    content: Content::Video {
+                        caption: None,
+                        media: media(Some(&"video/mp4".to_owned()), Some(4), Some(1), Some(1)),
+                        seconds: Some(1),
+                        gif: false,
+                        note: false,
+                    },
+                    thumbnail: Some(vec![1, 2, 3]),
+                    bytes: vec![1, 2, 3, 4],
+                    mime: "video/mp4".into(),
+                    file_name: None,
                 },
-                content: Content::Image {
-                    motion: None,
-                    caption: None,
-                    media: media(Some(&"image/jpeg".to_owned()), Some(4), Some(1), Some(1)),
+                "voice" => Prepared {
+                    message: {
+                        let mut message = wa::Message::default();
+                        message.audio_message = MessageField::some({
+                            let mut audio = wa::message::AudioMessage::default();
+                            audio.ptt = Some(true);
+                            audio.waveform = Some(vec![4, 5, 6]);
+                            audio
+                        });
+                        message
+                    },
+                    content: Content::Audio {
+                        media: media(Some(&"audio/ogg".to_owned()), Some(4), None, None),
+                        seconds: Some(1),
+                        voice_note: true,
+                        waveform: vec![4, 5, 6],
+                    },
+                    thumbnail: Some(vec![1, 2, 3]),
+                    bytes: vec![1, 2, 3, 4],
+                    mime: "audio/ogg".into(),
+                    file_name: None,
                 },
-                thumbnail: Some(vec![1, 2, 3]),
-                bytes: vec![1, 2, 3, 4],
-                mime: "image/jpeg".into(),
-                file_name: None,
+                _ => Prepared {
+                    message: {
+                        let mut message = wa::Message::default();
+                        message.image_message = MessageField::some({
+                            let mut image = wa::message::ImageMessage::default();
+                            image.jpeg_thumbnail = Some(vec![1, 2, 3]);
+                            image
+                        });
+                        message
+                    },
+                    content: Content::Image {
+                        motion: None,
+                        caption: None,
+                        media: media(Some(&"image/jpeg".to_owned()), Some(4), Some(1), Some(1)),
+                    },
+                    thumbnail: Some(vec![1, 2, 3]),
+                    bytes: vec![1, 2, 3, 4],
+                    mime: "image/jpeg".into(),
+                    file_name: None,
+                },
             };
             if view_once {
-                mark_view_once_photo(&mut prepared).unwrap();
+                mark_view_once(&mut prepared).unwrap();
             }
             let (row, raw) = quoted_outbound(
                 &client,
@@ -21470,14 +21572,20 @@ mod tests {
             .unwrap();
             assert_eq!(row.quoted, Some(quote.clone()));
             if view_once {
+                let expected_once = match kind_name {
+                    "video" => crate::model::OnceMedia::Video,
+                    "voice" => crate::model::OnceMedia::Voice,
+                    _ => crate::model::OnceMedia::Photo,
+                };
                 assert_eq!(
                     row.content,
                     Content::PhoneOnly {
                         view_once: true,
                         live_location: false,
-                        once: Some(crate::model::OnceMedia::Photo),
+                        once: Some(expected_once),
                     }
                 );
+                assert!(!row.content.editable());
                 assert!(row.thumbnail.is_none());
                 assert!(
                     !cache.exists(),
@@ -21490,17 +21598,48 @@ mod tests {
             }
             let raw = wa::Message::decode_from_slice(&raw).unwrap();
             assert_eq!(raw.is_view_once(), view_once);
-            let image = raw.image_message.as_option().unwrap();
-            assert_eq!(image.view_once, view_once.then_some(true));
-            assert_eq!(image.caption.as_deref(), Some("Caption"));
-            let context = image.context_info.as_option().unwrap();
+            let info = match kind_name {
+                "video" => {
+                    let video = raw.video_message.as_option().unwrap();
+                    assert_eq!(video.view_once, view_once.then_some(true));
+                    assert_eq!(video.caption.as_deref(), Some("Caption"));
+                    assert_eq!(
+                        video.jpeg_thumbnail,
+                        Some(vec![1, 2, 3]),
+                        "the message sent to WhatsApp must keep its thumbnail"
+                    );
+                    video.context_info.as_option().unwrap().clone()
+                }
+                "voice" => {
+                    let audio = raw.audio_message.as_option().unwrap();
+                    assert_eq!(audio.view_once, view_once.then_some(true));
+                    assert_eq!(audio.ptt, Some(true));
+                    assert_eq!(
+                        audio.waveform,
+                        Some(vec![4, 5, 6]),
+                        "the message sent to WhatsApp must keep its waveform"
+                    );
+                    audio.context_info.as_option().unwrap().clone()
+                }
+                _ => {
+                    let image = raw.image_message.as_option().unwrap();
+                    assert_eq!(image.view_once, view_once.then_some(true));
+                    assert_eq!(image.caption.as_deref(), Some("Caption"));
+                    assert_eq!(
+                        image.jpeg_thumbnail,
+                        Some(vec![1, 2, 3]),
+                        "the message sent to WhatsApp must keep its thumbnail"
+                    );
+                    image.context_info.as_option().unwrap().clone()
+                }
+            };
             assert_eq!(
-                context.mentioned_jid,
+                info.mentioned_jid,
                 ["15559876543@s.whatsapp.net".to_owned()]
             );
-            assert_eq!(context.stanza_id.as_deref(), Some("original"));
+            assert_eq!(info.stanza_id.as_deref(), Some("original"));
             assert_eq!(
-                context.quoted_message.as_option().unwrap().text_content(),
+                info.quoted_message.as_option().unwrap().text_content(),
                 Some("Original")
             );
             let id = row.id.clone();
@@ -21515,18 +21654,164 @@ mod tests {
             .unwrap();
             let mut expected = raw.clone();
             if view_once {
-                expected
-                    .image_message
-                    .as_option_mut()
-                    .unwrap()
-                    .jpeg_thumbnail = None;
+                match kind_name {
+                    "video" => {
+                        expected
+                            .video_message
+                            .as_option_mut()
+                            .unwrap()
+                            .jpeg_thumbnail = None;
+                    }
+                    "voice" => {
+                        expected.audio_message.as_option_mut().unwrap().waveform = None;
+                    }
+                    _ => {
+                        expected
+                            .image_message
+                            .as_option_mut()
+                            .unwrap()
+                            .jpeg_thumbnail = None;
+                    }
+                }
             }
             assert_eq!(archived, expected);
-            assert_eq!(
-                raw.image_message.as_option().unwrap().jpeg_thumbnail,
-                Some(vec![1, 2, 3]),
-                "the message sent to WhatsApp must keep its thumbnail"
+        }
+    }
+
+    #[test]
+    fn mark_view_once_only_marks_photos_videos_and_voice_messages() {
+        let prepared = |content: Content, message: wa::Message| Prepared {
+            message,
+            content,
+            thumbnail: None,
+            bytes: vec![1, 2, 3, 4],
+            mime: "application/octet-stream".into(),
+            file_name: None,
+        };
+        let media = |mime: &str| media(Some(&mime.to_owned()), Some(4), Some(1), Some(1));
+
+        // A photo, a plain video, and a voice recording can be view-once.
+        let mut photo_message = wa::Message::default();
+        photo_message.image_message = MessageField::some(wa::message::ImageMessage::default());
+        let mut photo = prepared(
+            Content::Image {
+                motion: None,
+                caption: None,
+                media: media("image/jpeg"),
+            },
+            photo_message,
+        );
+        mark_view_once(&mut photo).unwrap();
+        assert_eq!(
+            photo.message.image_message.as_option().unwrap().view_once,
+            Some(true)
+        );
+
+        let mut video_message = wa::Message::default();
+        video_message.video_message = MessageField::some(wa::message::VideoMessage::default());
+        let mut video = prepared(
+            Content::Video {
+                caption: None,
+                media: media("video/mp4"),
+                seconds: Some(1),
+                gif: false,
+                note: false,
+            },
+            video_message,
+        );
+        mark_view_once(&mut video).unwrap();
+        assert_eq!(
+            video.message.video_message.as_option().unwrap().view_once,
+            Some(true)
+        );
+
+        let mut voice_message = wa::Message::default();
+        voice_message.audio_message = MessageField::some({
+            let mut audio = wa::message::AudioMessage::default();
+            audio.ptt = Some(true);
+            audio
+        });
+        let mut voice = prepared(
+            Content::Audio {
+                media: media("audio/ogg"),
+                seconds: Some(1),
+                voice_note: true,
+                waveform: Vec::new(),
+            },
+            voice_message,
+        );
+        mark_view_once(&mut voice).unwrap();
+        let audio = voice.message.audio_message.as_option().unwrap();
+        assert_eq!(audio.view_once, Some(true));
+        assert_eq!(audio.ptt, Some(true));
+
+        // GIFs, round videos, plain audio, and documents cannot.
+        for mut rejected in [
+            prepared(
+                Content::Video {
+                    caption: None,
+                    media: media("video/mp4"),
+                    seconds: Some(1),
+                    gif: true,
+                    note: false,
+                },
+                {
+                    let mut message = wa::Message::default();
+                    message.video_message =
+                        MessageField::some(wa::message::VideoMessage::default());
+                    message
+                },
+            ),
+            prepared(
+                Content::Video {
+                    caption: None,
+                    media: media("video/mp4"),
+                    seconds: Some(1),
+                    gif: false,
+                    note: true,
+                },
+                {
+                    let mut message = wa::Message::default();
+                    message.video_message =
+                        MessageField::some(wa::message::VideoMessage::default());
+                    message
+                },
+            ),
+            prepared(
+                Content::Audio {
+                    media: media("audio/ogg"),
+                    seconds: Some(1),
+                    voice_note: false,
+                    waveform: Vec::new(),
+                },
+                {
+                    let mut message = wa::Message::default();
+                    message.audio_message =
+                        MessageField::some(wa::message::AudioMessage::default());
+                    message
+                },
+            ),
+            prepared(
+                Content::Document {
+                    media: media("video/mp4"),
+                    file_name: "clip.mp4".into(),
+                    caption: None,
+                    pages: None,
+                },
+                {
+                    let mut message = wa::Message::default();
+                    message.document_message =
+                        MessageField::some(wa::message::DocumentMessage::default());
+                    message
+                },
+            ),
+        ] {
+            let error = mark_view_once(&mut rejected).unwrap_err();
+            assert!(
+                error.contains("a photo, a video or a voice message"),
+                "{error}"
             );
+            assert!(!rejected.message.is_view_once());
         }
     }
 
@@ -28735,8 +29020,19 @@ mod receipt_tests {
                 false,
                 Refusal::UnsupportedViewOnce,
             ),
+            (vec![PathBuf::from("clip.mp4")], false, Refusal::Offline),
             (
-                vec![PathBuf::from("clip.mp4")],
+                vec![PathBuf::from("clip.mov")],
+                false,
+                Refusal::UnsupportedViewOnce,
+            ),
+            (
+                vec![PathBuf::from("clip.webm")],
+                false,
+                Refusal::UnsupportedViewOnce,
+            ),
+            (
+                vec![PathBuf::from("song.ogg")],
                 false,
                 Refusal::UnsupportedViewOnce,
             ),
@@ -28823,9 +29119,25 @@ mod receipt_tests {
                 Command::SendVoice {
                     chat: PEER.into(),
                     samples: vec![0.25; 8],
+                    view_once: true,
                     quoting: quoting.clone(),
                 },
-                Unsent::Voice(vec![0.25; 8]),
+                Unsent::Voice {
+                    samples: vec![0.25; 8],
+                    view_once: true,
+                },
+            ),
+            (
+                Command::SendVoice {
+                    chat: PEER.into(),
+                    samples: vec![0.25; 8],
+                    view_once: false,
+                    quoting: quoting.clone(),
+                },
+                Unsent::Voice {
+                    samples: vec![0.25; 8],
+                    view_once: false,
+                },
             ),
             (
                 Command::SendFiles {

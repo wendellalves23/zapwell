@@ -2156,12 +2156,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             let unsent_voice = app
                 .unsent_voice
                 .as_ref()
-                .filter(|(unsent, _)| *unsent == chat.id)
-                .map(|(_, samples)| samples.len());
-            if let Some(samples) = unsent_voice
+                .filter(|(unsent, _, _)| *unsent == chat.id)
+                .map(|(_, samples, view_once)| (samples.len(), *view_once));
+            if let Some((samples, view_once)) = unsent_voice
                 && app.editing.is_none()
             {
-                unsent_voice_strip(app, ui, samples);
+                unsent_voice_strip(app, ui, samples, view_once);
             }
             if app.editing.is_some() {
                 edit_strip(app, ui);
@@ -2787,9 +2787,19 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         });
                     });
                 if view_once
-                    && last_line(ui, line, |ui| view_once_button(app, ui))
-                        .tab_stop(Stop::ViewOnce)
-                        .clicked()
+                    && last_line(ui, line, |ui| {
+                        view_once_button(
+                            app,
+                            ui,
+                            app.pending_view_once,
+                            crate::i18n::gettext(
+                                app.locale,
+                                "The recipient can open this photo only once, on their phone.",
+                            ),
+                        )
+                    })
+                    .tab_stop(Stop::ViewOnce)
+                    .clicked()
                 {
                     app.actions.push(Action::SetPendingViewOnce(!app.pending_view_once));
                 }
@@ -3188,13 +3198,17 @@ const SUGGESTION_INSET: i8 = 4;
 /// A suggestion row's corners, concentric with the list's.
 const SUGGESTION_ROW_RADIUS: f32 = (STRIP_RADIUS as i8 - SUGGESTION_INSET) as f32;
 
-fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
+fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize, view_once: bool) {
     let palette = app.palette;
     let seconds = (samples as f64 / f64::from(crate::voice::RATE))
         .round()
         .max(1.0) as u32;
-    let label = crate::i18n::gettext(app.locale, "Voice message ({duration}) not sent")
+    let mut label = crate::i18n::gettext(app.locale, "Voice message ({duration}) not sent")
         .replace("{duration}", &crate::util::duration(seconds));
+    if view_once {
+        label.push_str(" · ");
+        label.push_str(&crate::i18n::gettext(app.locale, "View once"));
+    }
     let discard = crate::i18n::gettext(app.locale, "Discard voice message");
     widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
         ui.set_width(ui.available_width());
@@ -13151,7 +13165,8 @@ fn recording_strip(app: &mut App, ui: &mut egui::Ui) {
             );
             // Recent audio levels, newest on the right against send.
             let spacing = ui.spacing().item_spacing.x;
-            let wave_width = (ui.available_width() - button - spacing).max(0.0);
+            let wave_width =
+                (ui.available_width() - button - spacing - COMPOSER_CONTROL - spacing).max(0.0);
             let (rect, _) = ui.allocate_exact_size(vec2(wave_width, 28.0), Sense::hover());
             ui.ctx()
                 .data_mut(|data| data.insert_temp(recording_wave_id(), rect));
@@ -13166,6 +13181,20 @@ fn recording_strip(app: &mut App, ui: &mut egui::Ui) {
                     1.0,
                     palette.accent,
                 );
+            }
+            if view_once_button(
+                app,
+                ui,
+                app.recording_view_once,
+                crate::i18n::gettext(
+                    app.locale,
+                    "The recipient can open this voice message only once, on their phone.",
+                ),
+            )
+            .clicked()
+            {
+                app.actions
+                    .push(Action::SetRecordingViewOnce(!app.recording_view_once));
             }
             if theme::circle_button(
                 ui,
@@ -16156,12 +16185,16 @@ mod reaction_tests {
     }
 }
 
-/// A photo's view-once choice stays beside its caption and Send, with the
-/// same dashed-circle mark as on the phone. Its state is exposed to readers
-/// and keyboard users as a checkbox, even though it is drawn as an icon.
-fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
+/// A view-once choice stays beside its caption and Send, with the same
+/// dashed-circle mark as on the phone. Its state is exposed to readers and
+/// keyboard users as a checkbox, even though it is drawn as an icon.
+fn view_once_button(
+    app: &App,
+    ui: &mut egui::Ui,
+    selected: bool,
+    hint: std::borrow::Cow<'_, str>,
+) -> egui::Response {
     let palette = app.palette;
-    let selected = app.pending_view_once;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(COMPOSER_CONTROL), Sense::click());
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, COMPOSER_CONTROL / 2.0);
@@ -16197,8 +16230,5 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(crate::i18n::gettext(
-            app.locale,
-            "The recipient can open this photo only once, on their phone.",
-        ))
+        .on_hover_text(hint)
 }

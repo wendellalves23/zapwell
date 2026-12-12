@@ -311,6 +311,7 @@ pub fn respond(app: &mut App) {
                 chat,
                 samples,
                 quoting,
+                ..
             } => {
                 let path = app.dirs.media_cache_dir().join("tour-voice.ogg");
                 let Ok(bytes) = crate::voice::encode(&samples) else {

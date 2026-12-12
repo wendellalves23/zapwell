@@ -920,9 +920,12 @@ pub struct App {
     voice_wanted: Option<(ChatId, String, Instant)>,
     /// Active voice recorder.
     pub recording: Option<Recorder>,
+    /// Whether the recording in progress goes out view-once. One-shot per
+    /// recording: reset when a recording starts, and consumed when it sends.
+    pub(crate) recording_view_once: bool,
     /// A voice message the worker refused, kept with its chat so it can be
     /// sent again from that chat or discarded.
-    pub(crate) unsent_voice: Option<(ChatId, Vec<f32>)>,
+    pub(crate) unsent_voice: Option<(ChatId, Vec<f32>, bool)>,
     /// Keeps other apps' music paused while recording or playing audio.
     media_hold: Option<crate::media_pause::Hold>,
     /// Only the real app pauses other apps' media, never tests or demos.
@@ -1376,9 +1379,11 @@ pub(crate) fn schedule_problem_text(
             gettext(locale, "The attachment could not be sent.").into_owned()
         }
         ScheduleProblem::Failure(ScheduleFailure::UnsupportedViewOnce)
-        | ScheduleProblem::Error(ScheduledError::UnsupportedViewOnce) => {
-            gettext(locale, "View-once is available for one photo at a time.").into_owned()
-        }
+        | ScheduleProblem::Error(ScheduledError::UnsupportedViewOnce) => gettext(
+            locale,
+            "View-once is available for one photo or video at a time.",
+        )
+        .into_owned(),
         ScheduleProblem::Failure(ScheduleFailure::Store) => {
             gettext(locale, "Could not save the scheduled message.").into_owned()
         }
@@ -1509,8 +1514,8 @@ impl App {
         }
     }
 
-    /// Whether exactly one staged photo can be sent with WhatsApp's view-once
-    /// restriction. Documents and batches cannot carry this option.
+    /// Whether exactly one staged photo or video can be sent with WhatsApp's
+    /// view-once restriction. Documents and batches cannot carry this option.
     pub(crate) fn pending_supports_view_once(&self) -> bool {
         matches!(
             self.pending.as_slice(),
@@ -1522,6 +1527,7 @@ impl App {
             self.pending.as_slice(),
             [Staged { item: Pending::File(path), .. }]
                 if Pending::is_view_once_photo_file(path)
+                    || Pending::is_view_once_video_file(path)
         )
     }
 
@@ -1584,6 +1590,13 @@ impl Pending {
         mime_guess2::from_path(path)
             .first_raw()
             .is_some_and(|mime| matches!(mime, "image/jpeg" | "image/png" | "image/webp"))
+    }
+
+    /// Whether this file can be sent as a WhatsApp view-once video. This
+    /// mirrors the mime the worker's send path derives for a video, so the
+    /// two gates cannot disagree.
+    pub fn is_view_once_video_file(path: &std::path::Path) -> bool {
+        mime_guess2::from_path(path).first_raw() == Some("video/mp4")
     }
 }
 
@@ -2224,6 +2237,7 @@ impl App {
             slash_index: 0,
             reply_to: None,
             editing: None,
+            recording_view_once: false,
             unsent_voice: None,
             composing: false,
             last_keystroke: None,
@@ -2606,6 +2620,7 @@ impl App {
         self.reply_to = None;
         self.editing = None;
         self.recording = None;
+        self.recording_view_once = false;
         self.clear_composer_popups();
     }
 
@@ -7201,8 +7216,8 @@ impl App {
                     self.restore_text(&chat, spot);
                 }
             }
-            Unsent::Voice(samples) => {
-                self.unsent_voice = Some((chat, samples));
+            Unsent::Voice { samples, view_once } => {
+                self.unsent_voice = Some((chat, samples, view_once));
                 self.focus_composer = open;
             }
             Unsent::Files {
@@ -7255,7 +7270,7 @@ impl App {
             ),
             Refusal::UnsupportedViewOnce => crate::i18n::gettext(
                 self.locale,
-                "Not sent: view-once mode is available for one photo at a time.",
+                "Not sent: view-once mode is available for one photo or video at a time.",
             ),
         };
         self.toast_error(message.into_owned());
@@ -8405,7 +8420,7 @@ impl App {
             self.toast_error(
                 crate::i18n::gettext(
                     self.locale,
-                    "Not sent: view-once mode is available for one photo at a time.",
+                    "Not sent: view-once mode is available for one photo or video at a time.",
                 )
                 .into_owned(),
             );
@@ -10361,11 +10376,16 @@ impl App {
                     #[cfg(not(any(test, feature = "demo")))]
                     let recorder = Recorder::start(self.waker.clone());
                     self.recording = Some(recorder);
+                    self.recording_view_once = false;
                 }
             }
             Action::CancelRecording => {
                 self.recording = None;
+                self.recording_view_once = false;
                 self.refocus_composer(ctx);
+            }
+            Action::SetRecordingViewOnce(view_once) => {
+                self.recording_view_once = view_once && self.recording.is_some();
             }
             Action::SendRecording => {
                 self.send_recording();
@@ -12922,6 +12942,7 @@ impl App {
         }
         if let Some(error) = self.recording.as_ref().and_then(Recorder::failure) {
             self.recording = None;
+            self.recording_view_once = false;
             self.recording_failed(&error);
         }
         // The playback bar, the recording light and the waveform only show
@@ -13446,7 +13467,7 @@ impl App {
                 && self
                     .unsent_voice
                     .as_ref()
-                    .is_some_and(|(unsent, _)| *unsent == chat)
+                    .is_some_and(|(unsent, _, _)| *unsent == chat)
             {
                 if self
                     .reply_to
@@ -13461,13 +13482,14 @@ impl App {
                     );
                     return;
                 }
-                let Some((_, samples)) = self.unsent_voice.take() else {
+                let Some((_, samples, view_once)) = self.unsent_voice.take() else {
                     return;
                 };
                 let quoting = self.reply_to.take();
                 self.backend.send(Command::SendVoice {
                     chat,
                     samples,
+                    view_once,
                     quoting,
                 });
                 self.follow_outgoing();
@@ -13478,8 +13500,11 @@ impl App {
             return;
         };
         match recorder.finish() {
-            Ok(samples) if samples.len() < crate::voice::RATE as usize / 2 => {}
+            Ok(samples) if samples.len() < crate::voice::RATE as usize / 2 => {
+                self.recording_view_once = false;
+            }
             Ok(samples) => {
+                let view_once = std::mem::take(&mut self.recording_view_once);
                 if self
                     .reply_to
                     .as_ref()
@@ -13488,7 +13513,7 @@ impl App {
                     self.send_refused(
                         chat,
                         self.reply_to.clone(),
-                        Unsent::Voice(samples),
+                        Unsent::Voice { samples, view_once },
                         Refusal::QuoteUnavailable,
                     );
                     return;
@@ -13497,11 +13522,15 @@ impl App {
                 self.backend.send(Command::SendVoice {
                     chat,
                     samples,
+                    view_once,
                     quoting,
                 });
                 self.follow_sent_chat();
             }
-            Err(error) => self.recording_failed(&error),
+            Err(error) => {
+                self.recording_view_once = false;
+                self.recording_failed(&error);
+            }
         }
     }
 
@@ -32277,6 +32306,98 @@ mod tests {
     }
 
     #[test]
+    fn one_supported_video_file_can_be_sent_view_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat(chat.into());
+        app.stage(Pending::File("clip.mp4".into()));
+        assert!(app.pending_supports_view_once());
+        let ctx = egui::Context::default();
+        app.apply(Action::SetPendingViewOnce(true), &ctx);
+        assert!(app.pending_view_once);
+
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let account = app.account().id.clone();
+        app.send_pending(account, chat.into(), String::new(), Vec::new());
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
+            Command::SendFiles { paths, documents: false, view_once: true, .. }
+                if paths == [PathBuf::from("clip.mp4")]))
+        );
+        assert!(app.pending.is_empty());
+        assert!(!app.pending_view_once);
+    }
+
+    #[test]
+    fn a_refused_view_once_video_cannot_be_downgraded_when_new_attachments_exist() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat(chat.into());
+        app.stage(Pending::Document("notes.pdf".into()));
+        app.stage(Pending::Document("second.pdf".into()));
+        app.send_refused(
+            chat.into(),
+            None,
+            Unsent::Files {
+                paths: vec!["clip.mp4".into()],
+                documents: false,
+                view_once: true,
+                caption: Some("Caption fixture".into()),
+            },
+            Refusal::Offline,
+        );
+        assert_eq!(app.pending.len(), 3);
+        assert!(app.pending_view_once);
+
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let caption = std::mem::take(&mut app.composer);
+        app.send_pending(app.account().id.clone(), chat.into(), caption, vec![]);
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::SendFiles { .. } | Command::SendImage { .. }
+            ))
+        );
+        assert_eq!(app.pending.len(), 3);
+        assert!(app.pending_view_once);
+        assert_eq!(app.composer, "Caption fixture");
+
+        // Once only the original video remains, it keeps the option.
+        app.apply(Action::RemovePending(0), &egui::Context::default());
+        app.apply(Action::RemovePending(0), &egui::Context::default());
+        let caption = std::mem::take(&mut app.composer);
+        app.send_pending(app.account().id.clone(), chat.into(), caption, vec![]);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::SendFiles {
+                    view_once: true,
+                    ..
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn a_document_mp4_does_not_support_view_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat(chat.into());
+        app.stage(Pending::Document("clip.mp4".into()));
+        assert!(!app.pending_supports_view_once());
+        app.apply(Action::SetPendingViewOnce(true), &egui::Context::default());
+        assert!(!app.pending_view_once);
+    }
+
+    #[test]
     fn a_refused_view_once_photo_returns_to_its_chat_with_caption_and_quote() {
         for away in [false, true] {
             let directory = tempfile::tempdir().unwrap();
@@ -32396,6 +32517,18 @@ mod tests {
             let path = PathBuf::from(format!("attachment.{extension}"));
             assert!(
                 !Pending::is_view_once_photo_file(&path),
+                "{extension} should not be eligible"
+            );
+        }
+    }
+
+    #[test]
+    fn view_once_video_file_types_are_mp4_only() {
+        assert!(Pending::is_view_once_video_file(&PathBuf::from("clip.mp4")));
+        for extension in ["mov", "webm", "mkv", "avi", "gif", "mp3", "ogg", "pdf"] {
+            let path = PathBuf::from(format!("clip.{extension}"));
+            assert!(
+                !Pending::is_view_once_video_file(&path),
                 "{extension} should not be eligible"
             );
         }
@@ -33158,12 +33291,18 @@ mod tests {
             .send(refused(
                 chat,
                 Some("original"),
-                Unsent::Voice(clip.clone()),
+                Unsent::Voice {
+                    samples: clip.clone(),
+                    view_once: false,
+                },
                 Refusal::QuoteUnavailable,
             ))
             .unwrap();
         app.handle_events();
-        assert_eq!(app.unsent_voice, Some((chat.to_owned(), clip.clone())));
+        assert_eq!(
+            app.unsent_voice,
+            Some((chat.to_owned(), clip.clone(), false))
+        );
         assert_eq!(app.reply_to.as_deref(), Some("original"));
         assert!(app.composer.is_empty(), "the composer stays empty");
         // Another chat's Send neither sends nor drops the clip.
@@ -33178,7 +33317,12 @@ mod tests {
         app.apply(Action::SendRecording, &ctx);
         assert!(matches!(
             commands.try_recv(),
-            Ok(Command::SendVoice { chat: sent, samples, quoting: None })
+            Ok(Command::SendVoice {
+                chat: sent,
+                samples,
+                view_once: false,
+                quoting: None
+            })
                 if sent == chat && samples == clip
         ));
         assert!(app.unsent_voice.is_none());
@@ -33188,7 +33332,10 @@ mod tests {
             .send(refused(
                 chat,
                 Some("original"),
-                Unsent::Voice(clip.clone()),
+                Unsent::Voice {
+                    samples: clip.clone(),
+                    view_once: false,
+                },
                 Refusal::Offline,
             ))
             .unwrap();
@@ -33206,13 +33353,111 @@ mod tests {
         ));
         // Discarding drops it for good.
         events
-            .send(refused(chat, None, Unsent::Voice(clip), Refusal::Offline))
+            .send(refused(
+                chat,
+                None,
+                Unsent::Voice {
+                    samples: clip.clone(),
+                    view_once: false,
+                },
+                Refusal::Offline,
+            ))
             .unwrap();
         app.handle_events();
         app.apply(Action::DiscardUnsentVoice, &ctx);
         assert!(app.unsent_voice.is_none());
         app.apply(Action::SendRecording, &ctx);
         assert!(commands.try_recv().is_err());
+        // A refused view-once recording keeps its choice and sends it again
+        // as view-once.
+        app.reply_to = None;
+        events
+            .send(refused(
+                chat,
+                None,
+                Unsent::Voice {
+                    samples: clip.clone(),
+                    view_once: true,
+                },
+                Refusal::Offline,
+            ))
+            .unwrap();
+        app.handle_events();
+        assert_eq!(
+            app.unsent_voice,
+            Some((chat.to_owned(), clip.clone(), true))
+        );
+        app.apply(Action::SendRecording, &ctx);
+        assert!(matches!(commands.try_recv(),
+            Ok(Command::SendVoice { chat: sent, samples, view_once: true, quoting: None })
+                if sent == chat && samples == clip));
+        assert!(app.unsent_voice.is_none());
+    }
+
+    #[test]
+    fn a_recording_can_be_sent_view_once_for_that_recording_only() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "fixture@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Fixture".into()));
+        app.open_chat = Some(chat.into());
+        let clip = vec![0.25; crate::voice::RATE as usize * 2];
+
+        // The choice needs a recording in progress.
+        app.apply(Action::SetRecordingViewOnce(true), &ctx);
+        assert!(!app.recording_view_once);
+
+        app.recording = Some(Recorder::recorded_fixture(clip.clone()));
+        app.apply(Action::SetRecordingViewOnce(true), &ctx);
+        assert!(app.recording_view_once);
+        app.apply(Action::SendRecording, &ctx);
+        assert!(matches!(commands.try_recv(),
+            Ok(Command::SendVoice { chat: sent, samples, view_once: true, quoting: None })
+                if sent == chat && samples == clip));
+        assert!(
+            !app.recording_view_once,
+            "the choice is consumed by the send"
+        );
+
+        // The next recording starts off again.
+        app.recording = Some(Recorder::recorded_fixture(clip.clone()));
+        app.apply(Action::SendRecording, &ctx);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SendVoice {
+                view_once: false,
+                ..
+            })
+        ));
+
+        // Cancelling a recording drops its choice with it.
+        app.recording = Some(Recorder::rehearsal());
+        app.apply(Action::SetRecordingViewOnce(true), &ctx);
+        assert!(app.recording_view_once);
+        app.apply(Action::CancelRecording, &ctx);
+        assert!(app.recording.is_none());
+        assert!(!app.recording_view_once);
+
+        // A reply that cannot be quoted keeps the choice with the retained
+        // clip instead of losing it.
+        app.recording = Some(Recorder::recorded_fixture(clip.clone()));
+        app.apply(Action::SetRecordingViewOnce(true), &ctx);
+        app.reply_to = Some(crate::model::ReplyTarget {
+            id: "gone".into(),
+            chat: Some("missing-source".into()),
+        });
+        app.apply(Action::SendRecording, &ctx);
+        assert!(commands.try_recv().is_err(), "nothing went out unquoted");
+        assert!(!app.recording_view_once);
+        assert_eq!(
+            app.unsent_voice,
+            Some((chat.to_owned(), clip.clone(), true))
+        );
+        app.apply(Action::DiscardUnsentVoice, &ctx);
+        assert!(app.unsent_voice.is_none());
     }
 
     #[test]
@@ -33349,9 +33594,12 @@ mod tests {
             let target = app.reply_to.clone().unwrap();
             let unsent = if voice {
                 let samples = vec![0.0; 10];
-                app.unsent_voice = Some((recipient.into(), samples.clone()));
+                app.unsent_voice = Some((recipient.into(), samples.clone(), false));
                 app.apply(Action::SendRecording, &ctx);
-                Unsent::Voice(samples)
+                Unsent::Voice {
+                    samples,
+                    view_once: false,
+                }
             } else {
                 app.apply(
                     Action::SendText {
@@ -33659,7 +33907,7 @@ mod tests {
                         height: 2,
                     }),
                     4 => {
-                        app.unsent_voice = Some((recipient.into(), vec![0.0; 10]));
+                        app.unsent_voice = Some((recipient.into(), vec![0.0; 10], false));
                         Action::SendRecording
                     }
                     5 => {
