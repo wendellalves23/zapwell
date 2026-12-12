@@ -87,6 +87,22 @@ impl Locale {
         }
     }
 
+    /// The spoken language code a transcription engine should be told to
+    /// expect, when the interface language hints one.
+    ///
+    /// Portuguese only for now: both Portuguese locales name Whisper's `pt`,
+    /// so a Brazilian or European reader's voice notes are transcribed as
+    /// Portuguese instead of leaving the engine to detect the language from
+    /// however the clip opens. Every other locale returns `None` and the
+    /// engine detects the language itself. This is derived from the interface
+    /// language, never a separate setting.
+    pub fn transcription_language(self) -> Option<&'static str> {
+        match self {
+            Self::PortugueseBrazil | Self::PortuguesePortugal => Some("pt"),
+            _ => None,
+        }
+    }
+
     /// Maps a system language tag (BCP 47 or POSIX) to a supported locale by
     /// its language subtag. Portuguese and Chinese are the exceptions. For
     /// Portuguese the region decides: Brazil gets Brazilian Portuguese, and
@@ -273,6 +289,35 @@ mod tests {
                 ngettext(Locale::Polish, "{} chat", "{} chats", count),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn only_the_portuguese_locales_hint_a_transcription_language() {
+        assert_eq!(
+            Locale::PortugueseBrazil.transcription_language(),
+            Some("pt")
+        );
+        assert_eq!(
+            Locale::PortuguesePortugal.transcription_language(),
+            Some("pt")
+        );
+        for locale in [
+            Locale::English,
+            Locale::German,
+            Locale::Spanish,
+            Locale::Italian,
+            Locale::French,
+            Locale::Russian,
+            Locale::ChineseSimplified,
+            Locale::ChineseTraditional,
+            Locale::Turkish,
+            Locale::Indonesian,
+            Locale::Javanese,
+            Locale::Dutch,
+            Locale::Polish,
+        ] {
+            assert_eq!(locale.transcription_language(), None, "{locale:?}");
         }
     }
 

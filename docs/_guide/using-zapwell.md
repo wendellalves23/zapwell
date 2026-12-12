@@ -646,7 +646,12 @@ included engine transcribes on this computer, offline; it needs no key and
 sends the audio nowhere. With **Automático**, ZapWell may try a configured
 Whisper endpoint or a multimodal model before the included engine; choose
 **Neste computador** to keep the audio local. The first local transcription
-loads a base model of about 57 MB, which every install carries.
+loads a base model of about 57 MB, which every install carries. When the
+interface language is Portuguese, transcription asks the engine for Portuguese
+instead of detecting the language from the opening of the clip. If a transcript
+would miss a stretch of speech, it fails and offers a retry instead of showing
+or keeping the incomplete text, and transcripts saved by earlier versions are
+made again once.
 
 ## AI assistant
 

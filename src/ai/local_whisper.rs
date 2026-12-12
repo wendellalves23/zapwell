@@ -37,6 +37,18 @@ pub const SOURCE_LOCAL_ENGINE: &str = "local-engine";
 pub const CANCELLED: &str = "a transcrição foi cancelada";
 /// How often a waiting request checks whether it was cancelled.
 const WAIT_STEP: Duration = Duration::from_millis(50);
+/// A stretch of the clip with no segment in it longer than this, while its
+/// samples still carry speech-like energy, is treated as speech the engine
+/// dropped without a word rather than as a pause. Three seconds is a first
+/// guess and needs calibration on real voice notes: long enough that an
+/// ordinary breath or pause between sentences never trips it, short enough
+/// that a swallowed sentence is reported instead of silently missing.
+const SUSPICIOUS_GAP: Duration = Duration::from_secs(3);
+/// The root-mean-square energy of a gap at or above which the gap reads as
+/// speech rather than silence or room tone. Like [`SUSPICIOUS_GAP`] this
+/// needs calibration on real voice notes; it only has to separate a quiet
+/// pause from a voice someone kept speaking through.
+const SPEECH_LIKE_RMS: f32 = 0.02;
 
 /// Why a file that looked like the model cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,9 +203,48 @@ fn status_of(paths: &[PathBuf]) -> WhisperModel {
     }
 }
 
+/// The decoding choices one transcription is made with, kept apart from
+/// whisper.cpp so a test can check them without loading a model.
+#[derive(Clone, Debug, PartialEq)]
+struct ParamsSpec {
+    /// The language to transcribe in, or `None` to let the engine detect it.
+    language: Option<String>,
+    /// The starting temperature: greedy first, as before.
+    temperature: f32,
+    /// How far the temperature climbs when a decode looks doubtful. This is
+    /// whisper.cpp's own default and it is what switches its fallback ladder
+    /// on: at `0.0` a doubtful window is simply dropped, and `best_of` never
+    /// gets a second decoder to look at.
+    temperature_inc: f32,
+    /// How many candidates the greedy decoder keeps at each step.
+    best_of: i32,
+}
+
+/// The spec for one transcription in `language` (`None` detects it).
+fn params_spec(language: Option<&str>) -> ParamsSpec {
+    ParamsSpec {
+        language: language
+            .map(str::trim)
+            .filter(|language| !language.is_empty())
+            .map(str::to_owned),
+        temperature: 0.0,
+        temperature_inc: 0.2,
+        best_of: 5,
+    }
+}
+
 /// Transcribes one audio file at 16 kHz. Blocking: call it from
 /// `spawn_blocking`, never from the interface thread or an async worker.
-pub fn transcribe(model: &Path, audio: &Path, cancel: &Cancel) -> Result<String, AiError> {
+///
+/// `language` names the spoken language when the reader's interface hints
+/// one; `None` lets the engine detect it, which it does once, from the
+/// opening of the clip, and then keeps for the whole file.
+pub fn transcribe(
+    model: &Path,
+    audio: &Path,
+    language: Option<&str>,
+    cancel: &Cancel,
+) -> Result<String, AiError> {
     silence_engine_logs();
     let samples = crate::audio::decode_file(audio).map_err(|error| {
         log::debug!("the included engine could not decode the audio: {error}");
@@ -216,14 +267,17 @@ pub fn transcribe(model: &Path, audio: &Path, cancel: &Cancel) -> Result<String,
     let mut state = context.create_state().map_err(|_| {
         AiError::AudioUnavailable("o modelo de transcrição incluído não pôde ser carregado".into())
     })?;
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
-    params.set_language(None);
+    let spec = params_spec(language);
+    let mut params = FullParams::new(SamplingStrategy::Greedy {
+        best_of: spec.best_of,
+    });
+    params.set_language(spec.language.as_deref());
     params.set_translate(false);
     params.set_no_context(true);
     params.set_suppress_blank(true);
     params.set_suppress_nst(true);
-    params.set_temperature(0.0);
-    params.set_temperature_inc(0.0);
+    params.set_temperature(spec.temperature);
+    params.set_temperature_inc(spec.temperature_inc);
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
@@ -258,20 +312,102 @@ pub fn transcribe(model: &Path, audio: &Path, cancel: &Cancel) -> Result<String,
             "o motor de transcrição incluído falhou".into(),
         ));
     }
-    let text = state
-        .as_iter()
-        .map(|segment| segment.to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
+    // The spans are kept beside the words: whisper.cpp drops a window it
+    // takes for non-speech without a trace, and joining the text alone would
+    // make the hole look like a finished transcript.
+    let mut parts = Vec::new();
+    let mut spans = Vec::new();
+    for segment in state.as_iter() {
+        parts.push(segment.to_string());
+        spans.push((
+            centiseconds(segment.start_timestamp()),
+            centiseconds(segment.end_timestamp()),
+        ));
+    }
+    let text = parts.join(" ");
     log::debug!(
         "included engine: {} samples in {} ms",
         samples.len(),
         started.elapsed().as_millis()
     );
-    if only_annotations(&text) {
-        return Ok(String::new());
+    let text = checked_transcript(&text)?;
+    let duration = Duration::from_millis(samples.len() as u64 * 1_000 / 16_000);
+    if suspicious_gap(&spans, duration, |start, end| gap_rms(&samples, start, end)) {
+        return Err(AiError::AudioFailed(
+            "um trecho com fala ficou sem transcrição".into(),
+        ));
     }
     Ok(text)
+}
+
+/// A whisper.cpp segment timestamp, in centiseconds, as a duration.
+fn centiseconds(value: i64) -> Duration {
+    Duration::from_millis(u64::try_from(value).unwrap_or(0).saturating_mul(10))
+}
+
+/// The engine's answer as a transcript, or the failure every strategy must
+/// fall through on.
+///
+/// An empty answer and one holding only non-speech markers such as
+/// `[BLANK_AUDIO]` are errors, not empty successes: in `Auto` and local mode
+/// the next engine gets its turn, and in a direct request the bubble shows
+/// the failure and its retry instead of an empty transcript.
+fn checked_transcript(text: &str) -> Result<String, AiError> {
+    if text.trim().is_empty() || only_annotations(text) {
+        return Err(AiError::AudioFailed(
+            "nenhuma fala foi reconhecida no áudio".into(),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// Whether some stretch of the clip holds speech the engine never turned
+/// into a segment: a gap before the first segment, between segments, or
+/// after the last one, longer than [`SUSPICIOUS_GAP`] and carrying
+/// speech-like energy according to `gap_rms`.
+///
+/// A long genuine pause, or silence at either end of the clip, is not
+/// flagged, because its energy stays low. With no segments at all there is
+/// nothing to compare against, and the caller reports the missing speech
+/// itself instead.
+fn suspicious_gap(
+    spans: &[(Duration, Duration)],
+    duration: Duration,
+    gap_rms: impl Fn(Duration, Duration) -> f32,
+) -> bool {
+    let Some(first) = spans.first() else {
+        return false;
+    };
+    let is_suspicious = |start: Duration, end: Duration| {
+        end > start && end - start > SUSPICIOUS_GAP && gap_rms(start, end) >= SPEECH_LIKE_RMS
+    };
+    if is_suspicious(Duration::ZERO, first.0) {
+        return true;
+    }
+    for pair in spans.windows(2) {
+        if is_suspicious(pair[0].1, pair[1].0) {
+            return true;
+        }
+    }
+    let last_end = spans[spans.len() - 1].1;
+    last_end < duration && is_suspicious(last_end, duration)
+}
+
+/// The root-mean-square energy of `samples` (16 kHz, as the engine heard
+/// them) between two instants.
+fn gap_rms(samples: &[f32], start: Duration, end: Duration) -> f32 {
+    let index = |instant: Duration| (instant.as_secs_f64() * 16_000.0).floor() as usize;
+    let from = index(start).min(samples.len());
+    let to = index(end).min(samples.len());
+    if to <= from {
+        return 0.0;
+    }
+    let mean_square: f64 = samples[from..to]
+        .iter()
+        .map(|sample| f64::from(*sample) * f64::from(*sample))
+        .sum::<f64>()
+        / (to - from) as f64;
+    mean_square.sqrt() as f32
 }
 
 /// Silences whisper.cpp's own log, which prints decoded token text to stderr
@@ -367,6 +503,104 @@ mod tests {
     }
 
     #[test]
+    fn the_spec_carries_the_language_and_the_fallback_ladder() {
+        let hinted = params_spec(Some("pt"));
+        assert_eq!(hinted.language.as_deref(), Some("pt"));
+        assert_eq!(hinted.temperature, 0.0);
+        assert_eq!(
+            hinted.temperature_inc, 0.2,
+            "whisper.cpp's default increment keeps its fallback ladder alive"
+        );
+        assert_eq!(hinted.best_of, 5);
+
+        let detected = params_spec(None);
+        assert_eq!(detected.language, None, "no hint means the engine detects");
+        assert_eq!(detected.temperature_inc, 0.2);
+
+        assert_eq!(
+            params_spec(Some("  ")).language,
+            None,
+            "a blank hint detects like no hint"
+        );
+    }
+
+    #[test]
+    fn an_annotation_only_answer_is_an_error_not_an_empty_success() {
+        for answer in ["", "   ", "[BLANK_AUDIO]", " [Música] ", "(silence)"] {
+            let error = checked_transcript(answer).unwrap_err();
+            assert!(
+                matches!(error, AiError::AudioFailed(_)),
+                "{answer:?} must fail so the next engine is tried: {error}"
+            );
+        }
+        assert_eq!(checked_transcript("olá").unwrap(), "olá");
+        assert_eq!(
+            checked_transcript("[Música] e boa noite").unwrap(),
+            "[Música] e boa noite",
+            "an annotation beside speech is speech"
+        );
+    }
+
+    /// Builds spans and energies in whole seconds and asks [`suspicious_gap`].
+    fn gap_flagged(segments: &[(u64, u64)], duration: u64, energies: &[((u64, u64), f32)]) -> bool {
+        let spans: Vec<(Duration, Duration)> = segments
+            .iter()
+            .map(|(start, end)| (Duration::from_secs(*start), Duration::from_secs(*end)))
+            .collect();
+        suspicious_gap(&spans, Duration::from_secs(duration), |start, end| {
+            let gap = (start.as_secs(), end.as_secs());
+            energies
+                .iter()
+                .find(|(range, _)| *range == gap)
+                .map(|(_, energy)| *energy)
+                .unwrap_or(0.0)
+        })
+    }
+
+    #[test]
+    fn a_long_gap_full_of_speech_is_flagged_wherever_it_sits() {
+        // Seven seconds of speech energy between two segments.
+        assert!(gap_flagged(&[(0, 2), (9, 11)], 11, &[((2, 9), 0.1)]));
+        // The same stretch trailing the last segment.
+        assert!(gap_flagged(&[(0, 2)], 9, &[((2, 9), 0.1)]));
+        // And leading into the first one.
+        assert!(gap_flagged(&[(7, 9)], 9, &[((0, 7), 0.1)]));
+    }
+
+    #[test]
+    fn a_pause_or_silence_is_not_flagged_as_dropped_speech() {
+        // One second is a pause, however energetic.
+        assert!(!gap_flagged(&[(0, 2), (3, 5)], 5, &[((2, 3), 0.1)]));
+        // Five seconds of near-silence between segments is a quiet stretch.
+        assert!(!gap_flagged(&[(0, 2), (7, 9)], 9, &[((2, 7), 0.001)]));
+        // A clip that opens with silence before the first word.
+        assert!(!gap_flagged(&[(5, 7)], 7, &[((0, 5), 0.001)]));
+        // Trailing silence after the last word.
+        assert!(!gap_flagged(&[(0, 2)], 8, &[((2, 8), 0.001)]));
+        // No segments at all: the missing speech is reported by the caller.
+        assert!(!gap_flagged(&[], 10, &[((0, 10), 0.1)]));
+        // Segments that meet never leave a gap to flag.
+        assert!(!gap_flagged(&[(0, 2), (2, 4)], 4, &[((2, 2), 0.1)]));
+    }
+
+    #[test]
+    fn gap_energy_is_the_rms_of_the_gap_samples() {
+        let silence = vec![0.0f32; 16_000 * 4];
+        assert_eq!(
+            gap_rms(&silence, Duration::ZERO, Duration::from_secs(4)),
+            0.0
+        );
+        let voice = vec![0.5f32; 16_000 * 4];
+        let energy = gap_rms(&voice, Duration::from_secs(1), Duration::from_secs(3));
+        assert!((energy - 0.5).abs() < 0.001, "{energy}");
+        assert_eq!(
+            gap_rms(&voice, Duration::from_secs(9), Duration::from_secs(12)),
+            0.0,
+            "past the end of the clip there is no energy to read"
+        );
+    }
+
+    #[test]
     fn a_cancel_flag_is_shared_by_its_clones() {
         let cancel = Cancel::default();
         let clone = cancel.clone();
@@ -430,8 +664,13 @@ mod tests {
         let Some(audio) = std::env::var_os("ZAPWELL_WHISPER_TEST_AUDIO") else {
             return;
         };
-        let text = transcribe(Path::new(&model), Path::new(&audio), &Cancel::default())
-            .expect("the model and the clip transcribe");
+        let text = transcribe(
+            Path::new(&model),
+            Path::new(&audio),
+            Some("pt"),
+            &Cancel::default(),
+        )
+        .expect("the model and the clip transcribe");
         let _ = text;
     }
 }

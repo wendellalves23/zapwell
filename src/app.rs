@@ -13995,6 +13995,7 @@ impl App {
             whisper_model: clean(&self.settings.ai.audio_whisper_model),
             whisper_cli_model: clean(&self.settings.ai.audio_whisper_cli_model),
             local_engine: self.whisper_model.ready().map(|path| path.to_path_buf()),
+            language: self.locale.transcription_language().map(str::to_owned),
             provider,
             base_url,
             api_key,
@@ -19299,6 +19300,23 @@ mod tests {
             config.timeout_secs, 180,
             "a short chat timeout never cuts a transcription off"
         );
+        assert_eq!(
+            config.language, None,
+            "the default English interface hints no spoken language"
+        );
+        app.locale = crate::i18n::Locale::PortugueseBrazil;
+        let config = app.ai_audio_config().expect("audio is on");
+        assert_eq!(
+            config.language.as_deref(),
+            Some("pt"),
+            "a Brazilian Portuguese interface tells the engines Portuguese"
+        );
+        app.locale = crate::i18n::Locale::PortuguesePortugal;
+        let config = app.ai_audio_config().expect("audio is on");
+        assert_eq!(config.language.as_deref(), Some("pt"));
+        app.locale = crate::i18n::Locale::German;
+        let config = app.ai_audio_config().expect("audio is on");
+        assert_eq!(config.language, None);
 
         app.settings.ai.audio_transcription_mode =
             crate::settings::AudioTranscriptionMode::Disabled;

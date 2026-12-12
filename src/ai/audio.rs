@@ -39,8 +39,10 @@ pub const MAX_CACHE_BYTES: u64 = 256 * 1024;
 /// The most transcript characters kept in a cache entry.
 pub const MAX_TRANSCRIPT_CHARS: usize = 16_000;
 
-/// The cache format this build writes and reads.
-pub const CACHE_VERSION: u32 = 1;
+/// The cache format this build writes and reads. Version 2 discards the
+/// version 1 entries: they were written by engines that could drop a stretch
+/// of speech without a trace and still cache the rest as a transcript.
+pub const CACHE_VERSION: u32 = 2;
 
 /// The cache source of a transcript the persona panel made.
 pub const SOURCE_MCP: &str = "mcp";
@@ -93,6 +95,11 @@ pub struct AudioTranscriptionConfig {
     pub whisper_cli_model: Option<String>,
     /// The model of the engine this install carries, when it has one.
     pub local_engine: Option<PathBuf>,
+    /// The spoken language the interface hints, when it hints one
+    /// (`Locale::transcription_language`); `None` lets each engine detect
+    /// the language itself. Derived from the interface language, never a
+    /// setting of its own.
+    pub language: Option<String>,
     /// The chat model the multimodal mode gives the audio to.
     pub provider: DirectProviderKind,
     /// That provider's address, when one was chosen.
@@ -532,10 +539,13 @@ async fn transcribe_local_engine(
         AiError::AudioUnavailable("o motor de transcrição incluído não está disponível".into())
     })?;
     let path = path.to_owned();
+    let language = config.language.clone();
     let cancel = cancel.clone();
-    tokio::task::spawn_blocking(move || local_whisper::transcribe(&model, &path, &cancel))
-        .await
-        .map_err(|_| AiError::AudioFailed("a transcrição local foi interrompida".into()))?
+    tokio::task::spawn_blocking(move || {
+        local_whisper::transcribe(&model, &path, language.as_deref(), &cancel)
+    })
+    .await
+    .map_err(|_| AiError::AudioFailed("a transcrição local foi interrompida".into()))?
 }
 
 /// Posts the audio to an OpenAI-compatible `/audio/transcriptions` endpoint.
@@ -555,6 +565,9 @@ async fn transcribe_whisper_api(
     let bytes = read_audio_bytes(&upload.path).await?;
     let mut form = MultipartForm::new();
     form.field("model", &model);
+    if let Some(language) = configured_language(config) {
+        form.field("language", language);
+    }
     form.file("file", upload.filename, upload.mime, &bytes);
     let (content_type, body) = form.finish();
     let client = audio_http_client(config, &url)?;
@@ -573,6 +586,16 @@ async fn transcribe_whisper_api(
         return Err(endpoint_error(status, &body));
     }
     parse_whisper_text(&body)
+}
+
+/// The configured spoken-language hint, with surrounding space removed, or
+/// `None` when it is empty: the engines then detect the language themselves.
+fn configured_language(config: &AudioTranscriptionConfig) -> Option<&str> {
+    config
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|language| !language.is_empty())
 }
 
 /// Where the endpoint lives and which model it is asked for.
@@ -892,14 +915,7 @@ async fn transcribe_local_cli(
     }
     let model = local_cli_model(config.whisper_cli_model.as_deref())?;
     if is_whisper_cpp(&whisper) {
-        let mut args = Vec::new();
-        if let Some(model) = &model {
-            args.push("-m".to_owned());
-            args.push(model.clone());
-        }
-        args.push("-f".to_owned());
-        args.push(wav.to_string_lossy().into_owned());
-        args.extend(["-l", "auto", "-nt"].into_iter().map(str::to_owned));
+        let args = whisper_cpp_args(model, &wav, configured_language(config));
         let output =
             detect::run_cli_with_timeout(&whisper, &args, transcription_timeout(config)).await?;
         if output.status_code != Some(0) {
@@ -908,15 +924,7 @@ async fn transcribe_local_cli(
         return Ok(output.stdout.trim().to_owned());
     }
     let model = model.unwrap_or_else(|| "base".to_owned());
-    let args = [
-        wav.to_string_lossy().into_owned(),
-        "--model".to_owned(),
-        model,
-        "--output_format".to_owned(),
-        "txt".to_owned(),
-        "--output_dir".to_owned(),
-        dir.path().to_string_lossy().into_owned(),
-    ];
+    let args = python_whisper_args(model, &wav, dir.path(), configured_language(config));
     let output =
         detect::run_cli_with_timeout(&whisper, &args, transcription_timeout(config)).await?;
     if output.status_code != Some(0) {
@@ -941,6 +949,55 @@ fn is_whisper_cpp(path: &Path) -> bool {
         .to_ascii_lowercase();
     let name = name.strip_suffix(".exe").unwrap_or(&name);
     matches!(name, "whisper-cli" | "whisper-cpp")
+}
+
+/// The `whisper-cli` arguments for one WAV file. A language hint replaces
+/// `-l auto`; with no hint the tool detects the language as it always did.
+fn whisper_cpp_args(model: Option<String>, wav: &Path, language: Option<&str>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(model) = model {
+        args.push("-m".to_owned());
+        args.push(model);
+    }
+    args.push("-f".to_owned());
+    args.push(wav.to_string_lossy().into_owned());
+    args.push("-l".to_owned());
+    args.push(
+        language
+            .map(str::trim)
+            .filter(|language| !language.is_empty())
+            .unwrap_or("auto")
+            .to_owned(),
+    );
+    args.push("-nt".to_owned());
+    args
+}
+
+/// The Python `whisper` arguments for one WAV file. A language hint adds
+/// `--language`; with no hint the tool detects the language itself.
+fn python_whisper_args(
+    model: String,
+    wav: &Path,
+    out_dir: &Path,
+    language: Option<&str>,
+) -> Vec<String> {
+    let mut args = vec![
+        wav.to_string_lossy().into_owned(),
+        "--model".to_owned(),
+        model,
+        "--output_format".to_owned(),
+        "txt".to_owned(),
+        "--output_dir".to_owned(),
+        out_dir.to_string_lossy().into_owned(),
+    ];
+    if let Some(language) = language
+        .map(str::trim)
+        .filter(|language| !language.is_empty())
+    {
+        args.push("--language".to_owned());
+        args.push(language.to_owned());
+    }
+    args
 }
 
 /// Rejects a local model that a command line would read as an option.
@@ -1532,6 +1589,7 @@ mod tests {
             whisper_model: Some("whisper-1".into()),
             whisper_cli_model: None,
             local_engine: None,
+            language: None,
             provider: DirectProviderKind::OpenAi,
             base_url: None,
             api_key: None,
@@ -1724,6 +1782,38 @@ mod tests {
     }
 
     #[test]
+    fn a_version_1_cache_entry_is_not_trusted_after_the_bump() {
+        assert_eq!(CACHE_VERSION, 2);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("ai_transcripts");
+        let sha = sample_sha();
+        let mut old = entry("texto do motor antigo", &sha, SOURCE_LOCAL_ENGINE);
+        old.version = 1;
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(
+            cache_key_path(&cache, "chat", "msg"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            load_cached_transcript(&cache, "chat", "msg").is_none(),
+            "a transcript written before the version bump is left behind"
+        );
+
+        // The entry this build writes round-trips at the new version.
+        save_cached_transcript(
+            &cache,
+            "chat",
+            "msg",
+            &entry("texto novo", &sha, SOURCE_LOCAL_ENGINE),
+        )
+        .unwrap();
+        let loaded = load_cached_transcript(&cache, "chat", "msg").unwrap();
+        assert_eq!(loaded.version, 2);
+        assert_eq!(loaded.text, "texto novo");
+    }
+
+    #[test]
     fn a_panel_entry_may_leave_the_audio_hash_out() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("ai_transcripts");
@@ -1867,6 +1957,25 @@ mod tests {
         assert!(!is_whisper_cpp(Path::new("/usr/bin/whisper")));
         #[cfg(windows)]
         assert!(is_whisper_cpp(Path::new(r"C:\tools\whisper-cli.exe")));
+    }
+
+    #[test]
+    fn the_cli_tools_get_the_language_hint_in_their_own_shape() {
+        let wav = Path::new("/tmp/voz.wav");
+        let out = Path::new("/tmp/saida");
+
+        let hinted = whisper_cpp_args(Some("base".into()), wav, Some("pt"));
+        assert!(hinted.windows(2).any(|pair| pair == ["-l", "pt"]));
+        assert!(!hinted.iter().any(|arg| arg == "auto"));
+
+        let detected = whisper_cpp_args(None, wav, None);
+        assert!(detected.windows(2).any(|pair| pair == ["-l", "auto"]));
+
+        let hinted = python_whisper_args("base".into(), wav, out, Some("pt"));
+        assert!(hinted.windows(2).any(|pair| pair == ["--language", "pt"]));
+
+        let detected = python_whisper_args("base".into(), wav, out, None);
+        assert!(!detected.iter().any(|arg| arg == "--language"));
     }
 
     #[tokio::test]
@@ -2280,6 +2389,43 @@ mod tests {
         assert!(request.header("authorization").is_none());
     }
 
+    #[tokio::test]
+    async fn the_endpoint_gets_the_language_only_when_one_is_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = audio_file(dir.path(), b"audio-de-teste");
+        for language in [Some("pt"), None] {
+            let (base, requests, server) = mock_whisper(br#"{"text":"sem chave"}"#);
+            let mut config = config(
+                AudioTranscriptionMode::WhisperApi,
+                Some(format!("{base}/v1")),
+            );
+            config.language = language.map(str::to_owned);
+            assert_eq!(
+                transcribe_whisper_api(&config, &path).await.unwrap(),
+                "sem chave"
+            );
+            let request = requests.recv().unwrap();
+            server.join().unwrap();
+            if language.is_some() {
+                assert!(
+                    request.body.contains("name=\"language\""),
+                    "the hinted language is sent: {}",
+                    request.body
+                );
+                assert!(
+                    request.body.contains("\r\npt\r\n"),
+                    "and it names Portuguese: {}",
+                    request.body
+                );
+            } else {
+                assert!(
+                    !request.body.contains("name=\"language\""),
+                    "with no hint the endpoint detects the language itself"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_custom_provider_lends_its_address_and_key_to_the_endpoint() {
         let mut config = config(AudioTranscriptionMode::WhisperApi, None);
@@ -2459,6 +2605,56 @@ mod tests {
                 text: "uma transcrição local".into(),
                 source: SOURCE_LOCAL_CLI.into(),
             }
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_local_whisper_tool_is_told_the_language_only_when_hinted() {
+        let _path_lock = PATH_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        unix_script(
+            &bin,
+            "ffmpeg",
+            "out=\"\"\nfor arg in \"$@\"; do out=\"$arg\"; done\nprintf 'RIFF' > \"$out\"\n",
+        );
+        let argv_file = dir.path().join("whisper-argv.txt");
+        unix_script(
+            &bin,
+            "whisper-cli",
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\nprintf '  uma transcrição local  '\n",
+                argv_file.display()
+            ),
+        );
+        let _path = PathGuard::prepend(&bin);
+        let path = audio_file(dir.path(), b"audio-de-teste");
+
+        let mut config = config(AudioTranscriptionMode::LocalCli, None);
+        config.cache_dir = dir.path().join("ai_transcripts");
+        config.language = Some("pt".into());
+        transcribe_direct_file(&config, "chat", "msg", &path, true)
+            .await
+            .unwrap();
+        let hinted = std::fs::read_to_string(&argv_file).unwrap();
+        let hinted: Vec<&str> = hinted.lines().collect();
+        assert!(
+            hinted.windows(2).any(|pair| pair == ["-l", "pt"]),
+            "-l pt replaces detection: {hinted:?}"
+        );
+        assert!(!hinted.contains(&"auto"), "{hinted:?}");
+
+        config.language = None;
+        transcribe_direct_file(&config, "chat", "msg", &path, true)
+            .await
+            .unwrap();
+        let detected = std::fs::read_to_string(&argv_file).unwrap();
+        let detected: Vec<&str> = detected.lines().collect();
+        assert!(
+            detected.windows(2).any(|pair| pair == ["-l", "auto"]),
+            "with no hint the tool still detects: {detected:?}"
         );
     }
 
