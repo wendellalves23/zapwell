@@ -15,7 +15,7 @@ use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
 use crate::model::{
     AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, LabelSyncState, Message,
-    PollDraft, StickerPack,
+    PollDraft, Status, StickerPack,
 };
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::{AccountSettings, ChatAutoReplyRule};
@@ -162,6 +162,13 @@ pub struct Account {
     /// them instead of the chats.
     pub starred: Vec<crate::archive::Starred>,
     pub show_starred: bool,
+    /// Received status updates still within their 24 hours, as the worker
+    /// last published them.
+    pub statuses: Vec<Status>,
+    /// How far each status's photo or video download has got, by sender and id.
+    pub status_media_progress: HashMap<(String, String), u8>,
+    /// Shows the status updates in the list column instead of the chats.
+    pub show_status: bool,
     /// Ids of the starred messages of each chat, for the mark in the
     /// conversation. Filled when a chat opens and on every confirmed star.
     pub stars: HashMap<ChatId, HashSet<String>>,
@@ -305,6 +312,9 @@ impl Account {
             label_sync: LabelSyncState::Unknown,
             starred: Vec::new(),
             show_starred: false,
+            statuses: Vec::new(),
+            status_media_progress: HashMap::new(),
+            show_status: false,
             stars: HashMap::new(),
             pins: HashMap::new(),
             chat_pins: HashMap::new(),

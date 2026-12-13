@@ -58,6 +58,7 @@ pub mod search_query;
 pub mod settings;
 pub mod single_instance;
 pub mod spell;
+pub mod status;
 pub mod sticker_meta;
 pub mod sticker_search;
 pub mod target;

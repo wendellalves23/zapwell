@@ -941,6 +941,8 @@ pub struct App {
     pauses_media: bool,
     /// Image currently shown in the native preview.
     pub image_preview: Option<PreviewState>,
+    /// The received status the viewer is showing, when it is open.
+    pub status_view: Option<crate::status::StatusView>,
     /// The motion photo whose clip plays over it: its chat and message.
     pub motion_playing: Option<(ChatId, String)>,
     /// Sticker currently shown large.
@@ -2429,6 +2431,7 @@ impl App {
             media_hold: None,
             pauses_media: false,
             image_preview: None,
+            status_view: None,
             motion_playing: None,
             sticker_view: None,
             viewer_media: Vec::new(),
@@ -2857,6 +2860,8 @@ impl App {
         self.schedule_draft = None;
         self.player.stop();
         self.video.stop();
+        self.status_view = None;
+        self.status_media_progress.clear();
         self.video_chat = None;
         self.video_wanted = None;
         self.motion_playing = None;
@@ -5568,6 +5573,68 @@ impl App {
                 }
             }
             Event::StarredList(list) => self.starred = list,
+            Event::StatusesLoaded(mut statuses) => {
+                // A fresh read from the archive never carries this window's
+                // newest local seen marks, and a privacy-id merge may have
+                // rebuilt the rows. Keep what was already shown here.
+                for status in &mut statuses {
+                    if let Some(local) = self
+                        .statuses
+                        .iter()
+                        .find(|local| local.sender == status.sender && local.id == status.id)
+                    {
+                        status.seen |= local.seen;
+                    }
+                }
+                self.statuses = statuses;
+                self.reconcile_status_view();
+            }
+            Event::StatusPosted(status) => {
+                let mut status = *status;
+                match self
+                    .statuses
+                    .iter_mut()
+                    .find(|local| local.sender == status.sender && local.id == status.id)
+                {
+                    Some(local) => {
+                        status.seen |= local.seen;
+                        *local = status;
+                    }
+                    None => self.statuses.push(status),
+                }
+                self.reconcile_status_view();
+            }
+            Event::StatusMedia { sender, id, result } => {
+                if let Some(status) = self
+                    .statuses
+                    .iter_mut()
+                    .find(|status| status.sender == sender && status.id == id)
+                {
+                    let media = match &mut status.content {
+                        Content::Image { media, .. } | Content::Video { media, .. } => Some(media),
+                        _ => None,
+                    };
+                    if let Some(media) = media {
+                        match &result {
+                            Ok(path) => {
+                                media.path = Some(path.clone());
+                                media.state = crate::model::MediaState::Idle;
+                            }
+                            Err(error) => {
+                                media.state = crate::model::MediaState::Failed(error.clone());
+                            }
+                        }
+                    }
+                }
+                self.status_media_progress.remove(&(sender, id));
+            }
+            Event::StatusMediaProgress {
+                sender,
+                id,
+                percent,
+            } => {
+                self.status_media_progress.insert((sender, id), percent);
+            }
             Event::Pins { chat, items } => {
                 // A pin carries the message's own words, so a locked chat
                 // keeps them off the window until its folder is open, the
@@ -9151,6 +9218,29 @@ impl App {
         // cache the footer and the message menu read, so an expired pin stops
         // painting its mark and stops offering Unpin.
         let stamp = crate::util::now();
+        // A status is gone the second its 24 hours are over, whether or not
+        // the worker has swept the archive yet.
+        self.statuses.retain(|status| !status.is_expired(stamp));
+        let live: HashSet<(String, String)> = self
+            .statuses
+            .iter()
+            .map(|status| (status.sender.clone(), status.id.clone()))
+            .collect();
+        self.status_media_progress
+            .retain(|key, _| live.contains(key));
+        if self.status_view.is_some() {
+            self.reconcile_status_view();
+        }
+        if let Some(nearest) = self
+            .statuses
+            .iter()
+            .map(|status| status.expires_at)
+            .filter(|expires_at| *expires_at > stamp)
+            .min()
+        {
+            let left = std::time::Duration::from_secs((nearest - stamp) as u64 + 1);
+            ctx.request_repaint_after(left);
+        }
         let account = &mut **self;
         for (chat, rows) in &account.chat_pins {
             let Some(ids) = account.pins.get_mut(chat) else {
@@ -11797,6 +11887,7 @@ impl App {
                 self.show_archived = show;
                 if show {
                     self.show_snoozed = false;
+                    self.show_status = false;
                 }
                 self.unread_kept.clear();
             }
@@ -11809,6 +11900,7 @@ impl App {
                     }
                     self.show_archived = false;
                     self.show_starred = false;
+                    self.show_status = false;
                     self.unread_kept.clear();
                 }
                 self.show_snoozed = show;
@@ -11821,6 +11913,7 @@ impl App {
                 if self.show_starred {
                     self.show_archived = false;
                     self.show_snoozed = false;
+                    self.show_status = false;
                     // The starred list takes the panel the folder held, and
                     // the folder is a locked one: leave it on the way in.
                     if self.locked_folder {
@@ -11831,6 +11924,91 @@ impl App {
                     self.backend.send(Command::LoadStarred);
                 }
             }
+            Action::ShowStatus(show) => {
+                self.sidebar_visible = true;
+                self.show_status = show;
+                if show {
+                    self.show_starred = false;
+                    self.show_archived = false;
+                    self.show_snoozed = false;
+                    if self.locked_folder {
+                        self.close_locked_folder();
+                    }
+                    self.search.clear();
+                    self.search_hits.clear();
+                } else {
+                    self.close_status_view();
+                }
+            }
+            Action::OpenStatusViewer { sender } => {
+                let now = crate::util::now();
+                let sequence = crate::status::sequence(&self.statuses, now);
+                let unseen = sequence.iter().position(|view| {
+                    view.sender == sender
+                        && self.statuses.iter().any(|status| {
+                            status.sender == view.sender && status.id == view.id && !status.seen
+                        })
+                });
+                let index =
+                    unseen.or_else(|| sequence.iter().position(|view| view.sender == sender));
+                if let Some(index) = index {
+                    self.status_view = Some(sequence[index].clone());
+                    self.mark_current_status_seen();
+                }
+            }
+            Action::StatusStep(delta) => {
+                let Some(view) = self.status_view.clone() else {
+                    return;
+                };
+                let sequence = crate::status::sequence(&self.statuses, crate::util::now());
+                if sequence.is_empty() {
+                    self.close_status_view();
+                    return;
+                }
+                let current = crate::status::position(&sequence, &view).unwrap_or(0);
+                let next = crate::status::step(&sequence, current, delta);
+                self.status_view = Some(sequence[next].clone());
+                self.mark_current_status_seen();
+            }
+            Action::StatusSeen { sender, id } => self.mark_status_seen(&sender, &id),
+            Action::DownloadStatus { sender, id } => {
+                if let Some(status) = self
+                    .statuses
+                    .iter_mut()
+                    .find(|status| status.sender == sender && status.id == id)
+                {
+                    let media = match &mut status.content {
+                        Content::Image { media, .. } | Content::Video { media, .. } => Some(media),
+                        _ => None,
+                    };
+                    if let Some(media) = media {
+                        media.state = crate::model::MediaState::Downloading;
+                    }
+                }
+                self.status_media_progress
+                    .insert((sender.clone(), id.clone()), 0);
+                self.backend.send(Command::DownloadStatus { sender, id });
+            }
+            Action::PlayStatusVideo { sender, id } => {
+                let path = self
+                    .statuses
+                    .iter()
+                    .find(|status| status.sender == sender && status.id == id)
+                    .and_then(crate::model::Status::media)
+                    .and_then(|media| media.path.clone());
+                match path {
+                    Some(path) => {
+                        self.player.stop();
+                        self.voice_chat = None;
+                        self.voice_wanted = None;
+                        let key = crate::status::video_key(&sender, &id);
+                        self.video_chat = None;
+                        self.video.toggle(&key, &path);
+                    }
+                    None => self.actions.push(Action::DownloadStatus { sender, id }),
+                }
+            }
+            Action::CloseStatus => self.close_status_view(),
             Action::SelectLabel(label) => self.select_label(label),
             Action::SetChatLabels { chat, labels } => {
                 self.backend.send(Command::SetChatLabels { chat, labels });
@@ -13476,6 +13654,7 @@ impl App {
         self.reset_ai_detection();
         self.player.stop();
         self.video.stop();
+        self.status_view = None;
         self.voice_chat = None;
         self.voice_wanted = None;
         self.video_wanted = None;
@@ -13698,7 +13877,16 @@ impl App {
     /// Shows the playing video's frames, stops it once its chat is left, and
     /// hands a video it cannot decode to the system player.
     fn tick_video(&mut self, ctx: &egui::Context) {
-        if self.video.message().is_some() && self.video_chat != self.open_chat {
+        let status_video = self
+            .video
+            .message()
+            .is_some_and(|message| message.starts_with("status:"));
+        if status_video {
+            // A status video lives only while its viewer is open.
+            if self.status_view.is_none() {
+                self.video.stop();
+            }
+        } else if self.video.message().is_some() && self.video_chat != self.open_chat {
             self.video.stop();
         }
         // The viewer shows the open chat's media, and leaves with it.
@@ -13713,8 +13901,9 @@ impl App {
             self.viewer_media_state.clear();
         }
         // Larger frames while the viewer shows the clip, the bubble's size
-        // otherwise. Only a clip on the viewer plays while it is open.
-        self.video.set_expanded(self.image_preview.is_some());
+        // otherwise. Only a clip on a viewer plays while it is open.
+        self.video
+            .set_expanded(self.image_preview.is_some() || self.status_view.is_some());
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
             self.toast(crate::i18n::gettext(
                 self.locale,
@@ -13722,6 +13911,67 @@ impl App {
             ));
             self.actions.push(Action::OpenFile(path));
         }
+    }
+
+    /// Marks one received status shown on this device, without sending
+    /// WhatsApp anything: statuses have no receipt.
+    fn mark_status_seen(&mut self, sender: &str, id: &str) {
+        let Some(status) = self
+            .statuses
+            .iter_mut()
+            .find(|status| status.sender == sender && status.id == id)
+        else {
+            return;
+        };
+        if status.seen {
+            return;
+        }
+        status.seen = true;
+        self.backend.send(Command::SetStatusSeen {
+            sender: sender.to_owned(),
+            id: id.to_owned(),
+        });
+    }
+
+    /// Marks the status on screen seen, for the viewer's first frame and each
+    /// step.
+    fn mark_current_status_seen(&mut self) {
+        let Some(view) = self.status_view.clone() else {
+            return;
+        };
+        self.mark_status_seen(&view.sender, &view.id);
+    }
+
+    /// Closes the viewer and stops a status video, leaving a chat's own video
+    /// where it is.
+    fn close_status_view(&mut self) {
+        self.status_view = None;
+        if self
+            .video
+            .message()
+            .is_some_and(|message| message.starts_with("status:"))
+        {
+            self.video.stop();
+        }
+    }
+
+    /// Moves or closes the viewer when the status it shows has expired or left
+    /// the archive, as an hourly purge or a privacy-id merge can make it.
+    fn reconcile_status_view(&mut self) {
+        let Some(view) = self.status_view.clone() else {
+            return;
+        };
+        let sequence = crate::status::sequence(&self.statuses, crate::util::now());
+        if crate::status::position(&sequence, &view).is_some() {
+            return;
+        }
+        if sequence.is_empty() {
+            self.close_status_view();
+            return;
+        }
+        let index = crate::status::start_index(&sequence, &self.statuses);
+        self.status_view = Some(sequence[index].clone());
+        self.mark_current_status_seen();
     }
 
     /// Plays or pauses a video in its message. A video message, the round
@@ -39171,9 +39421,18 @@ mod app_lock_tests {
         app.apply(Action::Open(Page::Settings), &ctx);
         app.apply(Action::ShowDialog(Dialog::NewChat), &ctx);
         app.apply(Action::Unlink, &ctx);
+        app.apply(Action::ShowStatus(true), &ctx);
+        app.apply(
+            Action::OpenStatusViewer {
+                sender: CHAT.into(),
+            },
+            &ctx,
+        );
         assert_eq!(app.open_chat, None);
         assert_eq!(app.page, Page::Chats);
         assert_eq!(app.dialog, None);
+        assert!(!app.show_status, "statuses stay behind the lock");
+        assert!(app.status_view.is_none(), "and its viewer stays shut");
 
         app.notification_opens
             .lock()

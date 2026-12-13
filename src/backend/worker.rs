@@ -72,6 +72,7 @@ mod prefetch;
 mod scheduled;
 mod snoozed;
 mod star_recovery;
+mod statuses;
 mod sticker_pace;
 mod stickers;
 #[cfg(test)]
@@ -1156,6 +1157,7 @@ pub async fn run(
         read_sync: ReadSync::default(),
         favorite_chats: Default::default(),
         poll_decrypting: 0,
+        status_purge_due: Instant::now(),
         poll_history: Default::default(),
         poll_sending: HashSet::new(),
         reaction_sending: HashSet::new(),
@@ -1321,6 +1323,7 @@ pub async fn run(
                 worker.pump_prefetch();
                 worker.pump_scheduled();
                 worker.pump_snoozed();
+                worker.pump_status_purge();
                 worker.pump_search_index();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
@@ -1868,6 +1871,8 @@ struct Worker {
     /// Sending favorite chats to the phone, and reading its list once.
     favorite_chats: favorite_chats::FavoriteChats,
     poll_decrypting: usize,
+    /// When expired statuses were last swept from the archive.
+    status_purge_due: Instant,
     poll_history: poll_history::Requests,
     poll_sending: HashSet<(ChatId, String)>,
     /// Channel reactions waiting for WhatsApp's answer.
@@ -3143,6 +3148,10 @@ impl Worker {
                     | Event::ChatShared { .. }
                     | Event::ChatSharedChanged(_)
                     | Event::ChatMedia { .. }
+                    | Event::StatusesLoaded(_)
+                    | Event::StatusPosted(_)
+                    | Event::StatusMedia { .. }
+                    | Event::StatusMediaProgress { .. }
             )
         {
             return;
@@ -3777,6 +3786,7 @@ impl Worker {
         self.emit(Event::LinkPreviewsDisabled(self.link_previews_disabled));
         self.emit(Event::Contacts(self.contacts.values().cloned().collect()));
         self.emit_chats();
+        self.emit_statuses();
     }
 
     /// Measures the media cache off the runtime, emptying it first when
@@ -5471,6 +5481,12 @@ impl Worker {
             // A scheduled send filed under the privacy id belongs to the
             // phone-number chat now.
             self.emit_scheduled();
+            // Statuses filed under the privacy id move to the phone number.
+            match self.archive.rekey_status_sender(&lid_chat, &chat) {
+                Ok(true) => self.emit_statuses(),
+                Ok(false) => {}
+                Err(error) => log::warn!("could not move statuses to a phone number: {error}"),
+            }
         }
         match self.archive.removed_message_ids(&chat) {
             Ok(ids) => {
@@ -7406,7 +7422,8 @@ impl Worker {
         // its bytes in the buffer.
         let exact = self.decrypted_payloads.take(info.id.as_str());
         self.learn_source(&info.source);
-        if info.source.chat.is_status_broadcast() {
+        if info.source.chat.is_status_broadcast() || info.is_status_stanza {
+            self.ingest_status(message, info, exact);
             return;
         }
         let Some(chat) = self.message_chat(info) else {
@@ -10047,6 +10064,11 @@ impl Worker {
                 chat,
                 message,
             } => self.download_media(chat, message, card, manual),
+            Command::SetStatusSeen { sender, id } => self.set_status_seen(&sender, &id),
+            Command::DownloadStatus { sender, id } => self.download_status(sender, id),
+            Command::StatusDownloaded { sender, id, result } => {
+                self.status_downloaded(sender, id, result)
+            }
             Command::FetchAvatar { id, full } => self.fetch_avatar(id, full),
             Command::LoadChatMedia { chat, around } => self.emit_chat_media(chat, around),
             Command::EditText {
@@ -25297,6 +25319,7 @@ mod receipt_tests {
             read_sync: ReadSync::default(),
             favorite_chats: Default::default(),
             poll_decrypting: 0,
+            status_purge_due: Instant::now(),
             poll_history: Default::default(),
             poll_sending: HashSet::new(),
             reaction_sending: HashSet::new(),

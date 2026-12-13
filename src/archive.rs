@@ -43,6 +43,7 @@ mod reconcile_tests;
 mod scheduled;
 mod snoozed;
 mod stars;
+mod statuses;
 mod stickers;
 pub use polls::PollVote;
 pub use stars::Starred;
@@ -756,6 +757,7 @@ impl Archive {
         connection.execute_batch(pins::SCHEMA)?;
         connection.execute_batch(newsletter::SCHEMA)?;
         connection.execute_batch(contact_notes::SCHEMA)?;
+        connection.execute_batch(statuses::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
             let exists = connection
                 .prepare(&format!("PRAGMA table_info({table})"))?

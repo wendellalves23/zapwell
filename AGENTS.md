@@ -433,6 +433,22 @@ protocol. These notes are for coding agents and new contributors.
   cannot undo them. RSVPs are not parsed yet; the retained secret is what a later
   slice needs for the history-request recovery of an event's roster. WhatsApp
   sends no zone, so epoch times are shown in the reader's zone.
+- Received status updates are ephemeral private content, never chats.
+  `Worker::ingest` hands every `<status>` stanza to
+  `backend/worker/statuses.rs`, which keeps only text, photos and videos from
+  the poster (`source.sender`, canonicalized), rejects our own, and computes
+  `expires_at` as the post time plus 24 hours (`model::STATUS_TTL_SECS`). The
+  rows live in the encrypted archive's `statuses` table (`archive/statuses.rs`),
+  keyed by sender and id, with the raw protobuf only for media so a click can
+  download the file into the media cache. A replay keeps the local seen mark
+  and a downloaded path. Statuses never become messages, chats, unread counts,
+  notifications, history-prefetch targets, search hits, or receipts. Expired
+  rows are swept hourly and on each arrival; the window also drops them at
+  their expiry. A privacy-id merge rekeys statuses onto the phone number and
+  republishes the list. `src/status.rs` orders posters newest first and each
+  poster's updates oldest first for `ui/status.rs`, which draws the list
+  column and a modal viewer (Left/Right, Space, Escape). While privacy
+  recovery runs, the statuses events are withheld like other private content.
 - Chat ids are canonical strings: a chat behind a privacy id (`@lid`) is
   filed under its phone number once the mapping is known. Use
   `Worker::canonical` for anything that arrives as a `Jid`.

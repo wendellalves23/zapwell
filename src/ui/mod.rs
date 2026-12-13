@@ -33,6 +33,7 @@ pub mod rail;
 pub mod schedule;
 pub mod settings;
 pub mod spell;
+pub mod status;
 pub mod switcher;
 pub mod unified;
 pub mod update;
@@ -78,6 +79,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.reaction_target.is_none()
         && app.recording.is_none()
         && app.image_preview.is_none()
+        && app.status_view.is_none()
         && app.picture_edit.is_none()
         && app.sticker_view.is_none()
         && app.emoji_start.is_none()
@@ -140,6 +142,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ai::show_reply_preview(app, ctx);
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
+    status::show(app, ctx);
     call::show(app, ctx);
     image_editor::show(app, ctx);
     overlay::finish(ctx);
@@ -407,6 +410,7 @@ fn central_frame(app: &App, corners: CornerRadius) -> Frame {
 /// a menu.
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.image_preview.is_some()
+        || app.status_view.is_some()
         || ai::reply_preview_visible(app)
         || app.dialog.is_some()
         || crate::app::backup_flow_visible(app)

@@ -288,6 +288,24 @@ row opens the chat at that message, and right-clicking it offers the chat's own
 menu, including **Unstar**. Messages from locked chats stay out of the list.
 Click **Chats** in the rail, or press Escape, to go back to the chats.
 
+## Status updates
+
+**Development builds** show the status updates your contacts post. While a
+status is live, **Status** in the rail on the left of the chat list, under
+**Starred**, lists one row per contact with their picture, the time of their
+latest update, and how many updates they posted. A ring around a picture and
+the count in the rail mark a contact whose updates this computer has not shown
+yet; that mark is local and nothing is sent to WhatsApp. Clicking a row opens
+the viewer, where Left and Right step through the updates, Space advances a
+text or photo (and plays or pauses a video), and Escape closes it. Text shows
+in full, photos and videos fill the stage, and a clip plays inside the viewer.
+
+A status disappears 24 hours after it was posted, from the list, the viewer,
+and this computer's encrypted archive. Status updates never appear in the chat
+list, the unread count, search, notifications, or read receipts, and they are
+not replied to. ZapWell does not post status updates or mention groups in one;
+use WhatsApp Web or your phone for those.
+
 ## Pinned messages
 
 **Development builds** can pin a message for everyone in the chat. Choose

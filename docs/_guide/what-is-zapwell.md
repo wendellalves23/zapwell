@@ -67,6 +67,9 @@ RAM, compared with 1.13 GB for WhatsApp Web and its Chromium processes.
   optional app lock hides the whole window behind a password.
 - **Copies message text.** Select part of a message or copy across messages
   with the time, date, and sender included.
+- **Shows status updates.** Received text, photo, and video statuses appear
+  under **Status** in the rail for the 24 hours WhatsApp keeps them, and play
+  in a full-window viewer. ZapWell does not post them.
 
 ## What it does not do yet
 
@@ -77,8 +80,9 @@ ZapWell does not currently support:
 
 - Creating call links; starting a screen share in a one-to-one call (a
   one-to-one peer's share is received as ordinary video, and group video calls
-  can share); status posts and publishing to channels. Group calls
-  work, as an experiment (see the guide).
+  can share); posting status updates and publishing to channels. Viewing
+  received status updates works. Group calls work, as an experiment (see the
+  guide).
 - Playing videos outside the supported H.264 MP4 format in the app; they open
   in your system player. Attachments over 64 MiB download only when you click
   them, never automatically.

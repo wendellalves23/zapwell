@@ -78,6 +78,8 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
         super::calls::list(app, ui);
     } else if app.page == Page::Unified {
         super::unified::list(app, ui);
+    } else if app.show_status {
+        super::status::list(app, ui);
     } else {
         list(app, ui);
     }
@@ -230,6 +232,27 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
+                    } else if app.page != Page::Calls && app.show_status {
+                        if theme::icon_button(
+                            ui,
+                            Icon::ArrowLeft,
+                            18.0,
+                            palette.secondary,
+                            palette.text,
+                            "Back to chats",
+                        )
+                        .tab_stop(Stop::Back)
+                        .clicked()
+                        {
+                            app.actions.push(Action::ShowStatus(false));
+                        }
+                        header_title(
+                            ui,
+                            crate::i18n::gettext(app.locale, "Status").as_ref(),
+                            theme::bold(20.0),
+                            palette.text,
+                            buttons_width,
+                        );
                     } else if app.page != Page::Calls
                         && (app.show_archived || app.show_snoozed || app.locked_folder)
                     {
@@ -330,6 +353,10 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 /// under it. The Calls tab searches its own list by name or number, and its
 /// chips pick every call or the missed ones.
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
+    if app.show_status {
+        // Back and a title are the whole status header.
+        return;
+    }
     let palette = app.palette;
     let width = ui.available_width();
     if app.page == Page::Unified {
@@ -422,7 +449,10 @@ fn header_buttons(ctx: &egui::Context, calls: bool) -> Vec<HeaderButton> {
 /// new-call list or the starred messages, whose Back leads out of them.
 fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
     let calls = app.page == Page::Calls;
-    if app.page == Page::Unified || (calls && app.new_call) || (!calls && app.show_starred) {
+    if app.page == Page::Unified
+        || (calls && app.new_call)
+        || (!calls && (app.show_starred || app.show_status))
+    {
         return Vec::new();
     }
     header_buttons(ctx, calls)
@@ -596,6 +626,27 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         header_buttons_width(ui, &buttons),
                     );
+                } else if app.page != Page::Calls && app.show_status {
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        "Back to chats",
+                    )
+                    .tab_stop(Stop::Back)
+                    .clicked()
+                    {
+                        app.actions.push(Action::ShowStatus(false));
+                    }
+                    header_title(
+                        ui,
+                        crate::i18n::gettext(app.locale, "Status").as_ref(),
+                        theme::bold(16.0),
+                        palette.text,
+                        header_buttons_width(ui, &buttons),
+                    );
                 } else if app.page != Page::Calls
                     && (app.show_archived || app.show_snoozed || app.locked_folder)
                 {
@@ -705,6 +756,10 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
     }
     if app.show_starred {
         // The starred panel replaces the chat list, so its filters go with it.
+        return;
+    }
+    if app.show_status {
+        // The status list replaces the chat list, with no search or chips.
         return;
     }
     if !app.locked_folder_open() && !app.search.trim().is_empty() {

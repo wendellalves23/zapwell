@@ -41,6 +41,7 @@ pub enum Stop {
     Calls,
     Unified,
     Starred,
+    Status,
     Archived,
     Snoozed,
     Locked,

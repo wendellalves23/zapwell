@@ -2302,6 +2302,84 @@ fn wallpaper_image_sample(app: &mut App) {
 
 /// Sample stars, and the left panel that lists them. `menu` keeps one row's
 /// own context menu open, so a screenshot and a layout test can see it.
+/// Sample received statuses: a contact's photo with a local file, a text
+/// status already seen, and one photo still on the phone so a click asks the
+/// worker to download it. `status-viewer` opens the viewer on the first.
+fn status_sample(app: &mut App, page: &str) {
+    let now = crate::util::now();
+    let (photo, _) = sample_files(app);
+    let ada = SAMPLES[0].id;
+    let jonas = JONAS;
+    app.page = Page::Chats;
+    app.open_chat = None;
+    app.composer.clear();
+    app.show_status = true;
+    app.show_starred = false;
+    app.show_archived = false;
+    app.show_snoozed = false;
+    app.search.clear();
+    app.search_hits.clear();
+    app.statuses = vec![
+        crate::model::Status {
+            id: "status-text".into(),
+            sender: jonas.into(),
+            sender_name: Some("Jonas".into()),
+            timestamp: now - 3 * 60 * 60,
+            expires_at: now + 21 * 60 * 60,
+            content: Content::text("Coffee, then the long way to the studio."),
+            thumbnail: None,
+            seen: true,
+        },
+        crate::model::Status {
+            id: "status-photo".into(),
+            sender: ada.into(),
+            sender_name: Some("Ada Lovelace".into()),
+            timestamp: now - 60 * 60,
+            expires_at: now + 23 * 60 * 60,
+            content: Content::Image {
+                caption: Some("The engine room, finally quiet.".into()),
+                media: Media {
+                    mime: "image/jpeg".into(),
+                    size: 0,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: Some(photo),
+                    state: crate::model::MediaState::Idle,
+                },
+                motion: None,
+            },
+            thumbnail: Some(sample_thumbnail(2)),
+            seen: page != "status-unseen",
+        },
+        crate::model::Status {
+            id: "status-remote".into(),
+            sender: SAMPLES[1].id.into(),
+            sender_name: Some(SAMPLES[1].name.into()),
+            timestamp: now - 30 * 60,
+            expires_at: now + 23 * 60 * 60 + 30 * 60,
+            content: Content::Image {
+                caption: None,
+                media: Media {
+                    mime: "image/jpeg".into(),
+                    size: 240_000,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: None,
+                    state: crate::model::MediaState::Idle,
+                },
+                motion: None,
+            },
+            thumbnail: Some(sample_thumbnail(5)),
+            seen: false,
+        },
+    ];
+    if page == "status-viewer" {
+        app.status_view = Some(crate::status::StatusView::new(ada, "status-photo"));
+    }
+}
+
 fn starred_sample(app: &mut App, menu: Option<&str>) {
     let chat = SAMPLES[0].id.to_owned();
     let starred = app.conversations[&chat]
@@ -5133,6 +5211,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "starred" => starred_sample(app, None),
             "star-menu" => starred_sample(app, Some("ada-link")),
+            "status" | "status-unseen" | "status-viewer" => status_sample(app, part),
             "react-picker" => {
                 let chat = SAMPLES[0].id.to_owned();
                 app.reaction_target = Some((chat, "ada-link".into()));
@@ -11301,6 +11380,9 @@ mod tests {
             "gifs-badkey",
             "react-menu",
             "starred",
+            "status",
+            "status-unseen",
+            "status-viewer",
             "star-menu",
             "react-picker",
             "react-picker-empty",
@@ -12907,6 +12989,60 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    /// The status list and viewer fit a wide window and a narrow one, and a
+    /// click on a photo that is still on the phone asks for its download.
+    #[test]
+    fn status_pages_lay_out_wide_and_narrow() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let narrow = egui::vec2(480.0, 720.0);
+        for (page, size) in [
+            ("status", wide),
+            ("status", narrow),
+            ("status-unseen", narrow),
+            ("status-viewer", wide),
+            ("status-viewer", narrow),
+        ] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            render_sized(&mut app, &ctx, size);
+        }
+
+        let mut app = app();
+        apply_flags(&mut app, Some("status"));
+        app.status_view = Some(crate::status::StatusView::new(
+            SAMPLES[1].id,
+            "status-remote",
+        ));
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let stage = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::status::stage_id()))
+            .expect("the viewer laid out its stage");
+        let click = |pressed| egui::Event::PointerButton {
+            pos: stage.center(),
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(stage.center()), click(true)],
+        );
+        frame_with(&mut app, &ctx, vec![click(false)]);
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::DownloadStatus { .. })),
+            "clicking the photo asks the worker for it"
+        );
     }
 
     /// A starred row is dated when its message was sent, not when it was

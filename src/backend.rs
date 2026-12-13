@@ -657,6 +657,23 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
+    /// Marks one received status shown on this device. Nothing is sent to
+    /// WhatsApp and no receipt exists for statuses.
+    SetStatusSeen {
+        sender: String,
+        id: String,
+    },
+    /// Fetches a received status's photo or video into the cache.
+    DownloadStatus {
+        sender: String,
+        id: String,
+    },
+    /// Internal status-download result.
+    StatusDownloaded {
+        sender: String,
+        id: String,
+        result: Result<PathBuf, String>,
+    },
     /// Requests a profile picture; `full` selects the info-dialog size.
     FetchAvatar {
         id: String,
@@ -2113,6 +2130,23 @@ pub enum Event {
     DownloadProgress {
         chat: ChatId,
         message: String,
+        percent: u8,
+    },
+    /// Every received status still live, oldest first, replacing the window's
+    /// list while keeping what this device already saw.
+    StatusesLoaded(Vec<crate::model::Status>),
+    /// A status someone posted arrived, or one already filed changed.
+    StatusPosted(Box<crate::model::Status>),
+    /// A status's photo or video finished downloading, or failed.
+    StatusMedia {
+        sender: String,
+        id: String,
+        result: Result<PathBuf, String>,
+    },
+    /// How far a status download has got, for its ring.
+    StatusMediaProgress {
+        sender: String,
+        id: String,
         percent: u8,
     },
     /// How far a file being sent has gone out, for the strip above the

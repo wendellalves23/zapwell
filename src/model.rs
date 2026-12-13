@@ -2446,6 +2446,56 @@ impl Media {
     }
 }
 
+/// How long the phone keeps a status: 24 hours from its post, after which it
+/// disappears from the list, the viewer, and the archive.
+pub const STATUS_TTL_SECS: i64 = 86_400;
+
+/// One received status update: a contact's text, photo or video, kept for the
+/// 24 hours WhatsApp allows. Statuses never enter the chat list, the archive's
+/// messages, search, notifications, or read receipts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    /// The protocol message id, unique with `sender`.
+    pub id: String,
+    /// Canonical archive id of the contact who posted it.
+    pub sender: String,
+    /// The name the phone said at post time, when it gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
+    /// Unix seconds when it was posted.
+    pub timestamp: i64,
+    /// Unix seconds after which it is gone.
+    pub expires_at: i64,
+    /// What it shows. Only text, photos and videos are filed.
+    pub content: Content,
+    /// The small JPEG the phone included with a photo or video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<Vec<u8>>,
+    /// Whether this device has shown it. Never sent to anyone.
+    #[serde(default)]
+    pub seen: bool,
+}
+
+impl Status {
+    /// Whether the 24 hours are over at `now` (Unix seconds).
+    pub fn is_expired(&self, now: i64) -> bool {
+        now >= self.expires_at
+    }
+
+    /// The photo or video's attachment, when the status has one.
+    pub fn media(&self) -> Option<&Media> {
+        match &self.content {
+            Content::Image { media, .. } | Content::Video { media, .. } => Some(media),
+            _ => None,
+        }
+    }
+
+    /// A one-line description for the list and the viewer's own labels.
+    pub fn summary(&self) -> String {
+        self.content.full_summary()
+    }
+}
+
 /// A motion photo's clip. Its download keys stay in the archive.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Motion {
@@ -4023,6 +4073,31 @@ pub enum Action {
     ShowSnoozed(bool),
     /// Shows or hides the starred messages in the left panel.
     ToggleStarred,
+    /// Shows or leaves the received status updates in the list column.
+    ShowStatus(bool),
+    /// Opens the status viewer on one contact's updates.
+    OpenStatusViewer {
+        sender: String,
+    },
+    /// Steps the open status viewer by `delta`, clamped to its ends.
+    StatusStep(i32),
+    /// Marks one status shown on this device. It sends no receipt.
+    StatusSeen {
+        sender: String,
+        id: String,
+    },
+    /// Downloads a status's photo or video.
+    DownloadStatus {
+        sender: String,
+        id: String,
+    },
+    /// Plays or pauses the video in the open status viewer.
+    PlayStatusVideo {
+        sender: String,
+        id: String,
+    },
+    /// Closes the status viewer and stops its video.
+    CloseStatus,
     /// Mutes (`true`) or unmutes every followed channel.
     MuteAllChannels(bool),
     /// Joins the group of the invite being previewed.

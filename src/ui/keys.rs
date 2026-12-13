@@ -40,6 +40,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         editor_keys(app, ctx);
         return;
     }
+    if app.status_view.is_some() {
+        status_keys(app, ctx);
+        return;
+    }
     if app.image_preview.is_some() {
         video_keys(app, ctx);
         preview_keys(app, ctx);
@@ -381,6 +385,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // As the locked folder above and WhatsApp Web: with no chat open,
             // Escape goes back from the archive to the chats.
             actions.push(Action::ShowArchived(false));
+        } else if app.show_status {
+            actions.push(Action::ShowStatus(false));
         }
     }
     if escape {
@@ -753,6 +759,52 @@ pub(crate) fn take_exact(input: &mut egui::InputState, modifiers: Modifiers, key
 /// key acting on each repeat.
 fn take_space_or_enter(input: &mut egui::InputState) -> bool {
     take_plain(input, Key::Space) || take_plain(input, Key::Enter)
+}
+
+/// Handles keys while the status viewer is open: Escape closes it, Left and
+/// Right step through the sequence, and Space advances a text or photo status
+/// or plays and pauses a video. No chat shortcut, typing, or clipboard input
+/// reaches anything behind it.
+fn status_keys(app: &mut App, ctx: &egui::Context) {
+    let video = app
+        .status_view
+        .as_ref()
+        .and_then(|view| {
+            app.statuses
+                .iter()
+                .find(|status| status.sender == view.sender && status.id == view.id)
+        })
+        .is_some_and(|status| matches!(status.content, crate::model::Content::Video { .. }));
+    let view = app.status_view.clone();
+    let mut actions = Vec::new();
+    ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Escape) {
+            actions.push(Action::CloseStatus);
+        }
+        if input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+            actions.push(Action::StatusStep(-1));
+        }
+        if input.consume_key(Modifiers::NONE, Key::ArrowRight) {
+            actions.push(Action::StatusStep(1));
+        }
+        if input.consume_key(Modifiers::NONE, Key::Space) {
+            match &view {
+                Some(view) if video => actions.push(Action::PlayStatusVideo {
+                    sender: view.sender.clone(),
+                    id: view.id.clone(),
+                }),
+                _ => actions.push(Action::StatusStep(1)),
+            }
+        }
+        // Typing and clipboard keys belong to no control behind the modal.
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut
+            )
+        });
+    });
+    app.actions.extend(actions);
 }
 
 /// Handles keys while the image preview is open. No chat shortcut runs, and
@@ -2991,5 +3043,63 @@ mod tests {
             assert!(press(&mut app, &ctx, key, Modifiers::NONE));
             assert!(app.actions.is_empty());
         }
+    }
+
+    #[test]
+    fn escape_closes_the_status_viewer_and_arrows_step_it() {
+        let (_root, mut app, _chat) = app_with(Vec::new());
+        let at = crate::util::now();
+        app.statuses = vec![crate::model::Status {
+            id: "one".into(),
+            sender: "a@s.whatsapp.net".into(),
+            sender_name: None,
+            timestamp: at,
+            expires_at: at + crate::model::STATUS_TTL_SECS,
+            content: crate::model::Content::text("hello"),
+            thumbnail: None,
+            seen: false,
+        }];
+        app.status_view = Some(crate::status::StatusView::new("a@s.whatsapp.net", "one"));
+        let ctx = egui::Context::default();
+
+        app.actions.clear();
+        press(&mut app, &ctx, Key::Escape, Modifiers::NONE);
+        assert!(app.actions.contains(&Action::CloseStatus));
+
+        app.actions.clear();
+        press(&mut app, &ctx, Key::ArrowRight, Modifiers::NONE);
+        assert!(app.actions.contains(&Action::StatusStep(1)));
+
+        app.actions.clear();
+        press(&mut app, &ctx, Key::Space, Modifiers::NONE);
+        assert!(
+            app.actions.contains(&Action::StatusStep(1)),
+            "Space advances a text status"
+        );
+    }
+
+    #[test]
+    fn the_status_viewer_swallows_typing() {
+        let (_root, mut app, _chat) = app_with(Vec::new());
+        app.status_view = Some(crate::status::StatusView::new("a@s.whatsapp.net", "one"));
+        let ctx = egui::Context::default();
+        let mut typed = false;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Text("x".into())],
+                ..Default::default()
+            },
+            |ui| {
+                handle(&mut app, ui.ctx());
+                typed = ui.ctx().input(|input| {
+                    input
+                        .events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::Text(_)))
+                });
+            },
+        );
+        output.textures_delta.clear();
+        assert!(!typed, "no text reaches anything behind the viewer");
     }
 }

@@ -67,6 +67,8 @@ pub enum Destination {
     /// Unread chats across every linked number.
     Unified,
     Starred,
+    /// Received status updates, kept for 24 hours.
+    Status,
     Archived,
     Snoozed,
     Locked,
@@ -76,7 +78,7 @@ pub enum Destination {
 impl Destination {
     /// Whether the window shows this destination now: its icon is lit.
     pub fn lit(self, app: &App) -> bool {
-        let chats = app.page == Page::Chats && !app.show_starred;
+        let chats = app.page == Page::Chats && !app.show_starred && !app.show_status;
         match self {
             Self::Chats => {
                 chats && !app.show_archived && !app.show_snoozed && !app.locked_folder_open()
@@ -84,6 +86,7 @@ impl Destination {
             Self::Calls => app.page == Page::Calls,
             Self::Unified => app.page == Page::Unified,
             Self::Starred => app.page == Page::Chats && app.show_starred,
+            Self::Status => app.page == Page::Chats && app.show_status,
             Self::Archived => chats && app.show_archived,
             Self::Snoozed => chats && app.show_snoozed,
             Self::Locked => chats && app.locked_folder_open(),
@@ -97,6 +100,13 @@ impl Destination {
     pub fn offered(self, app: &App) -> bool {
         match self {
             Self::Unified => super::unified::available(app),
+            Self::Status => {
+                app.show_status
+                    || app
+                        .statuses
+                        .iter()
+                        .any(|status| !status.is_expired(crate::util::now()))
+            }
             Self::Archived => app.archived_count() > 0 || app.show_archived,
             Self::Snoozed => app.snoozed_count() > 0 || app.show_snoozed,
             Self::Locked => app.locked_count() > 0 || app.locked_folder_open(),
@@ -114,6 +124,9 @@ impl Destination {
             }
             if app.show_starred {
                 actions.push(Action::ToggleStarred);
+            }
+            if app.show_status {
+                actions.push(Action::ShowStatus(false));
             }
         };
         match self {
@@ -145,6 +158,17 @@ impl Destination {
                 }
                 if !app.show_starred {
                     actions.push(Action::ToggleStarred);
+                }
+            }
+            Self::Status => {
+                if app.page != Page::Chats {
+                    actions.push(Action::Open(Page::Chats));
+                }
+                if !app.sidebar_visible {
+                    actions.push(Action::ToggleSidebar);
+                }
+                if !app.show_status {
+                    actions.push(Action::ShowStatus(true));
                 }
             }
             Self::Archived => {
@@ -230,6 +254,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         let bottom: Vec<Destination> = [
             Destination::Unified,
             Destination::Starred,
+            Destination::Status,
             Destination::Archived,
             Destination::Snoozed,
             Destination::Locked,
@@ -369,6 +394,18 @@ fn destination_button(
             Stop::Starred,
             gettext(app.locale, "Starred messages").into_owned(),
         ),
+        Destination::Status => {
+            // Contacts with a status this device has not shown yet.
+            badge = crate::status::posters(&app.statuses, crate::util::now())
+                .iter()
+                .filter(|poster| poster.unseen())
+                .count() as u32;
+            (
+                Icon::Clock,
+                Stop::Status,
+                gettext(app.locale, "Status").into_owned(),
+            )
+        }
         Destination::Archived => {
             // The count the Archived chip carried: archived chats unread.
             badge = app.archived_unread() as u32;
