@@ -77,6 +77,10 @@ pub struct ArchivedSticker {
 
 pub struct Archive {
     connection: Connection,
+    /// Whether this build's SQLite has the FTS5 module and the search
+    /// index table and its triggers were created. When false, search
+    /// scans the text with `LIKE` and open never fails over search.
+    fts_ready: bool,
 }
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
@@ -425,17 +429,37 @@ const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp,
 /// never drawn.
 const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
 
-/// The lowercased text a search matches: text, captions, file names, poll
+/// The text a search matches: text, captions, file names, poll
 /// questions, contact names and places, one per line.
-/// `Content::text_matching` previews from the same fields.
-const SEARCHED_TEXT: &str = "lower(
-    coalesce(json_extract(content, '$.text'), '') || char(10) ||
-    coalesce(json_extract(content, '$.caption'), '') || char(10) ||
-    coalesce(json_extract(content, '$.file_name'), '') || char(10) ||
-    coalesce(json_extract(content, '$.question'), '') || char(10) ||
-    coalesce(json_extract(content, '$.display_name'), '') || char(10) ||
-    coalesce(json_extract(content, '$.name'), '')
-)";
+/// `Content::text_matching` previews from the same fields. `{content}` is
+/// the column the expression reads (`content` in a query, `NEW.content`
+/// in a trigger), so the `LIKE` scan and the FTS5 index see one text.
+const SEARCHED_FIELDS: &str = "coalesce(json_extract({content}, '$.text'), '') || char(10) ||
+    coalesce(json_extract({content}, '$.caption'), '') || char(10) ||
+    coalesce(json_extract({content}, '$.file_name'), '') || char(10) ||
+    coalesce(json_extract({content}, '$.question'), '') || char(10) ||
+    coalesce(json_extract({content}, '$.display_name'), '') || char(10) ||
+    coalesce(json_extract({content}, '$.name'), '')";
+
+fn searched_fields(content: &str) -> String {
+    SEARCHED_FIELDS.replace("{content}", content)
+}
+
+/// [`searched_fields`] lowercased, for the `LIKE` scan, whose match is
+/// case-insensitive. The FTS5 index stores the fields as they are: its
+/// tokenizer folds case (and accents) itself.
+fn searched_text(content: &str) -> String {
+    format!("lower({})", searched_fields(content))
+}
+
+/// `meta` key recording that `messages_fts` holds every searchable row.
+/// Written only by a finished rebuild, so an interrupted one runs again.
+const SEARCH_INDEX_KEY: &str = "messages_fts_v1";
+
+/// How many queued rowids one drain batch indexes. The drain loops
+/// until the queue is empty, so a call always leaves the index exact;
+/// the chunk only bounds each transaction.
+const SEARCH_QUEUE_CHUNK: i64 = 20_000;
 
 /// A `LIKE` pattern that finds `needle` anywhere, with its wildcards taken
 /// as text, or `None` for a blank needle.
@@ -451,6 +475,69 @@ fn search_pattern(needle: &str) -> Option<String> {
                 .replace('_', "\\_")
         )
     })
+}
+
+/// Pushes one bound value and answers its `?NNN` placeholder, numbered
+/// in the order the values land, so a built query binds by position.
+fn push_value(params: &mut Vec<rusqlite::types::Value>, value: rusqlite::types::Value) -> String {
+    params.push(value);
+    format!("?{}", params.len())
+}
+
+/// `column IN (?, ...)` over `ids`, or `1 = 0` for an empty set (a name
+/// filter that resolved to nobody matches nothing, never everything).
+fn id_list_clause(
+    params: &mut Vec<rusqlite::types::Value>,
+    column: &str,
+    ids: &[String],
+) -> String {
+    if ids.is_empty() {
+        return "1 = 0".to_owned();
+    }
+    let placeholders: Vec<String> = ids
+        .iter()
+        .map(|id| push_value(params, id.clone().into()))
+        .collect();
+    format!("{column} IN ({})", placeholders.join(", "))
+}
+
+/// One `timestamp` bound at a local day's first instant: `after:` keeps
+/// that instant, `before:` stops before it. A day with no such instant
+/// in the local zone matches nothing.
+fn day_clause(
+    clauses: &mut Vec<String>,
+    params: &mut Vec<rusqlite::types::Value>,
+    comparison: &str,
+    date: jiff::civil::Date,
+) {
+    match crate::util::day_bounds(date) {
+        Some((start, _)) => {
+            let at = push_value(params, start.into());
+            clauses.push(format!("messages.timestamp {comparison} {at}"));
+        }
+        None => clauses.push("1 = 0".to_owned()),
+    }
+}
+
+/// Resolves repeated name filters (`from:`/`in:`) to the union of their
+/// id sets: `None` when there are none, else `Some` of the union (empty
+/// when every value resolved to nobody).
+fn resolve_name_filters(
+    filters: &[crate::search_query::NameFilter],
+    resolve: impl Fn(&str) -> Result<Vec<String>>,
+) -> Result<Option<Vec<String>>> {
+    if filters.is_empty() {
+        return Ok(None);
+    }
+    let mut union: Vec<String> = Vec::new();
+    for filter in filters {
+        for id in resolve(&filter.value)? {
+            if !union.contains(&id) {
+                union.push(id);
+            }
+        }
+    }
+    Ok(Some(union))
 }
 
 /// A message from a row of [`SEARCH_COLUMNS`].
@@ -631,7 +718,202 @@ impl Archive {
         connection.execute_batch(broadcast_lists::INDEX)?;
         favorites::adopt_local_marks(&connection)?;
         Self::prune_receipts(&connection)?;
-        Ok(Self { connection })
+        let fts_ready = Self::setup_search_index(&connection);
+        Ok(Self {
+            connection,
+            fts_ready,
+        })
+    }
+
+    /// Creates the FTS5 index over the searchable text, the queue the
+    /// triggers feed, and the triggers themselves. The triggers only
+    /// queue the changed rowid (one cheap insert, inside whatever batch
+    /// the writer already holds, with no per-row validation: the drain
+    /// joins on `json_valid` in bulk); the tokenizing index writes
+    /// happen in bulk in [`Self::drain_search_queue`], which a per-row
+    /// trigger insert made six times slower. The insert trigger ignores
+    /// conflicts rather than plain-inserting: a rowid deleted earlier
+    /// in the same batch (still queued until the drain) can be reused
+    /// by a fresh insert, and a plain insert would then fail the write.
+    /// Guarded: a build whose
+    /// SQLite lacks the module (or an archive a migration left odd)
+    /// answers `false`, drops any triggers an earlier build left behind
+    /// so writes cannot error on a missing module, and search falls back
+    /// to scanning the text. Opening never fails over search.
+    fn setup_search_index(connection: &Connection) -> bool {
+        let schema = "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(body, tokenize = 'unicode61 remove_diacritics 2');
+             CREATE TABLE IF NOT EXISTS messages_fts_queue (rowid INTEGER PRIMARY KEY);
+             DROP TRIGGER IF EXISTS messages_fts_ai;
+             DROP TRIGGER IF EXISTS messages_fts_au;
+             DROP TRIGGER IF EXISTS messages_fts_ad;
+             CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+                     INSERT OR IGNORE INTO messages_fts_queue(rowid) VALUES (NEW.rowid);
+                 END;
+             CREATE TRIGGER messages_fts_au AFTER UPDATE OF content ON messages BEGIN
+                     INSERT INTO messages_fts_queue(rowid) VALUES (NEW.rowid) ON CONFLICT(rowid) DO NOTHING;
+                 END;
+             CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+                     INSERT INTO messages_fts_queue(rowid) VALUES (OLD.rowid) ON CONFLICT(rowid) DO NOTHING;
+                 END;";
+        // Probe with a real MATCH as well as the creation: a leftover
+        // plain table named `messages_fts` would pass the first and fail
+        // every write and search that touched it.
+        let ready = connection.execute_batch(schema).is_ok()
+            && connection
+                .prepare("SELECT rowid FROM messages_fts WHERE body MATCH '\"zapwell\"' LIMIT 1")
+                .is_ok_and(|mut statement| statement.execute([]).is_ok());
+        if !ready {
+            log::warn!("message search index unavailable; searching by scanning message text");
+            let _ = connection.execute_batch(
+                "DROP TRIGGER IF EXISTS messages_fts_ai;
+                 DROP TRIGGER IF EXISTS messages_fts_au;
+                 DROP TRIGGER IF EXISTS messages_fts_ad;
+                 DROP TABLE IF EXISTS messages_fts;
+                 DROP TABLE IF EXISTS messages_fts_queue;",
+            );
+        }
+        ready
+    }
+
+    /// Whether the FTS5 module and index were set up at open. A test may
+    /// clear this to exercise the scanning fallback.
+    pub fn fts_ready(&self) -> bool {
+        self.fts_ready
+    }
+
+    /// Whether search may use the index: it exists and a finished
+    /// rebuild is recorded. Checked per search with one `meta` lookup;
+    /// the row-count check that guards against a rebuild gone wrong is
+    /// [`Self::search_index_ready`]'s, at startup only.
+    fn fts_usable(&self) -> bool {
+        self.fts_ready && self.meta(SEARCH_INDEX_KEY).ok().flatten().as_deref() == Some("1")
+    }
+
+    /// Whether the index is recorded complete and holds exactly the
+    /// searchable rows. A count mismatch (an interrupted first build, a
+    /// storage migration that did not carry the index) asks for a
+    /// rebuild at the next startup.
+    pub fn search_index_ready(&self) -> bool {
+        if !self.fts_usable() {
+            return false;
+        }
+        let live = self.connection.query_row(
+            "SELECT COUNT(*) FROM messages WHERE json_valid(content)",
+            [],
+            |row| row.get::<_, i64>(0),
+        );
+        let indexed = self
+            .connection
+            .query_row("SELECT COUNT(*) FROM messages_fts", [], |row| {
+                row.get::<_, i64>(0)
+            });
+        live.is_ok_and(|live| indexed.is_ok_and(|indexed| live == indexed))
+    }
+
+    /// Applies every queued rowid to the index in bulk batches of
+    /// [`SEARCH_QUEUE_CHUNK`]: each batch deletes the queued rows from
+    /// the index, re-inserts those still present and valid by reading
+    /// their current content, and clears them from the queue. A queued
+    /// deletion or an edit to invalid content therefore removes the
+    /// index row and inserts nothing. Returns the rows indexed; an
+    /// empty queue is a cheap no-op. Called at startup, on the worker's
+    /// tick, and before a search reads the index, so the index a search
+    /// sees is always exact.
+    pub(crate) fn drain_search_queue(&self) -> Result<i64> {
+        if !self.fts_ready {
+            return Ok(0);
+        }
+        let pending: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages_fts_queue)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !pending {
+            return Ok(0);
+        }
+        let subset = "SELECT rowid FROM messages_fts_queue ORDER BY rowid LIMIT ?1";
+        let mut indexed = 0i64;
+        loop {
+            let batch = Batch::begin(&self.connection)?;
+            batch.execute(
+                &format!("DELETE FROM messages_fts WHERE rowid IN ({subset})"),
+                params![SEARCH_QUEUE_CHUNK],
+            )?;
+            let inserted = batch.execute(
+                &format!(
+                    "INSERT INTO messages_fts(rowid, body) \
+                     SELECT m.rowid, {fields} FROM messages m \
+                     JOIN messages_fts_queue q ON q.rowid = m.rowid \
+                     WHERE json_valid(m.content) AND m.rowid IN ({subset})",
+                    fields = searched_fields("m.content")
+                ),
+                params![SEARCH_QUEUE_CHUNK],
+            )?;
+            let drained = batch.execute(
+                &format!("DELETE FROM messages_fts_queue WHERE rowid IN ({subset})"),
+                params![SEARCH_QUEUE_CHUNK],
+            )?;
+            batch.commit()?;
+            indexed += inserted as i64;
+            if drained < SEARCH_QUEUE_CHUNK as usize {
+                break;
+            }
+        }
+        Ok(indexed)
+    }
+
+    /// Rebuilds the search index from the archive, in rowid ranges of
+    /// 20k rows that each commit on their own, and records it complete
+    /// only when every range landed. Returns the rows indexed. The
+    /// queue (fed by the triggers created at open, before this runs)
+    /// is cleared with the old index; writes after the rebuild queue
+    /// again and drain in bulk.
+    pub(crate) fn rebuild_search_index(&self) -> Result<i64> {
+        if !self.fts_ready {
+            return Ok(0);
+        }
+        self.connection
+            .execute("DELETE FROM meta WHERE key = ?1", [SEARCH_INDEX_KEY])?;
+        {
+            let batch = Batch::begin(&self.connection)?;
+            batch.execute("DELETE FROM messages_fts", [])?;
+            batch.execute("DELETE FROM messages_fts_queue", [])?;
+            batch.commit()?;
+        }
+        let mut total = 0i64;
+        let mut lo: i64 = self.connection.query_row(
+            "SELECT COALESCE(MIN(rowid), 1) FROM messages",
+            [],
+            |row| row.get(0),
+        )?;
+        loop {
+            let hi = lo.saturating_add(20_000);
+            let inserted = {
+                let batch = Batch::begin(&self.connection)?;
+                let inserted = batch.execute(
+                    &format!(
+                        "INSERT INTO messages_fts(rowid, body) SELECT rowid, {} FROM messages \
+                         WHERE json_valid(content) AND rowid >= ?1 AND rowid < ?2",
+                        searched_fields("content")
+                    ),
+                    params![lo, hi],
+                )?;
+                batch.commit()?;
+                inserted
+            };
+            total += inserted as i64;
+            let more: bool = self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE rowid >= ?1)",
+                params![hi],
+                |row| row.get(0),
+            )?;
+            if !more {
+                break;
+            }
+            lo = hi;
+        }
+        self.set_meta(SEARCH_INDEX_KEY, "1")?;
+        Ok(total)
     }
 
     /// Creates a chat or replaces a phone-number title with a better name.
@@ -1932,7 +2214,9 @@ impl Archive {
     }
 
     /// Searches one chat, optionally inside a Unix-second range (`from`
-    /// inclusive, `until` exclusive). Same fields as the global search.
+    /// inclusive, `until` exclusive). Same fields as the global search,
+    /// and the same filter grammar ([`crate::search_query`]): `from:`,
+    /// `in:`, `has:`, `before:` and `after:` narrow inside the chat too.
     ///
     /// An empty needle matches everything in the range, so the day filter
     /// works on its own. Newest first, the order the pane lists them in.
@@ -1944,30 +2228,7 @@ impl Archive {
         until: Option<i64>,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        // Concrete bounds rather than `?2 IS NULL OR ...`, so SQLite walks the
-        // `(chat, timestamp)` index over just the range.
-        let sql = format!(
-            "SELECT {SEARCH_COLUMNS}
-             FROM messages
-             WHERE chat = ?1 AND timestamp >= ?2 AND timestamp < ?3
-             AND json_valid(content)
-             AND json_extract(content, '$.kind') != 'disappearing_timer'
-             AND (?4 IS NULL OR {SEARCHED_TEXT} LIKE ?4 ESCAPE '\\')
-             ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC
-             LIMIT ?5"
-        );
-        let mut statement = self.connection.prepare(&sql)?;
-        let rows = statement.query_map(
-            params![
-                chat,
-                from.unwrap_or(i64::MIN),
-                until.unwrap_or(i64::MAX),
-                search_pattern(needle),
-                limit as i64
-            ],
-            searched_message,
-        )?;
-        rows.collect()
+        self.search_inner(Some((chat, from, until)), needle, limit)
     }
 
     /// The rows the info panel files as media, documents and links: this
@@ -2026,22 +2287,299 @@ impl Archive {
         rows.collect()
     }
 
-    /// Searches visible message text, filenames, polls, contacts, and places.
-    /// ASCII matching is case-insensitive; other text follows SQLite behavior.
+    /// Searches visible message text, filenames, polls, contacts, and
+    /// places, with the filter grammar of [`crate::search_query`].
+    ///
+    /// Text matches through the FTS5 index when it is built: every free
+    /// term must match by word prefix, accents aside, and a quoted
+    /// phrase exactly. That replaces the old contiguous-substring scan,
+    /// so a word's middle is no longer found except on the fallback
+    /// paths, which keep the scan: when the index is not built (or this
+    /// build has no FTS5), or when a term yields no index token at all
+    /// (an emoji, punctuation). Either way the parsed filters apply the
+    /// same. Locked chats stay out here in SQL as well as in the window.
     pub fn search_messages(&self, needle: &str, limit: usize) -> Result<Vec<Message>> {
-        let sql = format!(
-            "SELECT {SEARCH_COLUMNS}
-             FROM messages
-             WHERE json_valid(content) AND {SEARCHED_TEXT} LIKE ?1 ESCAPE '\\'
-             ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC
-             LIMIT ?2"
+        self.search_inner(None, needle, limit)
+    }
+
+    /// The one search behind both entry points. `scope` is the in-chat
+    /// chat id and its day range; `None` searches every chat but locked
+    /// ones. Filter predicates are built once and shared by the FTS and
+    /// scanning text paths; only the text predicate differs.
+    fn search_inner(
+        &self,
+        scope: Option<(&str, Option<i64>, Option<i64>)>,
+        needle: &str,
+        limit: usize,
+    ) -> Result<Vec<Message>> {
+        use crate::search_query::HasKind;
+
+        let parsed = crate::search_query::parse(needle);
+        // Repeated name filters union their matches; a name that
+        // resolves to nobody resolves the whole search to no rows,
+        // never to everything.
+        let senders = resolve_name_filters(&parsed.from, |value| self.resolve_senders(value))?;
+        if senders.as_ref().is_some_and(|ids| ids.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let chats = resolve_name_filters(&parsed.chats, |value| self.resolve_chats(value))?;
+        if chats.as_ref().is_some_and(|ids| ids.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let usable = self.fts_usable();
+        let mut fts_match = usable.then(|| parsed.fts_match()).flatten();
+        if usable {
+            // Writes only queue their rowids; drain before reading the
+            // index so a search never misses a queued message. A failed
+            // drain leaves the index possibly stale, so fall back to
+            // the scan, which reads the messages themselves.
+            if let Err(error) = self.drain_search_queue() {
+                log::warn!("could not update the message search index before searching: {error}");
+                fts_match = None;
+            }
+        }
+        // `has:link` is decided by the bubble's own link parser over the
+        // fetched rows: fetch three times the limit, keep the rows that
+        // hold a web link, then cut. Fewer than the limit may survive.
+        let fetch = if parsed.has_link() {
+            limit.saturating_mul(3)
+        } else {
+            limit
+        };
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        let mut sql = if let Some(match_expr) = &fts_match {
+            let at = push_value(&mut params, match_expr.clone().into());
+            clauses.push(format!("f.body MATCH {at}"));
+            format!(
+                "SELECT {SEARCH_COLUMNS} FROM messages_fts f JOIN messages ON messages.rowid = f.rowid"
+            )
+        } else {
+            for term in &parsed.terms {
+                if let Some(pattern) = search_pattern(&term.text) {
+                    let at = push_value(&mut params, pattern.into());
+                    clauses.push(format!(
+                        "{} LIKE {at} ESCAPE '\\'",
+                        searched_text("content")
+                    ));
+                }
+            }
+            format!("SELECT {SEARCH_COLUMNS} FROM messages")
+        };
+        clauses.push("json_valid(content)".to_owned());
+        match scope {
+            Some((chat, from, until)) => {
+                // Concrete bounds rather than `? IS NULL OR ...`, so
+                // SQLite walks the `(chat, timestamp)` index.
+                let at = push_value(&mut params, chat.to_owned().into());
+                clauses.push(format!("messages.chat = {at}"));
+                let at = push_value(&mut params, from.unwrap_or(i64::MIN).into());
+                clauses.push(format!("messages.timestamp >= {at}"));
+                let at = push_value(&mut params, until.unwrap_or(i64::MAX).into());
+                clauses.push(format!("messages.timestamp < {at}"));
+                clauses.push("json_extract(content, '$.kind') != 'disappearing_timer'".to_owned());
+            }
+            None => clauses.push(
+                "NOT EXISTS (SELECT 1 FROM chats WHERE chats.id = messages.chat AND chats.locked)"
+                    .to_owned(),
+            ),
+        }
+        if let Some(ids) = &chats {
+            clauses.push(id_list_clause(&mut params, "messages.chat", ids));
+        }
+        if let Some(ids) = &senders {
+            clauses.push(id_list_clause(&mut params, "messages.sender", ids));
+        }
+        for filter in &parsed.has {
+            clauses.push(match filter.kind {
+                HasKind::Photo => {
+                    "json_extract(content, '$.kind') IN ('image', 'video')".to_owned()
+                }
+                HasKind::Document => "json_extract(content, '$.kind') = 'document'".to_owned(),
+                // The exact test is the post-filter below; SQL only
+                // narrows to the kind that can hold a link.
+                HasKind::Link => "json_extract(content, '$.kind') = 'text'".to_owned(),
+            });
+        }
+        // `after:DATE` starts at the day's first instant, `before:DATE`
+        // ends at it: `after:2026-01-02 before:2026-01-03` is that day.
+        for filter in &parsed.after {
+            day_clause(&mut clauses, &mut params, ">=", filter.date);
+        }
+        for filter in &parsed.before {
+            day_clause(&mut clauses, &mut params, "<", filter.date);
+        }
+        sql.push_str(" WHERE ");
+        sql.push_str(&clauses.join(" AND "));
+        sql.push_str(
+            " ORDER BY messages.timestamp DESC, COALESCE(messages.history_order, 9223372036854775807) DESC, messages.rowid DESC",
         );
+        let at = push_value(&mut params, (fetch as i64).into());
+        sql.push_str(&format!(" LIMIT {at}"));
         let mut statement = self.connection.prepare(&sql)?;
-        let rows = statement.query_map(
-            params![search_pattern(needle), limit as i64],
-            searched_message,
-        )?;
-        rows.collect()
+        let rows = statement.query_map(rusqlite::params_from_iter(params), searched_message)?;
+        let mut hits: Vec<Message> = rows.collect::<Result<Vec<Message>>>()?;
+        if parsed.has_link() {
+            hits.retain(|hit| !hit.content.web_links().is_empty());
+            hits.truncate(limit);
+        }
+        Ok(hits)
+    }
+
+    /// The sender ids a `from:` value names: contacts whose folded full,
+    /// first or push name equals it, stored sender names that fold to
+    /// it, and phone digits appearing in an id, each widened across the
+    /// privacy-id map both ways. An ambiguous name names everyone it
+    /// matches. Empty when nobody matches.
+    fn resolve_senders(&self, value: &str) -> Result<Vec<String>> {
+        let needle = crate::util::search_key(value.trim());
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+        let mut ids: Vec<String> = Vec::new();
+        let add = |id: &str, ids: &mut Vec<String>| {
+            if !ids.iter().any(|known| known == id) {
+                ids.push(id.to_owned());
+            }
+        };
+        {
+            let mut statement = self
+                .connection
+                .prepare("SELECT id, full_name, first_name, push_name FROM contacts")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, full, first, push) = row?;
+                let named = [&full, &first, &push]
+                    .into_iter()
+                    .flatten()
+                    .any(|name| crate::util::search_key(name) == needle);
+                if named
+                    || (!digits.is_empty() && id.split('@').next().unwrap_or(&id).contains(&digits))
+                {
+                    add(&id, &mut ids);
+                }
+            }
+        }
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT DISTINCT sender, sender_name FROM messages WHERE sender_name IS NOT NULL",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (sender, name) = row?;
+                if crate::util::search_key(&name) == needle
+                    || (!digits.is_empty()
+                        && sender
+                            .split('@')
+                            .next()
+                            .unwrap_or(&sender)
+                            .contains(&digits))
+                {
+                    add(&sender, &mut ids);
+                }
+            }
+        }
+        self.lid_counterparts(&ids)
+    }
+
+    /// The chat ids an `in:` value names: chats whose folded name equals
+    /// it, a direct contact it names (under either of their ids), and
+    /// ids it spells or whose phone digits it appears in. Empty when
+    /// nobody matches.
+    fn resolve_chats(&self, value: &str) -> Result<Vec<String>> {
+        let needle = crate::util::search_key(value.trim());
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+        let mut ids: Vec<String> = Vec::new();
+        let add = |id: &str, ids: &mut Vec<String>| {
+            if !ids.iter().any(|known| known == id) {
+                ids.push(id.to_owned());
+            }
+        };
+        {
+            let mut statement = self.connection.prepare("SELECT id, name FROM chats")?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, name) = row?;
+                if id == value
+                    || crate::util::search_key(&name) == needle
+                    || (!digits.is_empty() && id.split('@').next().unwrap_or(&id).contains(&digits))
+                {
+                    add(&id, &mut ids);
+                }
+            }
+        }
+        {
+            let mut statement = self
+                .connection
+                .prepare("SELECT id, full_name, first_name, push_name FROM contacts")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, full, first, push) = row?;
+                let named = [&full, &first, &push]
+                    .into_iter()
+                    .flatten()
+                    .any(|name| crate::util::search_key(name) == needle);
+                if named {
+                    add(&id, &mut ids);
+                }
+            }
+        }
+        self.lid_counterparts(&ids)
+    }
+
+    /// `ids` widened with each person's other id from the privacy-id
+    /// map, deduplicated in the order found.
+    fn lid_counterparts(&self, ids: &[String]) -> Result<Vec<String>> {
+        let mut widened: Vec<String> = ids.to_vec();
+        for id in ids {
+            let (user, domain) = match id.split_once('@') {
+                Some((user, domain)) => (user, domain),
+                None => (id.as_str(), ""),
+            };
+            let other = if domain == "lid" {
+                self.connection
+                    .query_row("SELECT pn FROM lids WHERE lid = ?1", params![user], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .optional()?
+                    .map(|pn| format!("{pn}@s.whatsapp.net"))
+            } else {
+                self.connection
+                    .query_row("SELECT lid FROM lids WHERE pn = ?1", params![user], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .optional()?
+                    .map(|lid| format!("{lid}@lid"))
+            };
+            if let Some(other) = other
+                && !widened.contains(&other)
+            {
+                widened.push(other);
+            }
+        }
+        Ok(widened)
     }
 
     /// Runs `sql` on the archive, for tests that need a row it cannot read.
@@ -3236,10 +3774,25 @@ impl Archive {
     /// failure leaves the archive as it was rather than half emptied.
     pub fn clear(&self) -> Result<()> {
         let batch = Batch::begin(&self.connection)?;
-        batch.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM contact_notes;",
-        )?;
-        batch.commit()
+        // Deleting the messages only queues their rowids now; the index
+        // and queue go explicitly in the same transaction, when this
+        // build has them.
+        let index = if self.fts_ready {
+            "DELETE FROM messages_fts; DELETE FROM messages_fts_queue;"
+        } else {
+            ""
+        };
+        batch.execute_batch(&format!(
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM contact_notes; {index}"
+        ))?;
+        batch.commit()?;
+        // The index and queue are empty with the messages, so an empty
+        // index is complete again; recording that keeps search on the
+        // index for what arrives next in this same run.
+        if self.fts_ready {
+            let _ = self.set_meta(SEARCH_INDEX_KEY, "1");
+        }
+        Ok(())
     }
 
     /// Clears the archive and makes the deleted rows hard to recover from the
@@ -4411,6 +4964,704 @@ pub(crate) mod tests {
         let hits = archive.search_messages("e", 1).expect("search");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "m3", "newest first");
+    }
+
+    #[test]
+    fn the_test_archive_builds_an_fts5_index() {
+        let archive = Archive::in_memory().expect("opens");
+        assert!(
+            archive.fts_ready(),
+            "this build must ship FTS5, or search silently scans instead"
+        );
+        archive.execute_for_tests(
+            "CREATE VIRTUAL TABLE probe_fts USING fts5(body, tokenize = 'unicode61 remove_diacritics 2');
+             INSERT INTO probe_fts(body) VALUES ('café');",
+        );
+        let count: i64 = archive
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM probe_fts WHERE body MATCH '\"cafe\"'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the probe matches without accents");
+        assert_eq!(count, 1);
+    }
+
+    /// Inserts a text message in `chat` and returns it ready to file.
+    fn text_message(chat: &str, id: &str, at: i64, body: &str) -> Message {
+        let mut row = message(chat, id, at, false);
+        row.content = Content::text(body);
+        row
+    }
+
+    fn hit_ids(hits: &[Message]) -> Vec<String> {
+        hits.iter().map(|hit| hit.id.clone()).collect()
+    }
+
+    fn index_rows(archive: &Archive) -> i64 {
+        archive
+            .connection
+            .query_row("SELECT COUNT(*) FROM messages_fts", [], |row| row.get(0))
+            .expect("count index rows")
+    }
+
+    fn queue_rows(archive: &Archive) -> i64 {
+        archive
+            .connection
+            .query_row("SELECT COUNT(*) FROM messages_fts_queue", [], |row| {
+                row.get(0)
+            })
+            .expect("count queued rows")
+    }
+
+    #[test]
+    fn search_is_accent_insensitive_and_matches_at_word_starts() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        assert!(archive.search_index_ready());
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        for row in [
+            text_message(chat, "m1", 10, "café au lait"),
+            text_message(chat, "m2", 20, "cafe racer"),
+            text_message(chat, "m3", 30, "mañana el niño"),
+            text_message(chat, "m4", 40, "über cool"),
+            text_message(chat, "m5", 50, "tiếng Việt hay"),
+            text_message(chat, "m6", 60, "άλφα βήτα"),
+            text_message(chat, "m7", 70, "Weißwurst"),
+            text_message(chat, "m8", 80, "the Difference Engine assembles"),
+        ] {
+            archive.insert_message(&row, None).expect("insert");
+        }
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        // Accents fold both ways, in every script the tokenizer folds.
+        assert_eq!(search("cafe"), ["m2", "m1"]);
+        assert_eq!(search("café"), ["m2", "m1"]);
+        assert_eq!(search("manana"), ["m3"]);
+        assert_eq!(search("nino"), ["m3"]);
+        assert_eq!(search("uber"), ["m4"]);
+        assert_eq!(search("tieng"), ["m5"]);
+        assert_eq!(search("viet"), ["m5"]);
+        assert_eq!(search("άλφα"), ["m6"]);
+        // The tokenizer's diacritic removal (level 2) folds Latin and
+        // Vietnamese marks but not the Greek tonos, so the unaccented
+        // spelling does not find the accented word.
+        assert!(search("αλφα").is_empty());
+        // `unicode61 remove_diacritics` does not fold ß to ss (name
+        // search does, the index does not), so only the word as written
+        // finds Weißwurst.
+        assert!(search("weiss").is_empty());
+        assert_eq!(search("weiß"), ["m7"]);
+        // A term matches at a word's start, not inside it: the change
+        // from the old substring scan, except on the scanning fallback.
+        assert_eq!(search("assemb"), ["m8"]);
+        assert!(search("sembl").is_empty(), "mid-word no longer matches");
+        // Free terms are all required, anywhere in the message.
+        assert_eq!(search("difference engine"), ["m8"]);
+        assert_eq!(search("engine difference"), ["m8"]);
+        assert!(search("difference zebra").is_empty());
+        // A quoted phrase must appear as written.
+        assert_eq!(search("\"difference engine\""), ["m8"]);
+        assert!(search("\"engine difference\"").is_empty());
+    }
+
+    #[test]
+    fn a_tokenless_query_falls_back_to_scanning_the_text() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "fire 🔥 now"), None)
+            .expect("insert");
+        archive
+            .insert_message(&text_message(chat, "m2", 20, "really?! yes"), None)
+            .expect("insert");
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        // An emoji or punctuation alone yields no index token, so the
+        // whole text predicate scans, filters included.
+        assert_eq!(search("🔥"), ["m1"]);
+        assert_eq!(search("?!"), ["m2"]);
+        assert_eq!(search("fire 🔥"), ["m1"]);
+    }
+
+    #[test]
+    fn search_without_a_finished_index_scans_like_before() {
+        // Rows filed before the index existed: the table is empty and
+        // no rebuild is recorded, so search scans and accents matter.
+        let archive = Archive::in_memory().expect("opens");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "café legacy rows"), None)
+            .expect("insert");
+        archive.execute_for_tests(
+            "DELETE FROM messages_fts; DELETE FROM meta WHERE key = 'messages_fts_v1';",
+        );
+        assert!(!archive.search_index_ready());
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        assert_eq!(search("café"), ["m1"], "the scan finds the text as written");
+        assert!(search("cafe").is_empty(), "the scan does not fold accents");
+        // The rebuild populates the legacy rows by rowid ranges.
+        assert_eq!(archive.rebuild_search_index().expect("rebuild"), 1);
+        assert!(archive.search_index_ready());
+        assert_eq!(search("cafe"), ["m1"]);
+    }
+
+    #[test]
+    fn search_without_the_fts5_module_scans_like_before() {
+        let mut archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "café in a scan"), None)
+            .expect("insert");
+        // As a build without the module leaves it: the flag the probe
+        // sets is cleared, and every search takes the scanning path.
+        archive.fts_ready = false;
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        assert_eq!(search("café"), ["m1"]);
+        assert!(search("cafe").is_empty());
+    }
+
+    #[test]
+    fn kind_filters_match_the_media_lists_kinds() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        let media = || crate::model::Media {
+            mime: "application/octet-stream".into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: crate::model::MediaState::Idle,
+        };
+        let mut image = message(chat, "photo1", 10, false);
+        image.content = Content::Image {
+            caption: Some("engine diagram".into()),
+            media: media(),
+            motion: None,
+        };
+        let mut video = message(chat, "video1", 20, false);
+        video.content = Content::Video {
+            caption: Some("engine clip".into()),
+            media: media(),
+            seconds: Some(3),
+            gif: false,
+            note: false,
+        };
+        let mut document = message(chat, "doc1", 30, false);
+        document.content = Content::Document {
+            media: media(),
+            file_name: "engine notes.pdf".into(),
+            caption: None,
+            pages: None,
+        };
+        for row in [
+            image,
+            video,
+            document,
+            text_message(chat, "link1", 40, "engine see https://example.com/page"),
+            text_message(chat, "plain1", 50, "engine plain"),
+        ] {
+            archive.insert_message(&row, None).expect("insert");
+        }
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        assert_eq!(search("engine has:photo"), ["video1", "photo1"]);
+        assert_eq!(search("has:photo"), ["video1", "photo1"], "filters alone");
+        assert_eq!(search("engine has:document"), ["doc1"]);
+        assert_eq!(search("has:link"), ["link1"]);
+        assert_eq!(search("engine has:link"), ["link1"]);
+        assert!(
+            search("has:photo has:document").is_empty(),
+            "kind filters combine as a conjunction"
+        );
+        // An unknown kind stays literal text: nothing says "has:video".
+        assert!(search("engine has:video").is_empty());
+        // In-chat search takes the same filters.
+        let in_chat = |needle: &str| {
+            hit_ids(
+                &archive
+                    .search_chat_messages(chat, needle, None, None, 50)
+                    .expect("search"),
+            )
+        };
+        assert_eq!(in_chat("engine has:photo"), ["video1", "photo1"]);
+        assert_eq!(in_chat("has:link"), ["link1"]);
+    }
+
+    #[test]
+    fn date_filters_bound_the_local_day() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        let day = jiff::civil::Date::new(2026, 1, 15).expect("a day");
+        let (start, end) = crate::util::day_bounds(day).expect("the day's bounds");
+        for (id, at) in [
+            ("before", start - 1),
+            ("atstart", start),
+            ("last", end - 1),
+            ("after", end),
+        ] {
+            archive
+                .insert_message(&text_message(chat, id, at, "boundary marker"), None)
+                .expect("insert");
+        }
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        // `after:` keeps the day's first instant; `before:` stops there.
+        assert_eq!(
+            search(&format!("boundary after:{day}")),
+            ["after", "last", "atstart"]
+        );
+        assert_eq!(search(&format!("boundary before:{day}")), ["before"]);
+        let tomorrow = day.tomorrow().expect("the next day");
+        assert_eq!(
+            search(&format!("boundary after:{day} before:{tomorrow}")),
+            ["last", "atstart"],
+            "the two filters together are the day itself"
+        );
+        // A day that does not exist is literal text, not a filter.
+        assert!(search("boundary before:2026-02-30").is_empty());
+        // Filters alone, without a word, work too.
+        assert_eq!(
+            search(&format!("after:{day}")),
+            ["after", "last", "atstart"]
+        );
+    }
+
+    #[test]
+    fn name_filters_resolve_names_ids_and_digits() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let ada = "15550001111@s.whatsapp.net";
+        let grace = "15550002222@s.whatsapp.net";
+        let pete = "15550003333@s.whatsapp.net";
+        let sam_one = "15550004444@s.whatsapp.net";
+        let sam_two = "15550005555@s.whatsapp.net";
+        let group = "120363000000001@g.us";
+        archive.ensure_chat(ada, "Ada Lovelace").expect("ada chat");
+        archive
+            .ensure_chat(grace, "Grace Hopper")
+            .expect("grace chat");
+        archive.ensure_chat(group, "Book Club").expect("group");
+        archive
+            .ensure_chat(sam_one, "Sam One")
+            .expect("sam one chat");
+        archive
+            .ensure_chat(sam_two, "Sam Two")
+            .expect("sam two chat");
+        for contact in [
+            Contact {
+                id: ada.into(),
+                full_name: Some("Ada Lovelace".into()),
+                first_name: Some("Ada".into()),
+                push_name: Some("Ada L.".into()),
+            },
+            Contact {
+                id: grace.into(),
+                full_name: Some("Grace Hopper".into()),
+                first_name: Some("Grace".into()),
+                push_name: Some("Amazing Grace".into()),
+            },
+            Contact {
+                id: sam_one.into(),
+                full_name: Some("Sam One".into()),
+                first_name: Some("Sam".into()),
+                push_name: None,
+            },
+            Contact {
+                id: sam_two.into(),
+                full_name: Some("Sam Two".into()),
+                first_name: Some("Sam".into()),
+                push_name: None,
+            },
+        ] {
+            archive.upsert_contact(&contact).expect("contact");
+        }
+        // Ada also speaks under her privacy id.
+        archive.execute_for_tests("INSERT INTO lids (lid, pn) VALUES ('999888777', '15550001111')");
+
+        let filed = |chat: &str, id: &str, at: i64, sender: &str, body: &str| {
+            let mut row = text_message(chat, id, at, body);
+            row.sender = sender.to_owned();
+            archive.insert_message(&row, None).expect("insert");
+        };
+        filed(ada, "a1", 10, ada, "orchard from ada");
+        filed(ada, "a2", 20, "999888777@lid", "orchard from her other id");
+        filed(grace, "g1", 30, grace, "orchard from grace");
+        filed(group, "grp1", 40, grace, "orchard in the group");
+        let mut pete_row = text_message(group, "grp2", 50, "orchard from pete");
+        pete_row.sender = pete.to_owned();
+        pete_row.sender_name = Some("Pushy Pete".into());
+        archive.insert_message(&pete_row, None).expect("insert");
+        filed(sam_one, "s1", 60, sam_one, "orchard from sam one");
+        filed(sam_two, "s2", 70, sam_two, "orchard from sam two");
+
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        // First, full and push names, quoted or not; the privacy id goes
+        // with its phone number both ways.
+        assert_eq!(search("orchard from:ada"), ["a2", "a1"]);
+        assert_eq!(search("orchard from:\"Ada Lovelace\""), ["a2", "a1"]);
+        assert_eq!(search("orchard from:\"Ada L.\""), ["a2", "a1"]);
+        assert_eq!(search("orchard from:grace"), ["grp1", "g1"]);
+        // A stored sender name names its sender, contact or not.
+        assert_eq!(search("orchard from:\"Pushy Pete\""), ["grp2"]);
+        // An ambiguous name is everyone's.
+        assert_eq!(search("orchard from:sam"), ["s2", "s1"]);
+        // Phone digits match inside the id.
+        assert_eq!(search("orchard from:001111"), ["a2", "a1"]);
+        // An unresolved name matches nothing, never everything.
+        assert!(search("orchard from:nobody").is_empty());
+        // Chats by their name, by a direct contact's name, by digits.
+        assert_eq!(search("orchard in:\"Book Club\""), ["grp2", "grp1"]);
+        assert_eq!(search("orchard in:ada"), ["a2", "a1"]);
+        assert_eq!(search("orchard in:363000"), ["grp2", "grp1"]);
+        assert!(search("orchard in:narnia").is_empty());
+        // In-chat, the same filters apply inside the chat.
+        let in_chat = |needle: &str| {
+            hit_ids(
+                &archive
+                    .search_chat_messages(group, needle, None, None, 50)
+                    .expect("search"),
+            )
+        };
+        assert_eq!(in_chat("orchard from:grace"), ["grp1"]);
+        assert!(in_chat("orchard in:ada").is_empty());
+    }
+
+    #[test]
+    fn literal_colons_and_quoted_filter_lookalikes_search_as_text() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        let other = "2@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive.ensure_chat(other, "Bo").expect("chat");
+        archive
+            .insert_message(
+                &text_message(chat, "m1", 10, "the subject:hi tag, from: ada wrote"),
+                None,
+            )
+            .expect("insert");
+        archive
+            .insert_message(
+                &text_message(other, "m2", 20, "from: ada is just text here"),
+                None,
+            )
+            .expect("insert");
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        // An unknown key keeps its colon and searches as words.
+        assert_eq!(search("subject:hi"), ["m1"]);
+        // Quoted, the lookalike is a literal phrase.
+        assert_eq!(search("\"from: ada\""), ["m2", "m1"]);
+        // Unquoted, it is the filter: no contact or sender named Ada
+        // here, so it resolves to nobody rather than to the text.
+        assert!(search("from:ada").is_empty());
+    }
+
+    #[test]
+    fn edits_deletes_and_replays_keep_the_index_in_step() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        let fts_rows = |archive: &Archive| {
+            archive
+                .connection
+                .query_row("SELECT COUNT(*) FROM messages_fts", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .expect("count")
+        };
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "septimus reappears"), None)
+            .expect("insert");
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        assert_eq!(search("septimus"), ["m1"]);
+        assert_eq!(fts_rows(&archive), 1);
+        // An edit rewrites what the index holds for the row.
+        assert!(
+            archive
+                .set_edited_content(chat, "m1", &Content::text("octavia arrives"), &[])
+                .expect("edit")
+        );
+        assert!(search("septimus").is_empty());
+        assert_eq!(search("octavia"), ["m1"]);
+        assert_eq!(fts_rows(&archive), 1);
+        // A replayed copy of the same message adds no second index row.
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "octavia arrives"), None)
+            .expect("insert");
+        assert_eq!(search("octavia"), ["m1"]);
+        assert_eq!(fts_rows(&archive), 1);
+        assert!(archive.search_index_ready());
+        // Deleting for me takes the words out, and the barrier keeps a
+        // replay from bringing them back.
+        assert!(archive.delete_message(chat, "m1").expect("delete"));
+        assert!(search("octavia").is_empty());
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "octavia arrives"), None)
+            .expect("insert");
+        assert!(search("octavia").is_empty(), "the barrier stands");
+        // Clearing the chat empties its hits; the chat itself stays.
+        archive
+            .insert_message(&text_message(chat, "m2", 20, "septimus returns"), None)
+            .expect("insert");
+        assert_eq!(search("septimus"), ["m2"]);
+        archive.clear_chat(chat).expect("clear chat");
+        assert!(search("septimus").is_empty());
+        // Clearing the whole archive empties the index with it, and the
+        // next message is searchable again straight away.
+        archive
+            .insert_message(&text_message(chat, "m3", 30, "septimus again"), None)
+            .expect("insert");
+        archive.clear().expect("clear all");
+        assert!(search("septimus").is_empty());
+        assert_eq!(fts_rows(&archive), 0);
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m4", 40, "septimus postclear"), None)
+            .expect("insert");
+        assert_eq!(search("septimus"), ["m4"]);
+        assert!(archive.search_index_ready());
+    }
+
+    #[test]
+    fn writes_queue_their_rowids_and_the_drain_indexes_them_in_bulk() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "queuedword here"), None)
+            .expect("insert");
+        assert_eq!(queue_rows(&archive), 1, "the write queued its rowid");
+        assert_eq!(
+            index_rows(&archive),
+            0,
+            "nothing is indexed until the drain"
+        );
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        assert_eq!(queue_rows(&archive), 0);
+        assert_eq!(index_rows(&archive), 1);
+        assert_eq!(archive.drain_search_queue().expect("drain again"), 0);
+        let search = |needle: &str| hit_ids(&archive.search_messages(needle, 50).expect("search"));
+        assert_eq!(search("queuedword"), ["m1"]);
+        // An edit queues the rowid again; the drain replaces its terms.
+        assert!(
+            archive
+                .set_edited_content(chat, "m1", &Content::text("replacementword"), &[])
+                .expect("edit")
+        );
+        assert_eq!(queue_rows(&archive), 1);
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        assert!(search("queuedword").is_empty());
+        assert_eq!(search("replacementword"), ["m1"]);
+        assert_eq!(index_rows(&archive), 1);
+        // A deletion queues too; the drain removes the index row.
+        assert!(archive.delete_message(chat, "m1").expect("delete"));
+        assert_eq!(queue_rows(&archive), 1);
+        assert_eq!(archive.drain_search_queue().expect("drain"), 0);
+        assert_eq!(queue_rows(&archive), 0);
+        assert_eq!(index_rows(&archive), 0);
+        assert!(search("replacementword").is_empty());
+        // A queued delete followed by a fresh insert (the rowid is
+        // reused on an empty table, and queued only once) drains to the
+        // new row's words, never the old row's.
+        archive
+            .insert_message(&text_message(chat, "m3", 30, "firstword text"), None)
+            .expect("insert");
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        assert!(archive.delete_message(chat, "m3").expect("delete"));
+        archive
+            .insert_message(&text_message(chat, "m4", 40, "secondword text"), None)
+            .expect("insert");
+        assert_eq!(queue_rows(&archive), 1, "one queue entry for the rowid");
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        assert!(search("firstword").is_empty());
+        assert_eq!(search("secondword"), ["m4"]);
+        assert_eq!(index_rows(&archive), 1);
+        assert!(archive.search_index_ready(), "counts agree after drains");
+    }
+
+    #[test]
+    fn invalid_content_is_never_indexed() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        // Unreadable rows carry blob content (invalid text JSON cannot
+        // be inserted at all: the partial indexes reject it).
+        archive.execute_for_tests(&format!(
+            "INSERT INTO messages (chat, id, sender, from_me, timestamp, content) \
+             VALUES ('{chat}', 'bad', '{chat}', 0, 10, x'00')"
+        ));
+        // Every insert queues; the drain's bulk `json_valid` join is
+        // what keeps invalid content out of the index.
+        assert_eq!(queue_rows(&archive), 1);
+        assert_eq!(archive.drain_search_queue().expect("drain"), 0);
+        assert_eq!(queue_rows(&archive), 0);
+        assert_eq!(index_rows(&archive), 0);
+        archive
+            .insert_message(&text_message(chat, "m1", 20, "validword text"), None)
+            .expect("insert");
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        // Editing a row to invalid content queues it; the drain drops
+        // its index row and inserts nothing.
+        archive.execute_for_tests("UPDATE messages SET content = x'00' WHERE id = 'm1'");
+        assert_eq!(queue_rows(&archive), 1);
+        assert_eq!(archive.drain_search_queue().expect("drain"), 0);
+        assert_eq!(index_rows(&archive), 0);
+        assert!(
+            archive
+                .search_messages("validword", 10)
+                .expect("search")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_search_drains_the_queue_before_reading_the_index() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "searchdrains word"), None)
+            .expect("insert");
+        assert_eq!(queue_rows(&archive), 1);
+        let hits = archive.search_messages("searchdrains", 10).expect("search");
+        assert_eq!(hit_ids(&hits), ["m1"]);
+        assert_eq!(queue_rows(&archive), 0, "the search drained first");
+    }
+
+    #[test]
+    fn a_queue_left_behind_by_an_ended_run_drains_at_the_next_open() {
+        let directory = tempfile::tempdir().expect("a wallet");
+        let path = directory.path().join("archive.db");
+        let chat = "1@s.whatsapp.net";
+        {
+            let archive = Archive::open_encrypted_for_test(&path, &[7; 32]).expect("opens");
+            archive.rebuild_search_index().expect("index");
+            archive.ensure_chat(chat, "Ada").expect("chat");
+            archive
+                .insert_message(&text_message(chat, "m1", 10, "crashword pending"), None)
+                .expect("insert");
+            assert_eq!(queue_rows(&archive), 1);
+            // The run ends here without draining, as an exit mid-sync would.
+        }
+        let archive = Archive::open_encrypted_for_test(&path, &[7; 32]).expect("reopens");
+        assert!(archive.fts_ready());
+        assert_eq!(queue_rows(&archive), 1, "the queue survived");
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        let hits = archive.search_messages("crashword", 10).expect("search");
+        assert_eq!(hit_ids(&hits), ["m1"]);
+        assert!(archive.search_index_ready());
+    }
+
+    #[test]
+    fn clear_leaves_no_queue_or_index_rows() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(chat, "m1", 10, "clearword one"), None)
+            .expect("insert");
+        archive
+            .insert_message(&text_message(chat, "m2", 20, "clearword two"), None)
+            .expect("insert");
+        assert_eq!(queue_rows(&archive), 2);
+        archive.clear().expect("clear");
+        assert_eq!(queue_rows(&archive), 0);
+        assert_eq!(index_rows(&archive), 0);
+        assert!(
+            archive
+                .search_messages("clearword", 10)
+                .expect("search")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_privacy_id_merge_moves_the_index_with_the_messages() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let lid_chat = "999888777@lid";
+        let phone_chat = "15550001111@s.whatsapp.net";
+        archive.ensure_chat(lid_chat, "Ada").expect("chat");
+        archive
+            .insert_message(&text_message(lid_chat, "lm1", 10, "mergedword hello"), None)
+            .expect("insert");
+        let hits = archive.search_messages("mergedword", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].chat, lid_chat);
+        archive.put_lid("999888777", "15550001111").expect("merge");
+        let hits = archive.search_messages("mergedword", 10).expect("search");
+        assert_eq!(hits.len(), 1, "one hit after the merge: {hits:?}");
+        assert_eq!(hits[0].chat, phone_chat);
+        assert!(archive.search_index_ready(), "no orphan index rows");
+    }
+
+    #[test]
+    fn broadcast_adoption_moves_the_index_with_the_messages() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let list = "15550009999@broadcast";
+        let peer = "15550007777@s.whatsapp.net";
+        archive.ensure_chat(list, "List").expect("chat");
+        let mut row = text_message(list, "b1", 10, "broadcastword travels");
+        row.sender = peer.to_owned();
+        archive.insert_message(&row, None).expect("insert");
+        let hits = archive
+            .search_messages("broadcastword", 10)
+            .expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].chat, list);
+        archive
+            .adopt_broadcast_list(
+                list,
+                &[(peer.to_owned(), peer.to_owned(), "Peer".to_owned())],
+            )
+            .expect("adopt");
+        let hits = archive
+            .search_messages("broadcastword", 10)
+            .expect("search");
+        assert_eq!(hits.len(), 1, "one hit after adopting: {hits:?}");
+        assert_eq!(hits[0].chat, peer);
+        assert!(archive.search_index_ready(), "no orphan index rows");
+    }
+
+    #[test]
+    fn the_global_search_leaves_locked_chats_out_in_sql() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let locked = "1@s.whatsapp.net";
+        let open = "2@s.whatsapp.net";
+        archive.ensure_chat(locked, "Ada").expect("chat");
+        archive.ensure_chat(open, "Bo").expect("chat");
+        archive.execute_for_tests(&format!(
+            "UPDATE chats SET locked = 1 WHERE id = '{locked}'"
+        ));
+        archive
+            .insert_message(&text_message(locked, "m1", 10, "secretword here"), None)
+            .expect("insert");
+        archive
+            .insert_message(&text_message(open, "m2", 20, "secretword there"), None)
+            .expect("insert");
+        let hits = archive.search_messages("secretword", 10).expect("search");
+        assert_eq!(hit_ids(&hits), ["m2"], "the locked chat is out in SQL");
+        // Inside the locked chat itself, its own search is unchanged.
+        let hits = archive
+            .search_chat_messages(locked, "secretword", None, None, 10)
+            .expect("search");
+        assert_eq!(hit_ids(&hits), ["m1"]);
     }
 
     #[test]

@@ -326,6 +326,123 @@ fn history_write_bench() {
     );
 }
 
+/// What the FTS5 index costs and buys: populate time and size on a
+/// synthetic archive, ingest with the queueing triggers (plus one bulk
+/// drain, amortized) against ingest without them, and `LIKE` against
+/// FTS latency for a common word, two words, a rare word and a
+/// tokenless emoji query. Ignored like the history bench;
+/// `ZAPWELL_BENCH_MESSAGES` and `ZAPWELL_BENCH_CHATS` scale it. All
+/// data is synthetic.
+#[test]
+#[ignore = "a benchmark: run alone with --ignored --nocapture"]
+fn search_index_bench() {
+    let chats = setting("ZAPWELL_BENCH_CHATS", 2_000);
+    let messages = setting("ZAPWELL_BENCH_MESSAGES", 40_000);
+    let row = |i: usize| {
+        let chat = format!("chat{}@s.whatsapp.net", i % chats.max(1));
+        let mut row = crate::archive::tests::message(
+            &chat,
+            &format!("m{i}"),
+            1_700_000_000 + i as i64,
+            false,
+        );
+        let mut body = format!(
+            "synthetic message {i} ordinary chat text about topic{} with several common words \
+             and a longer sentence or two for the index to hold",
+            i % 977
+        );
+        if i.is_multiple_of(997) {
+            body.push_str(" 🔥");
+        }
+        if i == 4242 {
+            body.push_str(" quixotic zebrafish");
+        }
+        row.content = Content::text(body);
+        row
+    };
+    let fill = |archive: &Archive| {
+        archive.begin_batch().expect("batch");
+        for i in 0..messages {
+            archive.insert_message(&row(i), None).expect("insert");
+        }
+        archive.end_batch().expect("commit");
+    };
+
+    // Ingest with the queueing triggers plus one bulk drain of
+    // everything they queued, against ingest without any of it.
+    let indexed = Archive::in_memory().unwrap();
+    let queued_fill = measure(|| fill(&indexed));
+    let drained = measure(|| {
+        indexed.drain_search_queue().expect("drain");
+    });
+    let with_triggers = queued_fill.seconds + drained.seconds;
+    let plain = Archive::in_memory().unwrap();
+    plain.execute_for_tests(
+        "DROP TRIGGER messages_fts_ai; DROP TRIGGER messages_fts_au; DROP TRIGGER messages_fts_ad;",
+    );
+    let without_triggers = measure(|| fill(&plain));
+    let overhead = if without_triggers.seconds > 0.0 {
+        (with_triggers - without_triggers.seconds) / without_triggers.seconds * 100.0
+    } else {
+        0.0
+    };
+    println!(
+        "ingest: {messages} messages with queue triggers in {:.2} s + drain {:.2} s = {:.2} s, without in {:.2} s ({overhead:+.1}%)",
+        queued_fill.seconds, drained.seconds, with_triggers, without_triggers.seconds
+    );
+
+    // Populate time and size delta on a file archive, then latency.
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("archive.db");
+    let archive = Archive::open_encrypted_for_test(&path, &[9; 32]).unwrap();
+    archive.execute_for_tests(
+        "DROP TRIGGER messages_fts_ai; DROP TRIGGER messages_fts_au; DROP TRIGGER messages_fts_ad;",
+    );
+    fill(&archive);
+    let before = size(&path) + size(&path.with_extension("db-wal"));
+    let populate = measure(|| {
+        archive.rebuild_search_index().expect("populate");
+    });
+    let after = size(&path) + size(&path.with_extension("db-wal"));
+    println!(
+        "populate: {} rows in {:.2} s; archive {:.1} MiB before, {:.1} MiB after (+{:.1} MiB)",
+        messages,
+        populate.seconds,
+        mib(before),
+        mib(after),
+        mib(after.saturating_sub(before)),
+    );
+
+    let queries = [
+        ("common word", "synthetic"),
+        ("two words", "ordinary longer"),
+        ("rare word", "quixotic"),
+        ("tokenless emoji", "🔥"),
+    ];
+    let runs = 10;
+    let average = |query: &str| {
+        let started = Instant::now();
+        let mut found = 0;
+        for _ in 0..runs {
+            found = archive.search_messages(query, 50).expect("search").len();
+        }
+        (
+            started.elapsed().as_secs_f64() * 1000.0 / runs as f64,
+            found,
+        )
+    };
+    for (label, query) in queries {
+        let (fts_ms, fts_hits) = average(query);
+        println!("fts  {label}: {fts_ms:.2} ms/search, {fts_hits} hits");
+    }
+    // No finished rebuild recorded: the scanning fallback path.
+    archive.set_meta("messages_fts_v1", "0").expect("meta");
+    for (label, query) in queries {
+        let (like_ms, like_hits) = average(query);
+        println!("like {label}: {like_ms:.2} ms/search, {like_hits} hits");
+    }
+}
+
 fn test_worker() -> (Worker, std::sync::mpsc::Receiver<Event>) {
     let (mut worker, events, _commands, _wa) = super::receipt_tests::worker();
     worker.me_pn = Some(ME_IN_GROUPS.to_owned());

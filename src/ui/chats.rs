@@ -1239,7 +1239,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
             &palette,
             Icon::Search,
             "No results",
-            "Try another name, number, or message text.",
+            "Try another word, or filter with from:, in:, has:, before: or after:.",
         );
         return;
     }
@@ -1294,8 +1294,25 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
             }
             if !hits.is_empty() {
                 section(ui, &palette, "Messages");
+                // Hits arrive newest first across every chat; group them
+                // by chat in first-appearance order, keeping that order
+                // inside each chat, under the chat's name as a subheader.
+                let mut groups: Vec<(&str, Vec<&Message>)> = Vec::new();
                 for hit in &hits {
-                    ui.push_id(("hit", &hit.chat, &hit.id), |ui| hit_row(app, ui, hit));
+                    match groups.iter_mut().find(|(chat, _)| *chat == hit.chat) {
+                        Some((_, group)) => group.push(hit),
+                        None => groups.push((hit.chat.as_str(), vec![hit])),
+                    }
+                }
+                for (chat, group) in &groups {
+                    let title = match app.chat(chat) {
+                        Some(found) => app.chat_title(&found.clone()),
+                        None => app.display_name_or(chat, None),
+                    };
+                    section(ui, &palette, &title);
+                    for hit in group {
+                        ui.push_id(("hit", &hit.chat, &hit.id), |ui| hit_row(app, ui, hit));
+                    }
                 }
             }
             if !contacts.is_empty() || offer_self {

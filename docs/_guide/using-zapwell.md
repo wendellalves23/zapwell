@@ -961,7 +961,20 @@ messages stored on this computer; and finds contacts without an existing chat.
 Names match as they do in **New chat**: each word you type can start a word of
 the name, in order, so `will shak` finds William Shakespeare. Case and accents in
 names do not matter: `angela` finds Ângela. Use `↑`/`↓` to select a matching chat and Enter to open it ready for typing.
-Click a message result to jump to it, or a contact to start a chat. Use
+Click a message result to jump to it, or a contact to start a chat.
+
+Message search matches whole words by their start, case-insensitive and
+insensitive to Latin accents (`cafe` finds a message about café), and every word you type must be found
+somewhere in the message; put a phrase in quotes to find it as written. The
+middle of a word is no longer found, except for searches made only of symbols
+or emoji, which look inside the text as before. Results are grouped by chat
+under the chat's name. Filters narrow the matches, alone or with words:
+`from:` a sender's name in quotes when it has spaces (`from:"Ada Lovelace"`),
+`in:` a chat's name, `has:photo` (pictures and videos), `has:document`,
+`has:link`, and `before:` / `after:` a day such as `2026-01-02` (`after:` keeps
+that day, `before:` stops before it). A name that matches nobody gives no
+results rather than every message. The same filters work in a chat's own
+search. Use
 `Alt+↑/↓`, or `Ctrl+Shift+[` and `Ctrl+Shift+]` as in WhatsApp, to switch chats
 without leaving the composer (Command instead of Ctrl on macOS), and
 `Ctrl+1` through `Ctrl+9` to open the chat at that position in the list. Within an open

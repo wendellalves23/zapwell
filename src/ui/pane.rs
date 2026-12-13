@@ -336,7 +336,10 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                 &palette,
                 Icon::Search,
                 &crate::i18n::gettext(app.locale, "No messages found"),
-                &crate::i18n::gettext(app.locale, "Try another word or pick a different day."),
+                &crate::i18n::gettext(
+                    app.locale,
+                    "Try another word or a filter like has:photo, or pick a different day.",
+                ),
             );
         }
         return;

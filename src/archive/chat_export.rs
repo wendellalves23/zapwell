@@ -27,6 +27,9 @@ impl Archive {
         let key = super::encryption::key_for(path)?;
         Ok(Self {
             connection: super::encryption::read_only(path, &key)?,
+            // A read-only reader never searches, and its connection could
+            // not create the index's triggers in any case.
+            fts_ready: false,
         })
     }
 

@@ -53,6 +53,7 @@ pub mod proxy;
 pub mod qr;
 pub mod safety;
 mod screen;
+pub mod search_query;
 pub mod settings;
 pub mod single_instance;
 pub mod sticker_meta;

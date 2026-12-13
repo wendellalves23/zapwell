@@ -1174,6 +1174,13 @@ pub async fn run(
     worker.backfill_hd_copies();
     worker.backfill_group_status_mentions();
     worker.backfill_interactive();
+    worker.backfill_search_index();
+    // Anything queued before the index was rebuilt, or left queued by a
+    // run that ended mid-sync, lands in the index before serving.
+    let queued_at_start = worker.pump_search_index();
+    if queued_at_start > 0 {
+        log::info!("indexed {queued_at_start} queued archived messages for search at startup");
+    }
     worker.adopt_broadcast_lists();
     worker.relocate_media();
     discard_attachment_staging(&worker.dirs.media_cache_dir());
@@ -1285,6 +1292,7 @@ pub async fn run(
                 worker.pump_prefetch();
                 worker.pump_scheduled();
                 worker.pump_snoozed();
+                worker.pump_search_index();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
                 worker.prune_group_history();
@@ -4439,6 +4447,48 @@ impl Worker {
                 "attachments: {moved} re-pointed to {}, {forgotten} to fetch again",
                 self.dirs.media_cache_dir().display()
             );
+        }
+    }
+
+    /// Builds the FTS5 search index once, after the backfills that
+    /// rewrite message content and before broadcast adoption. Later
+    /// writes queue their rowids and drain into the index in bulk
+    /// (`pump_search_index`). A recorded, count-matching index is left
+    /// alone; anything else is rebuilt, and the rebuild records itself
+    /// complete only when it finished. Only the count and the time are
+    /// logged, never anything searched or indexed.
+    fn backfill_search_index(&mut self) {
+        if !self.archive.fts_ready() || self.archive.search_index_ready() {
+            return;
+        }
+        let started = Instant::now();
+        match self.archive.rebuild_search_index() {
+            Ok(indexed) => log::info!(
+                "indexed {indexed} archived messages for search in {:.1?}",
+                started.elapsed()
+            ),
+            Err(error) => log::warn!("could not build the message search index: {error}"),
+        }
+    }
+
+    /// Applies queued message rowids to the search index in bulk. Writes
+    /// only queue a rowid (cheap, inside their own batch); this is the
+    /// tokenizing step, run at startup, on the tick, and before a search
+    /// reads the index. Bounded per batch inside the archive, and a
+    /// no-op when nothing is queued. Returns the rows indexed; only the
+    /// count is logged, never anything searched or indexed.
+    fn pump_search_index(&mut self) -> i64 {
+        match self.archive.drain_search_queue() {
+            Ok(indexed) => {
+                if indexed > 0 {
+                    log::debug!("indexed {indexed} queued archived messages for search");
+                }
+                indexed
+            }
+            Err(error) => {
+                log::warn!("could not update the message search index: {error}");
+                0
+            }
         }
     }
 
