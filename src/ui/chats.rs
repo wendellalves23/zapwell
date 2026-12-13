@@ -76,6 +76,8 @@ pub fn full_show(app: &mut App, ui: &mut egui::Ui) {
 fn body(app: &mut App, ui: &mut egui::Ui) {
     if app.page == Page::Calls {
         super::calls::list(app, ui);
+    } else if app.page == Page::Unified {
+        super::unified::list(app, ui);
     } else {
         list(app, ui);
     }
@@ -185,6 +187,28 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                     let buttons_width = header_buttons_width(ui, &buttons) + room.right;
                     if app.page == Page::Calls && app.new_call {
                         new_call_header(app, ui, 20.0, buttons_width);
+                    } else if app.page == Page::Unified {
+                        if theme::icon_button(
+                            ui,
+                            Icon::ArrowLeft,
+                            18.0,
+                            palette.secondary,
+                            palette.text,
+                            "Back to chats",
+                        )
+                        .tab_stop(Stop::Back)
+                        .clicked()
+                        {
+                            let actions = super::rail::Destination::Chats.actions(app);
+                            app.actions.extend(actions);
+                        }
+                        header_title(
+                            ui,
+                            crate::i18n::gettext(app.locale, "All unread").as_ref(),
+                            theme::bold(20.0),
+                            palette.text,
+                            buttons_width,
+                        );
                     } else if app.page != Page::Calls && app.show_starred {
                         if theme::icon_button(
                             ui,
@@ -308,6 +332,10 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let width = ui.available_width();
+    if app.page == Page::Unified {
+        super::unified::search_and_filters(app, ui);
+        return;
+    }
     if app.page == Page::Calls {
         let hint = crate::i18n::gettext(app.locale, "Search name or number");
         let (id, mut text) = if app.new_call {
@@ -394,7 +422,7 @@ fn header_buttons(ctx: &egui::Context, calls: bool) -> Vec<HeaderButton> {
 /// new-call list or the starred messages, whose Back leads out of them.
 fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
     let calls = app.page == Page::Calls;
-    if (calls && app.new_call) || (!calls && app.show_starred) {
+    if app.page == Page::Unified || (calls && app.new_call) || (!calls && app.show_starred) {
         return Vec::new();
     }
     header_buttons(ctx, calls)
@@ -525,6 +553,28 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                 let buttons = list_header_buttons(app, ui.ctx());
                 if app.page == Page::Calls && app.new_call {
                     new_call_header(app, ui, 16.0, header_buttons_width(ui, &buttons));
+                } else if app.page == Page::Unified {
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        "Back to chats",
+                    )
+                    .tab_stop(Stop::Back)
+                    .clicked()
+                    {
+                        let actions = super::rail::Destination::Chats.actions(app);
+                        app.actions.extend(actions);
+                    }
+                    header_title(
+                        ui,
+                        crate::i18n::gettext(app.locale, "All unread").as_ref(),
+                        theme::bold(16.0),
+                        palette.text,
+                        header_buttons_width(ui, &buttons),
+                    );
                 } else if app.page != Page::Calls && app.show_starred {
                     if theme::icon_button(
                         ui,

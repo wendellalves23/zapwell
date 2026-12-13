@@ -95,7 +95,9 @@ protocol. These notes are for coding agents and new contributors.
   A navigation rail (`src/ui/rail.rs`) runs down the left of the chat list
   on every platform, 52 points wide and a shade darker than the list:
   Chats and Calls at the top, the one on screen lit (Calls and Starred
-  are left through Chats or Escape, never toggled); Starred, Archived,
+  are left through Chats or Escape, never toggled); All unread above Starred
+  while at least two numbers are linked and either one has an unread chat or
+  its page is open (the badge counts muted chats too); Starred, Archived,
   Snoozed and Locked (while there are such chats; they open in the list column),
   Settings and our own avatar at the bottom. While the list is hidden the
   chats' avatars fill it between the two (`chats::compact_list`); beside the
@@ -117,6 +119,22 @@ protocol. These notes are for coding agents and new contributors.
   keyring key before moving it, and moves SQLite side files before their
   database. Removing an account deletes its folders after its backend has
   stopped, then its keyring entry.
+- The unified unread page (`model::Page::Unified`, `src/ui/unified.rs`) lists
+  the unread chats of every linked account in the chat list's column, read
+  from the accounts in memory each frame with no table, query, cache, or
+  setting of its own. A row belongs when it follows the Unread chip: unread or
+  marked unread, muted included, but not archived, snoozed, locked, a channel,
+  or an unlinked account; broadcast lists stay in, and a disconnected linked
+  account stays with an Offline mark. Rows sort by last activity, then account
+  and chat id, and both titles and previews resolve through the owning
+  account's contacts, with mention names only for the account on screen.
+  Opening a row queues `Action::OpenChatInAccount`, which switches accounts,
+  verifies the account and chat still exist, then runs the ordinary
+  `OpenChat` (so only that account marks read and sends `MarkRead`, and a
+  mention opens at its message); a refused switch is a no-op. Visiting the
+  page sends no `MarkRead` and leaves every count alone. Its search and its
+  Unread and Mentions chips filter in memory, the rail offers it with two
+  linked accounts, and its page closes when fewer remain.
 - `src/archive.rs` is the SQLite store of chats, messages, contacts, and
   privacy-id mappings. The phone sends recent history at link time and can
   supply older history on request, but recovery is not guaranteed. Preserve

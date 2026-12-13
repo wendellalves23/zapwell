@@ -353,6 +353,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // A narrow window shows the picked call's chat over the history:
             // Escape goes back to it, as the chat's Back does.
             actions.push(Action::CloseChat);
+        } else if app.page == Page::Unified && !app.unified_search.is_empty() {
+            // The search clears first, as on the chat list; a second Escape
+            // leaves the page.
+            actions.push(Action::SearchUnified(String::new()));
+        } else if app.page == Page::Unified {
+            let actions_to_leave = super::rail::Destination::Chats.actions(app);
+            actions.extend(actions_to_leave);
         } else if app.page == Page::Settings || app.page == Page::Calls {
             actions.push(Action::Open(Page::Chats));
         } else if search_focused || !app.search.is_empty() {
@@ -1085,6 +1092,7 @@ fn sticker_view_keys(app: &mut App, ctx: &egui::Context) {
 fn find_action(app: &App) -> Action {
     match app.page {
         Page::Settings => Action::FocusSettingsSearch,
+        Page::Unified => Action::FocusUnifiedSearch,
         Page::Chats | Page::Calls if app.open_chat.is_some() => Action::OpenChatSearch,
         _ => Action::FocusSearch,
     }

@@ -82,6 +82,8 @@ without unlinking it, click the bell beside it in the switcher: it stays
 connected and its chats stay readable, but it sends no desktop notifications
 until you click the bell again. A muted number shows a crossed-out bell there,
 and its unread chats count toward neither the dot nor the app icon's badge.
+With two numbers linked, **All unread** in the rail lists the unread chats of
+both in one place, each row naming its number.
 
 ## Message history
 

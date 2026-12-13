@@ -64,6 +64,8 @@ pub fn lights_overhang(ctx: &egui::Context) -> f32 {
 pub enum Destination {
     Chats,
     Calls,
+    /// Unread chats across every linked number.
+    Unified,
     Starred,
     Archived,
     Snoozed,
@@ -80,6 +82,7 @@ impl Destination {
                 chats && !app.show_archived && !app.show_snoozed && !app.locked_folder_open()
             }
             Self::Calls => app.page == Page::Calls,
+            Self::Unified => app.page == Page::Unified,
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Archived => chats && app.show_archived,
             Self::Snoozed => chats && app.show_snoozed,
@@ -93,6 +96,7 @@ impl Destination {
     /// locked, as their chips used to.
     pub fn offered(self, app: &App) -> bool {
         match self {
+            Self::Unified => super::unified::available(app),
             Self::Archived => app.archived_count() > 0 || app.show_archived,
             Self::Snoozed => app.snoozed_count() > 0 || app.show_snoozed,
             Self::Locked => app.locked_count() > 0 || app.locked_folder_open(),
@@ -128,6 +132,11 @@ impl Destination {
             Self::Calls => {
                 if app.page != Page::Calls {
                     actions.push(Action::Open(Page::Calls));
+                }
+            }
+            Self::Unified => {
+                if app.page != Page::Unified {
+                    actions.push(Action::Open(Page::Unified));
                 }
             }
             Self::Starred => {
@@ -219,6 +228,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             ui.add_space(GAP);
         }
         let bottom: Vec<Destination> = [
+            Destination::Unified,
             Destination::Starred,
             Destination::Archived,
             Destination::Snoozed,
@@ -345,6 +355,15 @@ fn destination_button(
                 super::keys::label("Ctrl+Shift+2")
             ),
         ),
+        Destination::Unified => {
+            // Every unread chat across the linked numbers, muted included.
+            badge = super::unified::unread_count(app);
+            (
+                Icon::Inbox,
+                Stop::Unified,
+                gettext(app.locale, "All unread").into_owned(),
+            )
+        }
         Destination::Starred => (
             Icon::Star,
             Stop::Starred,
@@ -455,6 +474,7 @@ mod tests {
             [
                 Destination::Chats,
                 Destination::Calls,
+                Destination::Unified,
                 Destination::Starred,
                 Destination::Archived,
                 Destination::Snoozed,
@@ -502,6 +522,42 @@ mod tests {
         assert!(matches!(
             Destination::Chats.actions(&app).as_slice(),
             [Action::ToggleStarred]
+        ));
+    }
+
+    /// All unread is offered from two linked numbers on, carries the
+    /// unified count as its badge, lights on its page, and leaves through
+    /// Chats' own actions.
+    #[test]
+    fn all_unread_needs_two_numbers_and_lights_on_its_page() {
+        let (_root, mut app) = app();
+        assert!(!Destination::Unified.offered(&app));
+        let (second, _) = crate::account::Account::detached(
+            &app.dirs,
+            crate::model::AccountId("2".into()),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        app.accounts.push(second);
+        app.accounts[1].link = crate::backend::LinkStatus::Connected;
+        assert!(!Destination::Unified.offered(&app), "nothing unread yet");
+        let mut chat = crate::model::Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        chat.unread = 1;
+        chat.last_activity = 1;
+        app.chats.push(chat);
+        assert!(Destination::Unified.offered(&app));
+        assert_eq!(super::super::unified::unread_count(&app), 1);
+        assert!(!Destination::Unified.lit(&app));
+        app.page = Page::Unified;
+        assert!(Destination::Unified.lit(&app));
+        assert_eq!(
+            Destination::Unified.actions(&app),
+            Vec::<Action>::new(),
+            "the page is not a toggle"
+        );
+        assert!(matches!(
+            Destination::Chats.actions(&app).as_slice(),
+            [Action::Open(Page::Chats)]
         ));
     }
 

@@ -1012,6 +1012,13 @@ pub struct App {
     pub scroll_route: ScrollRoute,
 
     pub page: Page,
+    /// The unified unread page's search text, filter and cursor. They are
+    /// the view's own fields and live only while the window does.
+    pub unified_search: String,
+    pub unified_filter: crate::model::UnifiedFilter,
+    pub unified_cursor: Option<usize>,
+    /// Whether the unified page's search field takes focus on its next frame.
+    pub focus_unified_search: bool,
     pub dialog: Option<Dialog>,
     /// Places visited in this window, for the mouse's back and forward
     /// buttons. Cleared when the account on screen changes.
@@ -2439,6 +2446,10 @@ impl App {
             scrolling: fastframe_scroll::Scrolling::default(),
             scroll_route: ScrollRoute::default(),
             page: Page::Chats,
+            unified_search: String::new(),
+            unified_filter: crate::model::UnifiedFilter::Unread,
+            unified_cursor: None,
+            focus_unified_search: false,
             dialog: None,
             nav_history: History::default(),
             forward_search: String::new(),
@@ -2736,10 +2747,12 @@ impl App {
         self.restore_composer();
         // Labels belong to their account: show the one this account showed.
         self.label_filter = self.remembered_label();
-        // The Calls tab stays open on the other account's calls.
+        // The Calls tab stays open on the other account's calls, and so does
+        // the unified page, whose rows read every account. Every other page
+        // belongs to the number being left.
         if self.page == Page::Calls {
             self.backend.send(Command::LoadCallLog);
-        } else {
+        } else if self.page != Page::Unified {
             self.page = Page::Chats;
         }
         self.save_roster();
@@ -9372,7 +9385,7 @@ impl App {
         }
     }
 
-    fn apply_actions(&mut self, ctx: &egui::Context) {
+    pub(crate) fn apply_actions(&mut self, ctx: &egui::Context) {
         let deferred = std::mem::take(&mut self.deferred_account_actions);
         for (id, action) in deferred {
             let Some(index) = self.accounts.iter().position(|account| account.id == id) else {
@@ -9391,9 +9404,21 @@ impl App {
             }
             actions = std::mem::take(&mut self.actions);
         }
+        // A number unlinked while the unified page was open leaves it with
+        // fewer than the two it needs, even when no action said so.
+        self.keep_unified_available();
         // A frame with no queued action still fixes the opening place, so the
         // first navigation has somewhere to return to.
         self.record_location();
+    }
+
+    /// Closes the unified unread page when a number it needed is gone. It
+    /// takes two linked numbers to list one inbox across them.
+    fn keep_unified_available(&mut self) {
+        if self.page == Page::Unified && !crate::ui::unified::two_linked(self) {
+            self.page = Page::Chats;
+            self.unified_cursor = None;
+        }
     }
 
     /// Applies one model action after drawing the views, respecting the app lock and account state.
@@ -9407,6 +9432,9 @@ impl App {
     }
 
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
+        // A number gone since the last frame closes the unified page before
+        // anything on it is applied.
+        self.keep_unified_available();
         if self.app_lock.is_locked() && !allowed_while_locked(&action) {
             // A clicked notification opens its message once unlocked, and a
             // link opens the chat it named; the rest would show or change
@@ -9542,6 +9570,11 @@ impl App {
                 }
             }
             Action::Open(page) => {
+                // The unified page needs two linked numbers; without them
+                // the rail no longer offers it, and nothing opens it.
+                if page == Page::Unified && !crate::ui::unified::two_linked(self) {
+                    return;
+                }
                 let opens_chats = page == Page::Chats;
                 // Privacy can change on the phone at any time, and nothing
                 // announces it: read it again whenever Settings opens.
@@ -9573,6 +9606,25 @@ impl App {
                 }
                 if matches!(self.dialog, Some(Dialog::NewContact)) {
                     self.cancel_contact_dialog_request();
+                }
+                if page == Page::Unified && self.page != Page::Unified {
+                    // The page is a list of its own: whatever the chat list
+                    // was showing stays behind it, as it does for Calls.
+                    self.show_starred = false;
+                    self.show_archived = false;
+                    self.show_snoozed = false;
+                    if self.locked_folder {
+                        self.apply(Action::CloseLockedFolder, ctx);
+                    }
+                    // Opening the page parks the open chat's draft and leaves
+                    // the chat, so its row is opened in its own number later.
+                    if self.open_chat.is_some() {
+                        self.apply(Action::CloseChat, ctx);
+                    }
+                    self.unified_search.clear();
+                    self.unified_filter = crate::model::UnifiedFilter::Unread;
+                    self.unified_cursor = None;
+                    self.focus_unified_search = false;
                 }
                 if self.page != page {
                     // A menu asked for on the page being left is not opened
@@ -9624,13 +9676,50 @@ impl App {
                     None => self.open_chat(id),
                 }
             }
+            Action::OpenChatInAccount { account, chat } => {
+                // A switch refused because Add members is running opens
+                // nothing, and leaves the page exactly as it was.
+                if self.add_members_busy() {
+                    return;
+                }
+                let Some(index) = self.accounts.iter().position(|known| known.id == account) else {
+                    return;
+                };
+                // The chat must belong to the number the row named, before
+                // anything on screen moves.
+                if !self.accounts[index]
+                    .chats
+                    .iter()
+                    .any(|known| known.id == chat)
+                {
+                    return;
+                }
+                if self.active != index {
+                    self.switch_account(&account);
+                }
+                if self.account().id != account || self.chat(&chat).is_none() {
+                    return;
+                }
+                // Opening the chat marks it read, in this account only, and
+                // lands on the chat list; a mention of us opens at its
+                // message through OpenChat's own path.
+                self.apply(Action::OpenChat(chat), ctx);
+            }
             Action::OpenUnreadChats => {
-                // The list first, so the window has something to show, then
-                // the filter the tray's last line names.
-                self.sidebar_visible = true;
-                self.show_starred = false;
-                self.page = Page::Chats;
-                self.apply(Action::SetChatFilter(ChatFilter::Unread), ctx);
+                // With two numbers linked and something unread, the tray's
+                // last line opens the page that lists both; otherwise it
+                // keeps opening the chat list's Unread chip.
+                if crate::ui::unified::available(self) {
+                    self.sidebar_visible = true;
+                    self.apply(Action::Open(Page::Unified), ctx);
+                } else {
+                    // The list first, so the window has something to show, then
+                    // the filter the tray's last line names.
+                    self.sidebar_visible = true;
+                    self.show_starred = false;
+                    self.page = Page::Chats;
+                    self.apply(Action::SetChatFilter(ChatFilter::Unread), ctx);
+                }
                 self.apply(Action::ShowWindow, ctx);
             }
             Action::OpenAssistantSettings => {
@@ -11847,6 +11936,23 @@ impl App {
                 self.focus_composer = false;
                 self.focus_search = true;
                 self.clear_composer_popups();
+            }
+            Action::FocusUnifiedSearch => {
+                if self.page == Page::Unified {
+                    self.focus_unified_search = true;
+                }
+            }
+            Action::SearchUnified(text) => {
+                if self.unified_search != text {
+                    self.unified_search = text;
+                    self.unified_cursor = None;
+                }
+            }
+            Action::SetUnifiedFilter(filter) => {
+                if self.unified_filter != filter {
+                    self.unified_filter = filter;
+                    self.unified_cursor = None;
+                }
             }
             Action::FocusSettingsSearch => {
                 self.page = Page::Settings;
@@ -17792,6 +17898,7 @@ fn action_replaces_dialog(action: &Action) -> bool {
             | Action::NavigateBack
             | Action::NavigateForward
             | Action::OpenChat(_)
+            | Action::OpenChatInAccount { .. }
             | Action::OpenUnreadChats
             | Action::OpenAssistantSettings
             | Action::PickCall { .. }
@@ -28391,6 +28498,81 @@ mod tests {
         assert_eq!(app.chat_filter, ChatFilter::Unread);
         assert!(app.sidebar_visible);
         assert!(!app.show_starred);
+    }
+
+    /// With two numbers linked and unread chats, the tray's last line opens
+    /// the unified page; with one number it keeps opening the Unread chip.
+    #[test]
+    fn more_unread_chats_opens_the_unified_page_with_two_numbers() {
+        use fastframe_tray::Event;
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        app.accounts[0].link = LinkStatus::Connected;
+        app.chats
+            .push(unread_chat("6@s.whatsapp.net", "Six", 1, 10));
+        app.accounts[1]
+            .chats
+            .push(unread_chat("5@s.whatsapp.net", "Five", 1, 20));
+        app.page = Page::Settings;
+        app.handle_tray_event(Event::Menu(TRAY_MORE), false);
+        app.apply_actions(&ctx);
+        assert_eq!(app.page, Page::Unified);
+        assert!(app.sidebar_visible);
+        assert_eq!(app.unified_filter, crate::model::UnifiedFilter::Unread);
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut single = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
+        single
+            .chats
+            .push(unread_chat("6@s.whatsapp.net", "Six", 1, 10));
+        single.page = Page::Settings;
+        single.handle_tray_event(Event::Menu(TRAY_MORE), false);
+        single.apply_actions(&ctx);
+        assert_eq!(single.page, Page::Chats);
+        assert_eq!(single.chat_filter, ChatFilter::Unread);
+    }
+
+    /// Entering the unified page parks the open chat's draft, leaves the
+    /// chat, and records the page with no chat in the history.
+    #[test]
+    fn the_unified_page_opens_without_a_chat() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        app.accounts[0].link = LinkStatus::Connected;
+        let chat = "6@s.whatsapp.net";
+        app.chats.push(unread_chat(chat, "Six", 1, 10));
+        app.open_chat = Some(chat.into());
+        app.composer = "unsent words".into();
+        app.actions.push(Action::Open(Page::Unified));
+        app.apply_actions(&ctx);
+        assert_eq!(app.page, Page::Unified);
+        assert!(app.open_chat.is_none());
+        assert_eq!(
+            app.drafts.get(chat).map(String::as_str),
+            Some("unsent words")
+        );
+        assert!(app.nav_history.is_current(&Page::Unified, None));
+        assert_eq!(app.unified_search, "");
+        assert_eq!(app.unified_filter, crate::model::UnifiedFilter::Unread);
+    }
+
+    /// The page closes when the second linked number goes away, even with no
+    /// action naming it.
+    #[test]
+    fn the_unified_page_closes_with_fewer_than_two_numbers() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        app.accounts[0].link = LinkStatus::Connected;
+        app.page = Page::Unified;
+        app.apply_actions(&ctx);
+        assert_eq!(app.page, Page::Unified, "two numbers still linked");
+        app.accounts[1].link = LinkStatus::LoggedOut;
+        app.apply_actions(&ctx);
+        assert_eq!(app.page, Page::Chats);
+        assert_eq!(app.unified_cursor, None);
     }
 
     #[test]

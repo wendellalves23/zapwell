@@ -971,6 +971,8 @@ contact list, and Escape closes the dialog.
 The search bar finds chats by name, number, latest message, or a word in a
 contact note (see below); searches all
 messages stored on this computer; and finds contacts without an existing chat.
+The **All unread** page has a search field of its own, over the rows it is
+showing in every linked number; it does not search messages.
 Names match as they do in **New chat**: each word you type can start a word of
 the name, in order, so `will shak` finds William Shakespeare. Case and accents in
 names do not matter: `angela` finds Ângela. Use `↑`/`↓` to select a matching chat and Enter to open it ready for typing.
@@ -1271,15 +1273,31 @@ active label chip again, or **All**, to see every chat.
 
 A thin rail runs down the left of the chat list: **Chats** and **Calls**
 (`Ctrl+Shift+1` and `Ctrl+Shift+2`, Command on macOS) at the top;
-**Starred**, **Archived**, **Snoozed** and **Locked** (while you have
-archived, snoozed or locked chats), **Settings**, and your own picture (the account switcher) at the
-bottom. The one on screen is lit. The chat list's header keeps its title, **New
+**All unread**, above **Starred**, while two numbers are linked and one of them
+has unread chats; **Starred**, **Archived**, **Snoozed** and **Locked** (while
+you have archived, snoozed or locked chats), **Settings**, and your own
+picture (the account switcher) at the bottom. The one on screen is lit. The chat list's header keeps its title, **New
 chat**, and the button beside it (`Ctrl+B`), which hides the list: the chats'
 avatars then fill the rail between its top and bottom buttons. Unread chats
 show their badge, hovering names a chat, clicking opens it, and `Ctrl+B` or
 the button under **Calls** brings the full list back.
 In a short window, scroll the rail to reach its lower buttons. Tab and
 Shift+Tab bring the focused button into view, too.
+
+## All unread
+
+With two numbers linked, **All unread** in the rail lists every unread chat
+from both in one place, newest first. Each row names its number and shows the
+chat's picture, preview, time, unread count, mention mark and mute mark.
+Muted chats are listed. Archived, snoozed, locked and channel chats stay out,
+as they do from the **Unread** chip; broadcast lists stay in. A number that is
+disconnected but still linked keeps its rows, marked **Offline**. The search
+field and the **Unread** and **Mentions** chips filter the rows in memory as
+you type; they do not scan the message archive.
+
+Opening a row marks that chat read in its own number and opens it there.
+Visiting the page marks nothing read and changes no unread count. Back, Escape
+or **Chats** returns to the chat list.
 
 ## Notifications and the tray
 
@@ -1357,8 +1375,9 @@ notifications are on. Each entry shows the chat picture and a one-line preview
 of its last message; an incoming group message includes the sender's first
 name. Clicking one opens that chat in its number and brings the window up.
 When more unread chats remain, **More unread chats** opens the chat list on its
-**Unread** chip. Archived, locked, muted, snoozed, and channel chats are not listed;
-the unread badge leaves out the same chats.
+**Unread** chip. With two numbers linked and something unread, it opens
+**All unread** instead. Archived, locked, muted, snoozed, and channel chats are
+not listed; the unread badge leaves out the same chats.
 
 To keep messages off the screen, turn off **Show message content in
 notifications** in Settings: notifications then say only "New message", and

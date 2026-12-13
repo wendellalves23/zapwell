@@ -59,6 +59,18 @@ const NOT_SENT: &str = "Not sent";
 const NOT_SENT_HINT: &str =
     "This message could not be sent, and ZapWell will not retry it. Send it again yourself.";
 
+/// The empty pane beside the unified unread list: the ordinary one, naming
+/// where a chosen chat opens.
+pub fn show_unified_empty(app: &mut App, ui: &mut egui::Ui) {
+    super::banner(app, ui);
+    super::voice_bar::show(app, ui);
+    empty_with(
+        app,
+        ui,
+        crate::i18n::gettext(app.locale, "Select a chat to open it in its account.").as_ref(),
+    );
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(chat) = app.current_chat().cloned() else {
         super::banner(app, ui);
@@ -283,6 +295,15 @@ fn pin_cursor_id(chat: &str) -> egui::Id {
 }
 
 fn empty(app: &mut App, ui: &mut egui::Ui) {
+    let body = if app.chats.is_empty() {
+        crate::i18n::gettext(app.locale, "Your chats appear on the left as they load.")
+    } else {
+        crate::i18n::gettext(app.locale, "Select a chat on the left.")
+    };
+    empty_with(app, ui, body.as_ref());
+}
+
+fn empty_with(app: &mut App, ui: &mut egui::Ui, body: &str) {
     let palette = app.palette;
     let rect = ui.max_rect();
     let center = rect.center() - vec2(0.0, 30.0);
@@ -303,11 +324,7 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     ui.painter().text(
         center + vec2(0.0, 30.0),
         Align2::CENTER_CENTER,
-        if app.chats.is_empty() {
-            crate::i18n::gettext(app.locale, "Your chats appear on the left as they load.")
-        } else {
-            crate::i18n::gettext(app.locale, "Select a chat on the left.")
-        },
+        body,
         theme::regular(14.0),
         palette.secondary,
     );

@@ -475,6 +475,27 @@ impl ListFilter {
     }
 }
 
+/// The chips on the unified unread page: every unread chat, or the ones
+/// that mention the reader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnifiedFilter {
+    #[default]
+    Unread,
+    Mentions,
+}
+
+impl UnifiedFilter {
+    pub const EVERY: [Self; 2] = [Self::Unread, Self::Mentions];
+
+    pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        use crate::i18n::gettext;
+        match self {
+            Self::Unread => gettext(locale, "Unread"),
+            Self::Mentions => gettext(locale, "Mentions"),
+        }
+    }
+}
+
 impl ChatFilter {
     pub const EVERY: [Self; 6] = [
         Self::All,
@@ -2428,6 +2449,8 @@ pub enum Page {
     Chats,
     /// Every call of the account, newest first.
     Calls,
+    /// Unread chats across every linked account, in one list.
+    Unified,
     Settings,
     Wallpaper,
 }
@@ -3206,6 +3229,12 @@ pub enum Action {
     /// Steps forward again after a back step.
     NavigateForward,
     OpenChat(ChatId),
+    /// Opens `chat` in `account` from the unified unread page, switching
+    /// numbers first. A refused switch opens nothing.
+    OpenChatInAccount {
+        account: AccountId,
+        chat: ChatId,
+    },
     /// Shows the chat list on its Unread chip, with the sidebar, and brings
     /// the window up: what the tray's "More unread chats" asks for.
     OpenUnreadChats,
@@ -3819,6 +3848,12 @@ pub enum Action {
     /// Focuses the chat-list search and leaves the open chat alone.
     FocusChatList,
     FocusSearch,
+    /// Focuses the unified unread page's search field, on that page only.
+    FocusUnifiedSearch,
+    /// Replaces the unified unread page's search text.
+    SearchUnified(String),
+    /// Picks the unified unread page's chip.
+    SetUnifiedFilter(UnifiedFilter),
     /// Focuses the search field on the Settings page.
     FocusSettingsSearch,
     /// Filters the Settings page to the rows matching this text.

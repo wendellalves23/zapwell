@@ -471,6 +471,7 @@ fn go_entries(app: &App, needle: &str) -> Vec<Entry> {
     for kind in [
         Destination::Chats,
         Destination::Calls,
+        Destination::Unified,
         Destination::Starred,
         Destination::Archived,
         Destination::Snoozed,
@@ -483,6 +484,7 @@ fn go_entries(app: &App, needle: &str) -> Vec<Entry> {
         let label = match kind {
             Destination::Chats => gettext(app.locale, "Chats"),
             Destination::Calls => gettext(app.locale, "Calls"),
+            Destination::Unified => gettext(app.locale, "All unread"),
             Destination::Starred => gettext(app.locale, "Starred messages"),
             Destination::Archived => gettext(app.locale, "Archived"),
             Destination::Snoozed => gettext(app.locale, "Snoozed"),
@@ -607,7 +609,7 @@ pub fn activate(app: &App, entry: &Entry) -> Vec<Action> {
 /// The title `chat` wears in `account`, as the list writes it: the app's
 /// own title for the account on screen, the same resolution worked out
 /// over that account's contacts for the others.
-fn chat_title_for(app: &App, index: usize, account: &Account, chat: &Chat) -> String {
+pub(super) fn chat_title_for(app: &App, index: usize, account: &Account, chat: &Chat) -> String {
     if index == app.active {
         app.chat_title(chat)
     } else {
@@ -660,7 +662,7 @@ fn title_for_account(account: &Account, chat: &Chat, locale: crate::i18n::Locale
 
 /// The resolution `App::person_name_of` works out over one account's
 /// contacts, for titles on accounts that are not on screen.
-fn person_name_for(account: &Account, id: &str, chat: Option<&Chat>) -> String {
+pub(super) fn person_name_for(account: &Account, id: &str, chat: Option<&Chat>) -> String {
     let contact = account.contacts.get(id);
     let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
     let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
@@ -730,7 +732,21 @@ fn participant_names_for(account: &Account, chat: &Chat) -> String {
     counted.join(", ")
 }
 
-fn short_name_for(account: &Account, id: &str, name: &str) -> String {
+/// A group sender's full name over one account's contacts, with the push
+/// name carried by the message when no contact is saved.
+pub(super) fn sender_name_for(account: &Account, id: &str, hint: Option<&str>) -> String {
+    let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
+    let contact = account.contacts.get(id);
+    let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
+    let called = present(contact.and_then(|contact| contact.push_name.as_deref()))
+        .or_else(|| hint.map(str::to_owned));
+    if let Some(name) = saved.or_else(|| called.map(|name| format!("~{name}"))) {
+        return name;
+    }
+    person_name_for(account, id, None)
+}
+
+pub(super) fn short_name_for(account: &Account, id: &str, name: &str) -> String {
     if name.starts_with('+') {
         return name.to_owned();
     }
@@ -1081,6 +1097,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, entry: &Entry, selected: bool, row_inde
                 let icon = match kind {
                     Destination::Chats => Icon::MessageCircle,
                     Destination::Calls => Icon::Phone,
+                    Destination::Unified => Icon::Inbox,
                     Destination::Starred => Icon::Star,
                     Destination::Archived => Icon::Archive,
                     Destination::Snoozed => Icon::Timer,
@@ -1239,14 +1256,23 @@ fn account_label(app: &App, account: &AccountId) -> String {
 /// A row picture without asking another account's backend for it: the
 /// account on screen fetches as any row does, the others show what their
 /// cache already holds.
-fn account_picture(app: &mut App, account: &AccountId, id: &str) -> Option<std::path::PathBuf> {
+pub(super) fn account_picture(
+    app: &mut App,
+    account: &AccountId,
+    id: &str,
+) -> Option<std::path::PathBuf> {
     if &app.account().id == account {
         app.avatar(id)
     } else {
         app.accounts
             .iter()
             .find(|known| &known.id == account)
-            .and_then(|known| known.avatars.get(id).cloned().flatten())
+            .and_then(|known| {
+                known.avatars.get(id).cloned().flatten().or_else(|| {
+                    let path = known.dirs.avatar_file(id, false);
+                    path.exists().then_some(path)
+                })
+            })
     }
 }
 

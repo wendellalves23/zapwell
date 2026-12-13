@@ -13,10 +13,10 @@ use crate::backend::LinkStatus;
 use crate::calls::{CallPhase, CallUpdate};
 use crate::model::CallDirection;
 use crate::model::{
-    Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LinkPreview, Media,
-    MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft, SchedulePreset,
-    ScheduledAttachment, ScheduledError, ScheduledMessage, ScheduledStatus, SnoozeDraft,
-    SnoozePreset,
+    Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LastMessage,
+    LinkPreview, Media, MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft,
+    SchedulePreset, ScheduledAttachment, ScheduledError, ScheduledMessage, ScheduledStatus,
+    SnoozeDraft, SnoozePreset,
 };
 use crate::settings::ThemeChoice;
 
@@ -2104,15 +2104,68 @@ fn second_account_sample(app: &mut App) {
         work.me = Some("15550002222@s.whatsapp.net".into());
         work.me_name = Some("Carmine (Studio)".into());
         work.link = crate::backend::LinkStatus::Connected;
-        for (id, name, unread) in [
-            ("15550003333@s.whatsapp.net", "Grace", 2),
-            ("120363000000000099@g.us", "Studio team", 5),
-        ] {
-            let mut chat = Chat::new(id.into(), name.into());
-            chat.unread = unread;
-            chat.last_activity = crate::util::now();
-            work.chats.push(chat);
-        }
+        let now = crate::util::now();
+        let last = |from_me, sender: &str, sender_name: Option<&str>, summary: &str| LastMessage {
+            from_me,
+            sender: sender.into(),
+            sender_name: sender_name.map(str::to_owned),
+            summary: summary.into(),
+            full: summary.into(),
+            labelled: false,
+            status: Delivery::None,
+        };
+        let mut grace = Chat::new("15550003333@s.whatsapp.net".into(), "Grace".into());
+        grace.unread = 2;
+        grace.unread_mention = Some("demo-grace-mention".into());
+        grace.last_activity = now;
+        grace.last = Some(last(
+            false,
+            "15550003333@s.whatsapp.net",
+            None,
+            "Can you look at the studio invoice?",
+        ));
+        work.chats.push(grace);
+
+        let mut studio = Chat::new("120363000000000099@g.us".into(), "Studio team".into());
+        studio.unread = 5;
+        studio.last_activity = now - 60;
+        studio.muted_until = Some(0);
+        studio.last = Some(last(
+            false,
+            "15550004444@s.whatsapp.net",
+            Some("Lena"),
+            "The render is ready for review",
+        ));
+        work.chats.push(studio);
+
+        // Unread chats the page must leave out: archived, snoozed, locked,
+        // and a followed channel.
+        let mut archived = Chat::new("120363000000000098@g.us".into(), "Archived studio".into());
+        archived.unread = 1;
+        archived.archived = true;
+        archived.last_activity = now - 120;
+        work.chats.push(archived);
+
+        let mut snoozed = Chat::new("15550005555@s.whatsapp.net".into(), "Snoozed studio".into());
+        snoozed.unread = 1;
+        snoozed.snoozed_until = Some(now + 3_600);
+        snoozed.last_activity = now - 180;
+        work.chats.push(snoozed);
+
+        let mut locked = Chat::new("15550006666@s.whatsapp.net".into(), "Locked studio".into());
+        locked.unread = 1;
+        locked.locked = true;
+        locked.last_activity = now - 240;
+        work.chats.push(locked);
+
+        let mut channel = Chat::new(
+            "120363000000000097@newsletter".into(),
+            "Studio channel".into(),
+        );
+        channel.unread = 1;
+        channel.last_activity = now - 300;
+        work.chats.push(channel);
+
         app.accounts.push(work);
     }
 }
@@ -4743,6 +4796,30 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.chat_search_calendar = true;
             }
             "unread" => app.chat_filter = crate::model::ChatFilter::Unread,
+            // The unified unread page across the two sample numbers, its
+            // Mentions chip, and the page with nothing left unread.
+            "unified" | "unified-mentions" | "unified-empty" => {
+                second_account_sample(app);
+                app.open_chat = None;
+                app.composer.clear();
+                app.page = Page::Unified;
+                app.unified_search.clear();
+                app.unified_cursor = None;
+                app.unified_filter = if part == "unified-mentions" {
+                    crate::model::UnifiedFilter::Mentions
+                } else {
+                    crate::model::UnifiedFilter::Unread
+                };
+                if part == "unified-empty" {
+                    for account in &mut app.accounts {
+                        for chat in &mut account.chats {
+                            chat.unread = 0;
+                            chat.marked_unread = false;
+                            chat.unread_mention = None;
+                        }
+                    }
+                }
+            }
             "private" => app.chat_filter = crate::model::ChatFilter::Private,
             "favorites" => app.chat_filter = crate::model::ChatFilter::Favorites,
             "groups" => app.chat_filter = crate::model::ChatFilter::Groups,
@@ -10802,6 +10879,10 @@ mod tests {
             "chat-search-day",
             "chat-search-rtl",
             "unread",
+            "unified",
+            "unified,light",
+            "unified-mentions",
+            "unified-empty",
             "private",
             "favorites",
             "groups",
@@ -10923,6 +11004,56 @@ mod tests {
             apply_flags(&mut app, Some(page));
             render(&mut app, &ctx);
             assert!(!app.is_linked());
+        }
+    }
+
+    /// The unified page lists muted and mentioning chats from both numbers,
+    /// and never an archived, snoozed, locked or channel chat.
+    #[test]
+    fn the_unified_page_lists_what_the_rail_promises() {
+        let mut app = self::app();
+        apply_flags(&mut app, Some("unified"));
+        let rows = crate::ui::unified::entries(&app, crate::model::UnifiedFilter::Unread);
+        let titles: Vec<_> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert!(titles.contains(&"Studio team"), "{titles:?}");
+        assert!(titles.contains(&"Grace"), "{titles:?}");
+        for hidden in [
+            "Archived studio",
+            "Snoozed studio",
+            "Locked studio",
+            "Studio channel",
+        ] {
+            assert!(
+                !titles.contains(&hidden),
+                "{hidden} must stay out: {titles:?}"
+            );
+        }
+        assert!(
+            rows.iter()
+                .any(|row| row.title == "Studio team" && row.muted)
+        );
+        assert!(rows.iter().any(|row| row.title == "Grace" && row.mentioned));
+    }
+
+    /// The unified page, its Mentions chip and its empty state fit a wide
+    /// window and a narrow one.
+    #[test]
+    fn the_unified_pages_lay_out_wide_and_narrow() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let narrow = egui::vec2(480.0, 720.0);
+        for (page, size) in [
+            ("unified", wide),
+            ("unified", narrow),
+            ("unified-mentions", wide),
+            ("unified-mentions", narrow),
+            ("unified-empty", wide),
+            ("unified-empty", narrow),
+        ] {
+            let mut app = self::app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            render_sized(&mut app, &ctx, size);
         }
     }
 
