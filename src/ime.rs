@@ -22,6 +22,11 @@ pub struct ImeEcho {
 }
 
 impl ImeEcho {
+    /// Whether the last input event left a composition open.
+    pub fn is_composing(&self) -> bool {
+        self.composing
+    }
+
     /// Whether `event` reaches egui, following the composition as it goes.
     fn keep(&mut self, event: &egui::Event) -> bool {
         let egui::Event::Ime(ime) = event else {
@@ -42,6 +47,15 @@ impl ImeEcho {
             _ => true,
         }
     }
+}
+
+/// Whether the window's input method is composing text right now.
+///
+/// The composer stops checking words and drops its underlines while this is
+/// true: the preedit text is not the reader's final word yet.
+pub fn composing(ctx: &egui::Context) -> bool {
+    ctx.with_plugin(|echo: &mut ImeEcho| echo.is_composing())
+        .unwrap_or(false)
 }
 
 impl egui::plugin::Plugin for ImeEcho {

@@ -51,6 +51,19 @@ word, leaving the rest of the draft as it was. Pasted text and text still
 being composed with an input method are not corrected. The table is local:
 it is not a dictionary, it uses no AI, network, or telemetry, and nothing you
 write leaves the app. It is Portuguese (pt-BR) only and off by default.
+Words the message field does not recognise are underlined as you type, using
+the Hunspell dictionary this computer already has for the interface language.
+Right-click an underlined word, or press Shift+F10 while the field is focused,
+for up to five corrections above **Bold**, **Italic**, **Strikethrough**, and
+**Monospace**. Choosing one replaces only that word, and Ctrl+Z (Command+Z on
+macOS) restores it. Links, email addresses, mentions, hashtags, slash commands,
+paths, code, tokens with digits, and text still being composed with an input
+method are left alone. The lookup is local: the draft goes to no network and
+is never written to a log. ZapWell looks in the system's Hunspell and MySpell
+folders and in DICPATH, and a computer without a matching dictionary simply
+shows no underlines; the Flatpak can read the host's system dictionaries. This
+is separate from **Autocorrect Portuguese**, which changes a word as you finish
+it.
 Mentions in a group are written with `@`. Suggestions ignore accents and
 case, so `@jose` offers José. Choose **all** to mention
 everyone when the group's member list is available: the message shows `@all`,

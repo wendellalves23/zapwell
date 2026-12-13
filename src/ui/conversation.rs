@@ -2653,6 +2653,31 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     let rect = bounds.translate(output.galley_pos.to_vec2());
                                     crate::emoji::paint_cluster(ui, cluster, rect);
                                 }
+                                // Unknown words get a squiggle under the
+                                // glyphs. An input method's preedit has no
+                                // final word yet, so it is not checked.
+                                let mentions = app.composer_mention_names();
+                                let marks = if app.ime_composing {
+                                    Vec::new()
+                                } else {
+                                    app.spell
+                                        .dictionary()
+                                        .map(|dictionary| {
+                                            crate::spell::marks(
+                                                &app.composer,
+                                                dictionary,
+                                                &mentions,
+                                            )
+                                        })
+                                        .unwrap_or_default()
+                                };
+                                crate::ui::spell::paint_marks(
+                                    ui,
+                                    &output.galley,
+                                    output.galley_pos,
+                                    &marks,
+                                    palette.warning,
+                                );
                                 // The row was sized from last frame's text. When a
                                 // keystroke wraps or unwraps a line, lay the frame
                                 // out again instead of showing the field a frame
@@ -2692,7 +2717,93 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 if keyboard_menu {
                                     egui::Popup::open_id(ui.ctx(), menu_id);
                                     ui.ctx().data_mut(|data| data.insert_temp(focus_pending_id, true));
+                                    ui.ctx().data_mut(|data| {
+                                        data.remove::<crate::ui::spell::SpellTarget>(
+                                            crate::ui::spell::target_id(menu_id),
+                                        );
+                                    });
                                 }
+                                // A secondary click on an underlined word
+                                // offers corrections above the formatting.
+                                // A selection that covers the word keeps the
+                                // formatting menu, as does a valid word.
+                                if response.secondary_clicked() && response.contains_pointer() {
+                                    let selected = output
+                                        .state
+                                        .cursor
+                                        .char_range()
+                                        .map(|range| range.as_sorted_char_range());
+                                    let target = if app.ime_composing {
+                                        None
+                                    } else {
+                                        ui.input(|input| input.pointer.interact_pos())
+                                            .and_then(|pos| {
+                                                let index = output
+                                                    .galley
+                                                    .cursor_from_pos(pos - output.galley_pos)
+                                                    .index
+                                                    .0;
+                                                let dictionary = app.spell.dictionary()?;
+                                                let target = crate::ui::spell::target_for(
+                                                    dictionary,
+                                                    app.spell.generation(),
+                                                    &app.composer,
+                                                    &mentions,
+                                                    index,
+                                                )?;
+                                                if selected.as_ref().is_some_and(|range| {
+                                                    !range.is_empty()
+                                                        && range.start.0 < target.range.end
+                                                        && target.range.start < range.end.0
+                                                }) {
+                                                    return None;
+                                                }
+                                                Some(target)
+                                            })
+                                    };
+                                    ui.ctx().data_mut(|data| match target {
+                                        Some(target) => {
+                                            data.insert_temp(
+                                                crate::ui::spell::target_id(menu_id),
+                                                target,
+                                            );
+                                        }
+                                        None => {
+                                            data.remove::<crate::ui::spell::SpellTarget>(
+                                                crate::ui::spell::target_id(menu_id),
+                                            );
+                                        }
+                                    });
+                                }
+                                #[cfg(any(test, feature = "demo"))]
+                                if std::mem::take(&mut app.demo_spell_menu) {
+                                    if let Some(dictionary) = app.spell.dictionary()
+                                        && let Some(range) = marks.first()
+                                        && let Some(target) = crate::ui::spell::target_for(
+                                            dictionary,
+                                            app.spell.generation(),
+                                            &app.composer,
+                                            &mentions,
+                                            range.start,
+                                        )
+                                    {
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(
+                                                crate::ui::spell::target_id(menu_id),
+                                                target,
+                                            );
+                                        });
+                                    }
+                                    egui::Popup::open_id(ui.ctx(), menu_id);
+                                }
+                                let spell_target = ui.ctx().data(|data| {
+                                    data.get_temp::<crate::ui::spell::SpellTarget>(
+                                        crate::ui::spell::target_id(menu_id),
+                                    )
+                                }).filter(|target| {
+                                    target.generation == app.spell.generation()
+                                        && app.spell.dictionary().is_some()
+                                });
                                 let mut menu = egui::Popup::context_menu(&response);
                                 // Keyboard opening has no saved pointer position.
                                 if !response.secondary_clicked() && egui::Popup::position_of_id(ui.ctx(), menu_id).is_none() {
@@ -2701,6 +2812,20 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 let mut first_item = None;
                                 let shown_menu = menu.show(|ui| {
                                     use crate::model::ComposerFormat;
+                                    if let Some(target) = &spell_target {
+                                        for suggestion in &target.suggestions {
+                                            if ui.button(suggestion).clicked() {
+                                                app.actions.push(Action::ReplaceComposerWord {
+                                                    start: target.range.start,
+                                                    end: target.range.end,
+                                                    word: target.word.clone(),
+                                                    replacement: suggestion.clone(),
+                                                });
+                                                ui.close();
+                                            }
+                                        }
+                                        ui.separator();
+                                    }
                                     let range = output.state.cursor.char_range().map(|range| range.as_sorted_char_range());
                                     let selected = range.as_ref().is_some_and(|range| !range.is_empty());
                                     ui.add_enabled_ui(selected, |ui| {

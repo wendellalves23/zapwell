@@ -237,6 +237,12 @@ name or description, in the interface language or in English.
 - **Locked chats code**: the local code that opens the **Locked** tab. It hides
   chats and adds no encryption beyond the encrypted message archive.
 
+Spell checking in the composer has no setting of its own: it underlines words
+the computer's Hunspell dictionary for the interface language does not know,
+offers corrections on right-click, downloads nothing, and is silently off
+when no matching dictionary is installed. It is separate from **Autocorrect
+Portuguese**.
+
 **Notifications**
 
 - **Desktop notifications**: for chats you are not looking at. Muted chats stay

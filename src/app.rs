@@ -603,6 +603,13 @@ pub struct App {
     pictures_checked: Instant,
     pub composer: String,
     composer_mentions: Vec<ComposerMention>,
+    /// The interface language's local dictionary, loaded off the UI thread.
+    pub spell: crate::spell::Spell,
+    /// Whether the window's input method is composing text right now.
+    pub ime_composing: bool,
+    /// Opens the correction menu on the demo's first typo.
+    #[cfg(any(test, feature = "demo"))]
+    pub demo_spell_menu: bool,
     /// The link preview above the composer.
     pub composer_preview: Option<ComposerPreview>,
     /// egui time of the last composer change, while its pause runs.
@@ -2243,6 +2250,10 @@ impl App {
             pictures_checked: Instant::now(),
             composer: String::new(),
             composer_mentions: Vec::new(),
+            spell: crate::spell::Spell::default(),
+            ime_composing: false,
+            #[cfg(any(test, feature = "demo"))]
+            demo_spell_menu: false,
             composer_preview: None,
             preview_typed_at: None,
             preview_seen: None,
@@ -11131,6 +11142,14 @@ impl App {
             Action::FormatComposer { format, start, end } => {
                 self.format_composer(ctx, format, start, end);
             }
+            Action::ReplaceComposerWord {
+                start,
+                end,
+                word,
+                replacement,
+            } => {
+                self.replace_composer_word(ctx, start, end, &word, &replacement);
+            }
             Action::SearchGifs(query) => {
                 self.gif_query = query.trim().to_owned();
                 self.gif_results.clear();
@@ -13077,6 +13096,11 @@ impl App {
         // Before this frame's pages: a reader who moved on ends the wait.
         self.end_pending_follow(ctx);
         self.handle_events();
+        self.spell.ensure(
+            self.locale,
+            self.open_chat.is_some() && self.chat_view(),
+            &self.waker,
+        );
         self.poll_ai_token();
         self.poll_ai_direct_key();
         self.poll_ai_whisper_key();
@@ -14148,6 +14172,7 @@ impl App {
             Self::paste_shift_insert(ctx);
             self.take_drops_and_pastes(ctx);
         }
+        self.ime_composing = crate::ime::composing(ctx);
         crate::ui::show(self, ui);
         self.apply_actions(ctx);
         // After the view and its actions, so a change this frame starts the
@@ -14243,6 +14268,76 @@ impl App {
         ctx.memory_mut(|memory| memory.request_focus(id));
         self.clear_composer_popups();
         self.focus_composer = true;
+    }
+
+    /// Replaces one underlined word, keeping the rest of the draft and an
+    /// undo point that brings back only that word.
+    fn replace_composer_word(
+        &mut self,
+        ctx: &egui::Context,
+        start: usize,
+        end: usize,
+        word: &str,
+        replacement: &str,
+    ) {
+        if self.open_chat.is_none()
+            || start >= end
+            || end > self.composer.chars().count()
+            || replacement.is_empty()
+        {
+            return;
+        }
+        let current: String = self
+            .composer
+            .chars()
+            .skip(start)
+            .take(end - start)
+            .collect();
+        let mentions = self.composer_mention_names();
+        if current != word
+            || crate::spell::word_at(&self.composer, start, &mentions) != Some(start..end)
+        {
+            // The draft moved on since the menu opened; never replace text
+            // the reader did not point at.
+            return;
+        }
+        let byte = |at| {
+            self.composer
+                .char_indices()
+                .nth(at)
+                .map_or(self.composer.len(), |(byte, _)| byte)
+        };
+        let (from, to) = (byte(start), byte(end));
+        let id = egui::Id::unique("composer-text");
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let original = egui::text::CCursorRange::two(
+            egui::text::CCursor::new(start),
+            egui::text::CCursor::new(end),
+        );
+        let mut undo = state.undoer();
+        undo.add_undo(&(original, self.composer.clone()));
+        self.composer.replace_range(from..to, replacement);
+        let caret = start + replacement.chars().count();
+        let range = egui::text::CCursorRange::one(egui::text::CCursor::new(caret));
+        undo.feed_state(
+            ctx.input(|input| input.time),
+            &(range, self.composer.clone()),
+        );
+        state.set_undoer(undo);
+        state.cursor.set_char_range(Some(range));
+        egui::TextEdit::store_state(ctx, id, state);
+        self.clear_composer_popups();
+        self.focus_composer = true;
+        ctx.memory_mut(|memory| memory.request_focus(id));
+    }
+
+    /// The display names of the mentions chosen in this draft, for the spell
+    /// checker to skip.
+    pub(crate) fn composer_mention_names(&self) -> Vec<String> {
+        self.composer_mentions
+            .iter()
+            .map(|mention| mention.name.clone())
+            .collect()
     }
 
     /// Inserts text at the composer cursor or end.

@@ -3695,6 +3695,15 @@ pub enum Action {
         start: usize,
         end: usize,
     },
+    /// Replaces one word the spell checker underlined. The word is checked
+    /// again when the action is applied, so a draft that moved on is left
+    /// alone.
+    ReplaceComposerWord {
+        start: usize,
+        end: usize,
+        word: String,
+        replacement: String,
+    },
     /// Fetches one GIF result's animated preview when its tile shows.
     FetchGifAnimation {
         id: String,

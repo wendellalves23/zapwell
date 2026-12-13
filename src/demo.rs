@@ -4586,6 +4586,31 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "compose-emoji" => {
                 app.composer = "Andiamo 😊 con due 👍🏽 e poi testo normale".to_owned();
             }
+            // A sentence with one unknown word, underlined by the local
+            // dictionary installed here. Links and inline code are skipped.
+            "spell-check" | "spell-check-menu" => {
+                app.spell = crate::spell::Spell::from_parts_for(
+                    app.locale,
+                    crate::spell::DEMO_AFF,
+                    crate::spell::DEMO_DIC,
+                )
+                .expect("the demo dictionary parses");
+                let chat = SAMPLES[0].id.to_owned();
+                app.open_chat = Some(chat.clone());
+                if let Some(row) = app.chats.iter_mut().find(|row| row.id == chat) {
+                    row.unread = 0;
+                }
+                app.composer = if part == "spell-check-menu" {
+                    "the quarterly reportt is ready for review".to_owned()
+                } else {
+                    "the quarterly reportt is ready at https://example.com or `reportt` 👍🏽"
+                        .to_owned()
+                };
+                app.focus_composer = true;
+                if part == "spell-check-menu" {
+                    app.demo_spell_menu = true;
+                }
+            }
             "attachment-draft-away" | "attachment-draft-return" => {
                 apply_flags(app, Some("staged"));
                 app.actions
@@ -10796,6 +10821,10 @@ mod tests {
             "sticker-pack-view",
             "typing",
             "composer-tools",
+            "spell-check",
+            "spell-check,light",
+            "spell-check-menu",
+            "spell-check-menu,light",
             "link-preview",
             "link-preview,light",
             "link-preview-loading",
@@ -16337,6 +16366,207 @@ mod tests {
                 assert_eq!(app.composer, "Hi *👋 café*!");
             }
         }
+    }
+
+    /// Only the word the local dictionary does not know is underlined, and
+    /// the squiggle lands under its glyphs.
+    #[test]
+    fn spell_marks_underline_only_unknown_words() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("spell-check"));
+        render(&mut app, &ctx);
+        assert!(
+            app.spell.dictionary().is_some(),
+            "the demo installs its dictionary"
+        );
+        let painted = ctx
+            .data(|data| {
+                data.get_temp::<Vec<(std::ops::Range<usize>, egui::Rect)>>(
+                    crate::ui::spell::marks_id(),
+                )
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            painted
+                .iter()
+                .map(|(range, _)| range.clone())
+                .collect::<Vec<_>>(),
+            vec![14..21],
+            "only reportt, not the link or the inline code"
+        );
+        assert!(painted[0].1.width() > 0.0 && painted[0].1.height() > 0.0);
+    }
+
+    /// The correction menu sits above the formatting items, a click replaces
+    /// only the word, and Undo brings only that word back.
+    #[test]
+    fn spell_menu_replaces_one_word_and_undo_restores_it() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("spell-check-menu"));
+        render(&mut app, &ctx);
+        let menu_id = crate::ui::conversation::composer_id().with("popup");
+        assert!(egui::Popup::is_id_open(&ctx, menu_id));
+        let target = ctx
+            .data(|data| {
+                data.get_temp::<crate::ui::spell::SpellTarget>(crate::ui::spell::target_id(menu_id))
+            })
+            .expect("the typo has a target");
+        assert_eq!(target.word, "reportt");
+        assert!(target.suggestions.contains(&"report".to_owned()));
+
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let suggestion = nodes
+            .iter()
+            .position(|(label, _, _)| label == "report")
+            .expect("the suggestion is in the menu");
+        let bold = nodes
+            .iter()
+            .position(|(label, _, _)| label == "Bold")
+            .expect("Bold is in the menu");
+        assert!(
+            nodes[suggestion].2.y < nodes[bold].2.y,
+            "corrections come before formatting"
+        );
+        let at = nodes[suggestion].2;
+        frame_sized(&mut app, &ctx, 780.0, vec![egui::Event::PointerMoved(at)]);
+        frame_sized(&mut app, &ctx, 780.0, vec![primary(at, true)]);
+        frame_sized(&mut app, &ctx, 780.0, vec![primary(at, false)]);
+        assert_eq!(app.composer, "the quarterly report is ready for review");
+        let state =
+            egui::TextEdit::load_state(&ctx, crate::ui::conversation::composer_id()).unwrap();
+        let range = state.cursor.char_range().expect("a caret");
+        assert!(range.is_empty(), "the caret collapses after the word");
+        assert_eq!(range.primary.index.0, 20, "just after report");
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![key(egui::Key::Z, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(
+            app.composer, "the quarterly reportt is ready for review",
+            "Undo restores only the old word"
+        );
+    }
+
+    /// A right-click checks the word under the pointer: a valid word offers
+    /// only formatting, and the typo offers corrections.
+    #[test]
+    fn spell_secondary_click_checks_the_pointer() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("spell-check"));
+        render(&mut app, &ctx);
+        let menu_id = crate::ui::conversation::composer_id().with("popup");
+        let painted = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_text_id()))
+            .expect("the composer text was painted");
+        let secondary = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // "the" begins at the left edge and is a known word.
+        let at = egui::pos2(painted.left() + 6.0, painted.center().y);
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::PointerMoved(at), secondary(at, true)],
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![secondary(at, false)]);
+        let target = ctx.data(|data| {
+            data.get_temp::<crate::ui::spell::SpellTarget>(crate::ui::spell::target_id(menu_id))
+        });
+        assert!(target.is_none(), "a valid word keeps only formatting");
+        assert!(egui::Popup::is_id_open(&ctx, menu_id));
+
+        let marks = ctx
+            .data(|data| {
+                data.get_temp::<Vec<(std::ops::Range<usize>, egui::Rect)>>(
+                    crate::ui::spell::marks_id(),
+                )
+            })
+            .unwrap_or_default();
+        let at = marks[0].1.center();
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::PointerMoved(at), secondary(at, true)],
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![secondary(at, false)]);
+        let target = ctx
+            .data(|data| {
+                data.get_temp::<crate::ui::spell::SpellTarget>(crate::ui::spell::target_id(menu_id))
+            })
+            .expect("the typo has a target");
+        assert_eq!(target.word, "reportt");
+    }
+
+    /// A preedit hides the marks until the input method commits.
+    #[test]
+    fn spell_marks_wait_for_the_input_method() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("spell-check"));
+        render(&mut app, &ctx);
+        let marks = |ctx: &egui::Context| {
+            ctx.data(|data| {
+                data.get_temp::<Vec<(std::ops::Range<usize>, egui::Rect)>>(
+                    crate::ui::spell::marks_id(),
+                )
+            })
+            .unwrap_or_default()
+        };
+        assert_eq!(marks(&ctx).len(), 1);
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: "rep".into(),
+                active_range_chars: None,
+            })],
+        );
+        assert!(marks(&ctx).is_empty(), "a composition has no final word");
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::Ime(egui::ImeEvent::Commit(String::new()))],
+        );
+        assert_eq!(marks(&ctx).len(), 1, "the committed text is checked again");
+    }
+
+    /// A correction whose word moved on is ignored rather than replacing the
+    /// wrong characters.
+    #[test]
+    fn a_stale_spell_replacement_is_not_applied() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("spell-check"));
+        app.composer = "the report is ready".into();
+        app.actions.push(crate::model::Action::ReplaceComposerWord {
+            start: 4,
+            end: 11,
+            word: "reportt".into(),
+            replacement: "report".into(),
+        });
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        assert_eq!(
+            app.composer, "the report is ready",
+            "the word no longer occupies that range"
+        );
     }
 
     /// The GIF tab is the only caller of its animation cache, so closing the
