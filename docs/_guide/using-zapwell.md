@@ -974,7 +974,9 @@ under the chat's name. Filters narrow the matches, alone or with words:
 `has:link`, and `before:` / `after:` a day such as `2026-01-02` (`after:` keeps
 that day, `before:` stops before it). A name that matches nobody gives no
 results rather than every message. The same filters work in a chat's own
-search. Use
+search. Filters you type appear as chips under the search field: choose one
+to remove it, or **Clear filters** to remove them all while keeping your
+words. Use
 `Alt+↑/↓`, or `Ctrl+Shift+[` and `Ctrl+Shift+]` as in WhatsApp, to switch chats
 without leaving the composer (Command instead of Ctrl on macOS), and
 `Ctrl+1` through `Ctrl+9` to open the chat at that position in the list. Within an open

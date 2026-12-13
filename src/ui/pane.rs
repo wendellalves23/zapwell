@@ -293,6 +293,7 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                 ui.add_space(8.0);
                 day_chip(app, ui, &palette, day);
             }
+            search_filter_chips(app, ui, &palette);
         });
     if app.chat_search_calendar {
         calendar_popup(app, ui, &palette, calendar_button);
@@ -432,6 +433,27 @@ fn keyboard(app: &mut App, ui: &egui::Ui) -> (Option<usize>, bool) {
     }
     app.chat_search_selected = selected;
     (selected.filter(|_| selected != before), enter)
+}
+
+/// The filters the reader typed into the pane's field, as removable chips:
+/// one click takes that token, and Clear filters keeps the words. The day
+/// filter is a chip of its own above and is never cleared from here.
+fn search_filter_chips(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
+    let query = app.chat_search.clone();
+    let tokens = crate::search_query::parse(&query).filter_tokens(&query);
+    if tokens.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    let clear = crate::i18n::gettext(app.locale, "Clear filters");
+    let choice = widgets::search_filter_chips(ui, palette, "chat-search-filters", &tokens, &clear);
+    if let Some(span) = choice.remove {
+        let next = crate::search_query::remove_span(&query, span);
+        app.actions.push(Action::ChatSearch(next));
+    } else if choice.clear {
+        let next = crate::search_query::remove_filters(&query);
+        app.actions.push(Action::ChatSearch(next));
+    }
 }
 
 /// The picked day: clicking it opens the calendar on it, and the cross

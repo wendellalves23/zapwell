@@ -1,5 +1,6 @@
 //! Shared avatars, fields, menus, and badges.
 
+use std::ops::Range;
 use std::path::Path;
 
 use egui::{
@@ -2014,6 +2015,58 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
         );
     }
     response
+}
+
+/// What the reader chose among a search's filter chips: one token to remove,
+/// or every filter to clear while keeping the free text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilterChipChoice {
+    pub remove: Option<Range<usize>>,
+    pub clear: bool,
+}
+
+/// Draws a search's filter tokens as removable chips, in the order they were
+/// typed, with **Clear filters** at the end. The caller passes the labels so
+/// the only translated one is the clear chip. Returns the chip clicked, if
+/// any.
+pub fn search_filter_chips(
+    ui: &mut Ui,
+    palette: &Palette,
+    id_salt: &str,
+    tokens: &[crate::search_query::FilterToken],
+    clear_label: &str,
+) -> FilterChipChoice {
+    let mut choice = FilterChipChoice::default();
+    chip_scroll_row(ui, id_salt, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            for token in tokens {
+                let label = format!("{} ×", token.label);
+                let chip = chip(ui, palette, &label).interact(Sense::click());
+                chip.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label)
+                });
+                if chip
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    choice.remove = Some(token.span.clone());
+                }
+            }
+            let clear = chip(ui, palette, clear_label).interact(Sense::click());
+            clear.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), clear_label)
+            });
+            if clear
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                choice.clear = true;
+            }
+            ui.add_space(4.0);
+        });
+    });
+    choice
 }
 
 /// Selectable pill with an optional count, used for the chat-list filters.

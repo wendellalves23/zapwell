@@ -623,8 +623,31 @@ pub fn filter_chip_id(filter: ChatFilter) -> egui::Id {
 /// Width of the fade over the filter chips' right edge.
 pub(super) const CHIP_FADE: f32 = 16.0;
 
-/// Filter chips under the search field. Search lists every match, so the
-/// chips hide there.
+/// While the list search has text, its filter tokens take the chip row:
+/// each shows the literal token and removes itself on a click, and Clear
+/// filters takes every filter while keeping the words. No row appears when
+/// the search has only words.
+fn search_filter_chips(app: &mut App, ui: &mut egui::Ui) {
+    let query = app.search.clone();
+    let tokens = crate::search_query::parse(&query).filter_tokens(&query);
+    if tokens.is_empty() {
+        return;
+    }
+    let palette = app.palette;
+    ui.add_space(8.0);
+    let clear = crate::i18n::gettext(app.locale, "Clear filters");
+    let choice = widgets::search_filter_chips(ui, &palette, "chat-filters", &tokens, &clear);
+    if let Some(span) = choice.remove {
+        let next = crate::search_query::remove_span(&query, span);
+        app.actions.push(Action::Search(next));
+    } else if choice.clear {
+        let next = crate::search_query::remove_filters(&query);
+        app.actions.push(Action::Search(next));
+    }
+}
+
+/// Filter chips under the search field. Search lists every match, so its
+/// own filter chips take the row and the chat filters hide there.
 fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
     if app.show_snoozed {
         // The snoozed panel replaces the chat list, so its filters go with it.
@@ -635,6 +658,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     if !app.locked_folder_open() && !app.search.trim().is_empty() {
+        search_filter_chips(app, ui);
         return;
     }
     let palette = app.palette;

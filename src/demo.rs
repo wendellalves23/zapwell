@@ -4449,6 +4449,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 hits.sort_by_key(|message| std::cmp::Reverse(message.timestamp));
                 app.search_hits = hits;
             }
+            // The list search's filter tokens as chips under the field, with
+            // words kept beside them.
+            "search-filters" => app.search = "report has:photo from:Ada".into(),
             "audio-types" => {
                 let chat = app.open_chat.clone().unwrap_or_default();
                 if let Some(conversation) = app.conversations.get_mut(&chat) {
@@ -10818,6 +10821,7 @@ mod tests {
             "wide",
             "rail",
             "search",
+            "search-filters",
             "forward-portuguese",
             "staged",
             "view-once-off",
@@ -11083,10 +11087,12 @@ mod tests {
             ("chat", wide),
             ("info", wide),
             ("chat-search", wide),
+            ("search-filters", wide),
             ("empty", wide),
             ("chat", narrow),
             ("info", narrow),
             ("empty", narrow),
+            ("search-filters", narrow),
             ("channel", wide),
             ("channel", narrow),
             ("chat", egui::vec2(700.0, 600.0)),
@@ -19921,6 +19927,21 @@ mod tests {
             app.visible_chats().iter().all(|chat| chat.favorite),
             "an unmarked chat leaves the chip"
         );
+    }
+
+    #[test]
+    fn search_filter_chips_name_the_typed_tokens_and_clear_filters() {
+        let mut app = app();
+        apply_flags(&mut app, Some("search-filters"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        for expected in ["has:photo ×", "from:Ada ×", "Clear filters"] {
+            assert!(
+                labels.iter().any(|label| label == expected),
+                "missing {expected}: {labels:?}"
+            );
+        }
     }
 
     #[test]

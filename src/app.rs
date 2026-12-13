@@ -35138,6 +35138,57 @@ mod tests {
         assert!(app.search_hits.is_empty());
     }
 
+    #[test]
+    fn list_search_filter_chips_remove_one_or_clear_them_all() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.apply(Action::Search("has:photo from:Ada report".into()), &ctx);
+        let query = app.search.clone();
+        let tokens = crate::search_query::parse(&query).filter_tokens(&query);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| token.label.as_str())
+                .collect::<Vec<_>>(),
+            ["has:photo", "from:Ada"]
+        );
+        // The first chip goes through the same action the field uses.
+        let next = crate::search_query::remove_span(&query, tokens[0].span.clone());
+        app.apply(Action::Search(next), &ctx);
+        assert_eq!(app.search, "from:Ada report");
+        assert!(
+            app.search_due.is_some(),
+            "the changed text waits for the debounce"
+        );
+        let next = crate::search_query::remove_filters(&app.search);
+        app.apply(Action::Search(next), &ctx);
+        assert_eq!(app.search, "report", "Clear filters keeps the words");
+        assert!(app.search_due.is_some());
+    }
+
+    #[test]
+    fn pane_search_filter_chips_remove_one_or_clear_them_and_keep_the_day() {
+        let mut app = app();
+        let (backend, _commands, _events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "1@s.whatsapp.net";
+        app.open_chat = Some(chat.into());
+        let day = jiff::civil::Date::new(2026, 9, 23).expect("a date");
+        app.apply(Action::SetChatSearchDay(Some(day)), &ctx);
+        app.apply(Action::ChatSearch("has:photo from:Ada report".into()), &ctx);
+        let query = app.chat_search.clone();
+        let tokens = crate::search_query::parse(&query).filter_tokens(&query);
+        let next = crate::search_query::remove_span(&query, tokens[0].span.clone());
+        app.apply(Action::ChatSearch(next), &ctx);
+        assert_eq!(app.chat_search, "from:Ada report");
+        assert_eq!(app.chat_search_day, Some(day), "the day filter stays");
+        let next = crate::search_query::remove_filters(&app.chat_search);
+        app.apply(Action::ChatSearch(next), &ctx);
+        assert_eq!(app.chat_search, "report", "Clear filters keeps the words");
+        assert_eq!(app.chat_search_day, Some(day));
+    }
+
     /// The listings the info panel asked the worker for: each chat and the
     /// request it carries.
     fn media_requests(

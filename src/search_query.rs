@@ -61,6 +61,14 @@ pub struct DateFilter {
     pub span: Range<usize>,
 }
 
+/// A filter token as the chip row shows it: the literal text the reader
+/// typed and its byte span in the query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterToken {
+    pub span: Range<usize>,
+    pub label: String,
+}
+
 /// A parsed search query: text terms in typed order, and each filter the
 /// reader wrote, repetitions kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,6 +85,33 @@ impl ParsedQuery {
     /// Whether a `has:link` filter is among the filters.
     pub fn has_link(&self) -> bool {
         self.has.iter().any(|filter| filter.kind == HasKind::Link)
+    }
+
+    /// Every filter token in typed order, with the literal text of its span.
+    /// Free-text terms are not filters and are left out.
+    pub fn filter_tokens(&self, query: &str) -> Vec<FilterToken> {
+        self.filter_spans()
+            .into_iter()
+            .map(|span| FilterToken {
+                label: query.get(span.clone()).unwrap_or_default().to_owned(),
+                span,
+            })
+            .collect()
+    }
+
+    /// Every filter's whole-token span, sorted as the reader typed them.
+    pub fn filter_spans(&self) -> Vec<Range<usize>> {
+        let mut spans: Vec<Range<usize>> = self
+            .from
+            .iter()
+            .map(|filter| filter.span.clone())
+            .chain(self.chats.iter().map(|filter| filter.span.clone()))
+            .chain(self.has.iter().map(|filter| filter.span.clone()))
+            .chain(self.before.iter().map(|filter| filter.span.clone()))
+            .chain(self.after.iter().map(|filter| filter.span.clone()))
+            .collect();
+        spans.sort_by_key(|span| span.start);
+        spans
     }
 
     /// The FTS5 `MATCH` expression for the text terms, or `None` when
@@ -236,6 +271,56 @@ pub fn parse(input: &str) -> ParsedQuery {
         }
     }
     parsed
+}
+
+/// Removes `span` from `text`, taking the whitespace on one side of it along
+/// so no double or edge space is left. The span is a byte range, so accented
+/// text and other multi-byte characters are cut only where the caller's
+/// parser put the token, never in the middle of a character. An invalid or
+/// out-of-range span leaves `text` unchanged.
+pub fn remove_span(text: &str, span: Range<usize>) -> String {
+    if span.start >= span.end
+        || span.end > text.len()
+        || !text.is_char_boundary(span.start)
+        || !text.is_char_boundary(span.end)
+    {
+        return text.to_owned();
+    }
+    let before = &text[..span.start];
+    let after = &text[span.end..];
+    let before_space = before.chars().next_back().is_some_and(char::is_whitespace);
+    let after_space = after.chars().next().is_some_and(char::is_whitespace);
+    match (before_space, after_space) {
+        (true, true) => {
+            let left = before.trim_end_matches(char::is_whitespace);
+            let right = after.trim_start_matches(char::is_whitespace);
+            if left.is_empty() {
+                right.to_owned()
+            } else if right.is_empty() {
+                left.to_owned()
+            } else {
+                format!("{left} {right}")
+            }
+        }
+        (true, false) if after.is_empty() => {
+            before.trim_end_matches(char::is_whitespace).to_owned()
+        }
+        (false, true) if before.is_empty() => {
+            after.trim_start_matches(char::is_whitespace).to_owned()
+        }
+        _ => format!("{before}{after}"),
+    }
+}
+
+/// Removes every filter token from `query`, keeping the free-text terms the
+/// reader typed. Spaces left around the cuts collapse, and the result is
+/// trimmed.
+pub fn remove_filters(query: &str) -> String {
+    let mut text = query.to_owned();
+    for span in parse(query).filter_spans().into_iter().rev() {
+        text = remove_span(&text, span);
+    }
+    text.trim().to_owned()
 }
 
 enum FilterKey {
@@ -427,5 +512,78 @@ mod tests {
         let parsed = parse(query);
         assert_eq!(&query[parsed.from[0].span.clone()], "from:ada");
         assert_eq!(&query[parsed.terms[1].span.clone()], "go");
+    }
+
+    #[test]
+    fn filter_tokens_follow_typed_order_and_skip_free_terms() {
+        let query = "report from:Ada has:photo in:\"Rust Berlin\" after:2026-01-02 report";
+        let tokens = parse(query).filter_tokens(query);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| token.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "from:Ada",
+                "has:photo",
+                "in:\"Rust Berlin\"",
+                "after:2026-01-02"
+            ]
+        );
+        for token in &tokens {
+            assert_eq!(&query[token.span.clone()], token.label);
+        }
+    }
+
+    #[test]
+    fn removing_a_span_takes_one_space_and_never_a_character() {
+        let query = "report has:photo from:Ada";
+        let parsed = parse(query);
+        assert_eq!(
+            remove_span(query, parsed.has[0].span.clone()),
+            "report from:Ada"
+        );
+        assert_eq!(
+            remove_span(query, parsed.from[0].span.clone()),
+            "report has:photo"
+        );
+    }
+
+    #[test]
+    fn removing_an_accented_span_leaves_the_other_words_whole() {
+        let query = "olá from:Ada café";
+        let parsed = parse(query);
+        assert_eq!(remove_span(query, parsed.from[0].span.clone()), "olá café");
+    }
+
+    #[test]
+    fn removing_one_repeated_filter_leaves_the_other() {
+        let query = "has:photo report has:photo";
+        let parsed = parse(query);
+        assert_eq!(
+            remove_span(query, parsed.has[0].span.clone()),
+            "report has:photo"
+        );
+        assert_eq!(remove_filters(query), "report");
+    }
+
+    #[test]
+    fn removing_every_filter_keeps_the_terms_and_collapses_spaces() {
+        assert_eq!(remove_filters("report has:photo from:Ada"), "report");
+        assert_eq!(
+            remove_filters("has:photo report after:2026-01-02"),
+            "report"
+        );
+        assert_eq!(remove_filters("a  has:photo  b"), "a b");
+        assert_eq!(remove_filters("from:Ada"), "");
+    }
+
+    #[test]
+    fn an_invalid_span_leaves_the_text_alone() {
+        assert_eq!(remove_span("abc", 2..2), "abc");
+        assert_eq!(remove_span("abc", Range { start: 2, end: 1 }), "abc");
+        assert_eq!(remove_span("abc", 1..9), "abc");
+        // The second byte of "é" is not a character boundary.
+        assert_eq!(remove_span("é", 1..2), "é");
     }
 }
