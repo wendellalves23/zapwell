@@ -290,6 +290,9 @@ fn readable(content: &Content) -> String {
         } => format!(
             "Live location (last saved position): https://maps.google.com/?q={latitude},{longitude}"
         ),
+        Content::Event { .. } => content
+            .event_text(crate::i18n::Locale::English)
+            .unwrap_or_else(|| content.full_summary()),
         _ => content.full_summary(),
     }
 }
@@ -393,6 +396,45 @@ mod tests {
         assert!(text.contains("Áda Fixture"));
         assert!(!text.contains("synthetic secret keys"));
         assert!(!text.contains("must stay out"));
+    }
+
+    #[test]
+    fn text_export_reads_an_event_as_its_plain_block() {
+        let archive = fixture();
+        let mut row = message(CHAT, "event", 100, false);
+        row.content = Content::Event {
+            name: "Launch".into(),
+            description: Some("Bring notes".into()),
+            start: None,
+            end: None,
+            location: Some(crate::model::EventPlace {
+                name: "Studio".into(),
+                address: Some("1 Fixture Lane".into()),
+                latitude: None,
+                longitude: None,
+            }),
+            join_link: Some("https://example.com/join".into()),
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: true,
+        };
+        archive.insert_message(&row, None).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("chat.txt");
+        archive
+            .export_chat(CHAT, &target, false, &AtomicBool::new(false), |_| {})
+            .unwrap();
+        let text = std::fs::read_to_string(target).unwrap();
+        for expected in [
+            "Launch",
+            "Bring notes",
+            "Studio",
+            "1 Fixture Lane",
+            "https://example.com/join",
+            "Event canceled",
+        ] {
+            assert!(text.contains(expected), "the export keeps {expected:?}");
+        }
     }
 
     /// A local contact note rides with the archive, never with its exports:

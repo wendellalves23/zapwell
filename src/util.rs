@@ -394,6 +394,44 @@ pub fn day_key(unix_seconds: i64) -> Option<Date> {
     zoned(unix_seconds).map(|when| when.date())
 }
 
+/// The when line of an event: one local day reads "Today, 14:00 to 15:00",
+/// a span across days names both, and a start alone reads "Today, 14:00".
+/// WhatsApp sends no zone, so the computer's own is used. An end given before
+/// the start is shown as sent, never repaired. `None` without a start, or
+/// when either time cannot be read.
+pub fn event_span(locale: Locale, start: Option<i64>, end: Option<i64>) -> Option<String> {
+    let start = start?;
+    let from = zoned(start)?;
+    let from_time = hour_minute(&from);
+    let day = day_label(locale, start);
+    match end.filter(|end| *end > 0) {
+        None => Some(
+            crate::i18n::gettext(locale, "{day}, {time}")
+                .replace("{day}", &day)
+                .replace("{time}", &from_time),
+        ),
+        Some(end) => {
+            let to = zoned(end)?;
+            let to_time = hour_minute(&to);
+            if to.date() == from.date() {
+                return Some(
+                    crate::i18n::gettext(locale, "{day}, {start} to {end}")
+                        .replace("{day}", &day)
+                        .replace("{start}", &from_time)
+                        .replace("{end}", &to_time),
+                );
+            }
+            Some(
+                crate::i18n::gettext(locale, "{from_day} at {from} to {to_day} at {to}")
+                    .replace("{from_day}", &day)
+                    .replace("{from}", &from_time)
+                    .replace("{to_day}", &short_date(locale, to.date()))
+                    .replace("{to}", &to_time),
+            )
+        }
+    }
+}
+
 /// Unix-second half-open range for a local calendar day.
 pub fn day_bounds(date: Date) -> Option<(i64, i64)> {
     day_bounds_in(date, &zone())
@@ -1481,6 +1519,34 @@ mod tests {
         assert_eq!(
             schedule_stamp(Locale::English, 1_700_000_000),
             "Today at 10:13 PM"
+        );
+    }
+
+    #[test]
+    fn an_event_span_names_one_day_or_both_ends() {
+        let _clock = fixed_clock::set(fixed_clock::Clock {
+            now: 1_773_237_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let start = Some(1_773_237_600);
+        assert_eq!(
+            event_span(Locale::English, start, Some(1_773_241_200)).as_deref(),
+            Some("Today, 14:00 to 15:00")
+        );
+        assert_eq!(
+            event_span(Locale::English, start, Some(1_773_324_000)).as_deref(),
+            Some("Today at 14:00 to 12 Mar 2026 at 14:00")
+        );
+        assert_eq!(
+            event_span(Locale::English, start, None).as_deref(),
+            Some("Today, 14:00")
+        );
+        assert_eq!(event_span(Locale::English, None, Some(1_773_241_200)), None);
+        // An end before the start is shown as sent, never repaired.
+        assert_eq!(
+            event_span(Locale::English, start, Some(1_773_234_000)).as_deref(),
+            Some("Today, 14:00 to 13:00")
         );
     }
 

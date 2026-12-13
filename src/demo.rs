@@ -869,6 +869,36 @@ pub fn populate(app: &mut App) {
         {
             let mut row = message(
                 group,
+                "group-event",
+                false,
+                group_base + 50,
+                Content::Event {
+                    name: "Rust meetup afterparty".into(),
+                    description: Some(
+                        "Drinks and snacks on the terrace. Bring the sticker sheet if you have one."
+                            .into(),
+                    ),
+                    start: Some(group_base + 2 * 86_400),
+                    end: Some(group_base + 2 * 86_400 + 9_000),
+                    location: Some(crate::model::EventPlace {
+                        name: "Casa do Porto".into(),
+                        address: Some("Rua das Flores 12".into()),
+                        latitude: Some(41.1496),
+                        longitude: Some(-8.6109),
+                    }),
+                    join_link: Some("https://example.com/rust-meetup-call".into()),
+                    is_scheduled_call: false,
+                    extra_guests_allowed: true,
+                    canceled: false,
+                },
+            );
+            row.sender = mira.0.to_owned();
+            row.sender_name = Some(mira.1.to_owned());
+            row
+        },
+        {
+            let mut row = message(
+                group,
                 "group-photo",
                 false,
                 group_base + 60,
@@ -18514,6 +18544,17 @@ mod tests {
                 options: vec!["Yes".into(), "No".into()],
                 state: Default::default(),
             },
+            Content::Event {
+                name: "Launch".into(),
+                description: None,
+                start: None,
+                end: None,
+                location: None,
+                join_link: None,
+                is_scheduled_call: false,
+                extra_guests_allowed: false,
+                canceled: false,
+            },
             Content::Interactive {
                 text: "Choose an option".into(),
                 card: None,
@@ -27503,6 +27544,69 @@ mod bubble_detail_tests {
     /// its side, as far as Apple's reaches at ZapWell's text size; a lone
     /// photo leaves the tail to the balloon after it. All of it fits a 1280
     /// by 800 window.
+    /// The read-only event card in the sample group draws its name, place and
+    /// join link, and leaves no response controls behind.
+    #[test]
+    fn the_sample_group_draws_the_event_card() {
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_773_237_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let group = SAMPLES[1].id.to_owned();
+        // Keep only the event in this chat, so it is on screen rather than
+        // above the poll's scroll position.
+        if let Some(conversation) = app.conversations.get_mut(&group) {
+            conversation.messages.retain(|row| row.id == "group-event");
+        }
+        app.actions
+            .push(crate::model::Action::OpenChat(group.clone()));
+        let shapes = frames(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        let bubble = rect(
+            &ctx,
+            crate::ui::conversation::bubble_id(&group, "group-event").with("rect"),
+        )
+        .expect("the event bubble is drawn");
+        assert!(bubble.height() > 90.0, "the card keeps its details");
+        let text = {
+            fn collect(shape: &egui::Shape, text: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(text_shape) => {
+                        text.push(text_shape.galley.text().to_owned());
+                    }
+                    egui::Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            collect(shape, text);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut text = Vec::new();
+            for clipped in &shapes {
+                collect(&clipped.shape, &mut text);
+            }
+            text.join("\n")
+        };
+        for expected in [
+            "Rust meetup afterparty",
+            "Casa do Porto",
+            "Rua das Flores 12",
+            "Extra guests allowed",
+            "Open link",
+            "Drinks and snacks",
+        ] {
+            assert!(text.contains(expected), "the card draws {expected:?}");
+        }
+        assert!(
+            !text.contains("Going") && !text.contains("Not going"),
+            "this slice offers no RSVP controls"
+        );
+    }
+
     #[test]
     fn messages_balloons_tail_only_the_last_of_each_run() {
         // These runs belong to one day. Near midnight a real clock puts a

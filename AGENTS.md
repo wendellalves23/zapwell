@@ -406,6 +406,16 @@ protocol. These notes are for coding agents and new contributors.
   History request timestamps are Unix seconds: the library argument and wire
   field misleadingly end in `Ms`. Do not multiply archive timestamps by 1,000.
   A repeated poll question with no usable vote snapshot cannot finish recovery.
+- Events are read-only in this slice: `backend/worker/events.rs` turns an
+  `EventMessage` into `Content::Event`, and `archive/events.rs` keeps its creator
+  and 32-byte `messageSecret` with an `events_v1` backfill, first key winning over
+  replays. `ui/events.rs` never receives the secret or a raw protobuf. Live event
+  edits are dropped because the envelope does not expose a target id the worker
+  can trust; sealed `EVENT_EDIT` history entries are opened with the archived
+  creator and secret, replace the original under its id, and history replay
+  cannot undo them. RSVPs are not parsed yet; the retained secret is what a later
+  slice needs for the history-request recovery of an event's roster. WhatsApp
+  sends no zone, so epoch times are shown in the reader's zone.
 - Chat ids are canonical strings: a chat behind a privacy id (`@lid`) is
   filed under its phone number once the mapping is known. Use
   `Worker::canonical` for anything that arrives as a `Jid`.

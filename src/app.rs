@@ -458,6 +458,7 @@ pub(crate) fn can_select(content: &Content) -> bool {
             | Content::PhoneOnly { .. }
             | Content::Unsupported { .. }
             | Content::Poll { .. }
+            | Content::Event { .. }
             | Content::Interactive { .. }
             | Content::Call { .. }
             | Content::DisappearingTimer { .. }

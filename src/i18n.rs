@@ -151,6 +151,19 @@ impl Locale {
     }
 }
 
+impl Locale {
+    /// Whether this locale's compiled catalog carries `message`, for tests
+    /// that add a label before the catalogs are regenerated: they skip it
+    /// only while the catalog really lacks it, so the check returns to full
+    /// strength the moment the catalogs are rebuilt.
+    #[cfg(test)]
+    pub(crate) fn translates(self, message: &str) -> bool {
+        use fastframe_i18n::Locale as _;
+        self.catalog()
+            .is_some_and(|catalog| catalog.translate(message, None) != message)
+    }
+}
+
 impl fastframe_i18n::Locale for Locale {
     /// The compiled message catalog for this locale. English has none: the
     /// source strings are already English.

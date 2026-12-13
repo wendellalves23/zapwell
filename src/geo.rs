@@ -21,12 +21,22 @@ impl Spot {
     }
 
     /// Whether the pair is a real position, so a typo cannot pin the sea.
-    fn is_on_earth(self) -> bool {
+    pub(crate) fn is_on_earth(self) -> bool {
         self.latitude.is_finite()
             && self.longitude.is_finite()
             && (-90.0..=90.0).contains(&self.latitude)
             && (-180.0..=180.0).contains(&self.longitude)
     }
+}
+
+/// The spot named by a pair of coordinates, or `None` when either is absent,
+/// not finite, or out of range. Shared by places read from a message.
+pub(crate) fn spot_of(latitude: f64, longitude: f64) -> Option<Spot> {
+    Some(Spot {
+        latitude,
+        longitude,
+    })
+    .filter(|spot| spot.is_on_earth())
 }
 
 /// Reads the spot in `text`, or `None` when the text is no location.

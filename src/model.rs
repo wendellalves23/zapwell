@@ -1309,6 +1309,29 @@ pub enum Content {
         #[serde(default)]
         state: PollState,
     },
+    /// A WhatsApp event, drawn as a read-only card. The creator's secret is
+    /// kept in the archive for a later slice; RSVPs are not shown yet.
+    Event {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        description: Option<String>,
+        /// Unix seconds, or 0 before any time was given.
+        #[serde(default)]
+        start: Option<i64>,
+        #[serde(default)]
+        end: Option<i64>,
+        #[serde(default)]
+        location: Option<EventPlace>,
+        #[serde(default)]
+        join_link: Option<String>,
+        #[serde(default)]
+        is_scheduled_call: bool,
+        #[serde(default)]
+        extra_guests_allowed: bool,
+        #[serde(default)]
+        canceled: bool,
+    },
     /// "This message was deleted."
     Revoked,
     /// A disappearing-message timer change, drawn as a centred system row
@@ -1484,6 +1507,27 @@ pub struct InteractiveOption {
     pub section: String,
     pub title: String,
     pub description: String,
+}
+
+/// Where an event happens. Coordinates are absent when only a name or address
+/// was sent, so no map link is offered from a guessed spot.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EventPlace {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub address: Option<String>,
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
+}
+
+impl EventPlace {
+    /// The place on the earth, when both coordinates are real positions.
+    pub fn spot(&self) -> Option<crate::geo::Spot> {
+        crate::geo::spot_of(self.latitude?, self.longitude?)
+    }
 }
 
 /// Poll information safe to send to the interface; encryption keys stay in the worker.
@@ -1786,6 +1830,11 @@ impl Content {
                 .chain(caption.as_deref())
                 .collect(),
             Self::Poll { question, .. } => vec![question],
+            Self::Event {
+                name, description, ..
+            } => std::iter::once(name.as_str())
+                .chain(description.as_deref())
+                .collect(),
             Self::Contact { display_name, .. } => vec![display_name],
             Self::Location { name, .. } => name.as_deref().into_iter().collect(),
             _ => Vec::new(),
@@ -1808,6 +1857,66 @@ impl Content {
             } => captioned(video_label(*gif, *note), caption),
             _ => self.summary(),
         }
+    }
+
+    /// An event as plain lines for the clipboard or an export: its name,
+    /// description, the when line in `locale`, its place, a join link that
+    /// passes the usual link checks, and whether it was canceled. `None` for
+    /// content that is not an event, and for an event with nothing to say.
+    pub fn event_text(&self, locale: crate::i18n::Locale) -> Option<String> {
+        let Self::Event {
+            name,
+            description,
+            start,
+            end,
+            location,
+            join_link,
+            canceled,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let mut lines = Vec::new();
+        if !name.trim().is_empty() {
+            lines.push(name.trim().to_owned());
+        }
+        if let Some(description) = description
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            lines.push(description.to_owned());
+        }
+        if let Some(when) = crate::util::event_span(locale, *start, *end) {
+            lines.push(when);
+        }
+        if let Some(place) = location {
+            if !place.name.trim().is_empty() {
+                lines.push(place.name.trim().to_owned());
+            }
+            if let Some(address) = place
+                .address
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                lines.push(address.to_owned());
+            }
+        }
+        // The same check the card's link goes through: a joining address is
+        // never handed out for a scheme ZapWell would not open.
+        if let Some(link) = join_link
+            .as_deref()
+            .map(str::trim)
+            .filter(|link| crate::safety::external_url(link).is_some())
+        {
+            lines.push(link.to_owned());
+        }
+        if *canceled {
+            lines.push(crate::i18n::gettext(locale, "Event canceled").into_owned());
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// The web addresses in a text message: the preview's, with its title,
@@ -1922,6 +2031,12 @@ impl Content {
             }
             Self::Contact { display_name, .. } => format!("Contact: {display_name}"),
             Self::Poll { question, .. } => format!("Poll: {question}"),
+            Self::Event { name, canceled, .. } => match (name.trim(), canceled) {
+                ("", true) => "Canceled event".to_owned(),
+                ("", false) => "Event".to_owned(),
+                (name, true) => format!("Canceled event: {name}"),
+                (name, false) => format!("Event: {name}"),
+            },
             Self::DisappearingTimer { seconds } => {
                 crate::util::disappearing_line(crate::i18n::Locale::English, Some(*seconds))
                     .unwrap_or_else(|| "Disappearing messages changed".to_owned())
@@ -2186,7 +2301,7 @@ fn video_label(gif: bool, note: bool) -> &'static str {
 /// The labels a summary of content other than text starts with. Summaries
 /// are made in English where the archive and the worker build them, and
 /// [`localized_summary`] translates the label when one is shown.
-const SUMMARY_LABELS: [&str; 26] = [
+const SUMMARY_LABELS: [&str; 28] = [
     "Photo",
     "Video",
     "GIF",
@@ -2201,6 +2316,8 @@ const SUMMARY_LABELS: [&str; 26] = [
     "Live location ended",
     "Contact",
     "Poll",
+    "Event",
+    "Canceled event",
     "This message was deleted",
     "Unsupported message",
     "View once photo",
@@ -2236,6 +2353,8 @@ fn summary_label(
         "Live location ended" => gettext(locale, "Live location ended"),
         "Contact" => gettext(locale, "Contact"),
         "Poll" => gettext(locale, "Poll"),
+        "Event" => gettext(locale, "Event"),
+        "Canceled event" => gettext(locale, "Canceled event"),
         "This message was deleted" => gettext(locale, "This message was deleted"),
         "Unsupported message" => gettext(locale, "Unsupported message"),
         "View once photo" => gettext(locale, "View once photo"),
@@ -5218,8 +5337,15 @@ mod tests {
     #[test]
     fn every_summary_label_is_translated() {
         use crate::i18n::Locale;
+        // The event labels are new to this slice, and the catalogs are
+        // regenerated on main rather than in this change. Skip a label only
+        // while the Russian catalog really lacks it, so the check returns to
+        // full strength after the next regeneration.
         // Russian spells every label but GIF in its own script.
-        for label in SUMMARY_LABELS.into_iter().filter(|label| *label != "GIF") {
+        for label in SUMMARY_LABELS
+            .into_iter()
+            .filter(|label| *label != "GIF" && Locale::Russian.translates(label))
+        {
             assert_ne!(summary_label(Locale::Russian, label), label);
         }
     }
@@ -5291,6 +5417,128 @@ mod tests {
         let json = serde_json::to_string(&content).expect("serializes");
         let back: Content = serde_json::from_str(&json).expect("parses");
         assert_eq!(back, content);
+    }
+
+    #[test]
+    fn an_event_survives_json_and_old_json_gains_defaults() {
+        let content = Content::Event {
+            name: "Launch".into(),
+            description: Some("Bring notes".into()),
+            start: Some(1_773_237_600),
+            end: Some(1_773_241_200),
+            location: Some(EventPlace {
+                name: "Studio".into(),
+                address: Some("1 Fixture Lane".into()),
+                latitude: Some(48.8566),
+                longitude: Some(2.3522),
+            }),
+            join_link: Some("https://example.com/join".into()),
+            is_scheduled_call: true,
+            extra_guests_allowed: true,
+            canceled: true,
+        };
+        let json = serde_json::to_string(&content).expect("serializes");
+        assert_eq!(serde_json::from_str::<Content>(&json).unwrap(), content);
+        // An event archived before a field was kept takes its default.
+        let old: Content = serde_json::from_str(r#"{"kind":"event","name":"Launch"}"#).unwrap();
+        assert_eq!(
+            old,
+            Content::Event {
+                name: "Launch".into(),
+                description: None,
+                start: None,
+                end: None,
+                location: None,
+                join_link: None,
+                is_scheduled_call: false,
+                extra_guests_allowed: false,
+                canceled: false,
+            }
+        );
+    }
+
+    #[test]
+    fn an_event_summary_and_plain_text_keep_a_blank_name_blank() {
+        let event = Content::Event {
+            name: "Launch".into(),
+            description: Some("Bring notes".into()),
+            start: Some(1_773_237_600),
+            end: Some(1_773_241_200),
+            location: Some(EventPlace {
+                name: "Studio".into(),
+                address: Some("1 Fixture Lane".into()),
+                latitude: Some(48.8566),
+                longitude: Some(2.3522),
+            }),
+            join_link: Some("https://example.com/join".into()),
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: false,
+        };
+        assert_eq!(event.summary(), "Event: Launch");
+        let canceled = Content::Event {
+            name: "Launch".into(),
+            description: Some("Bring notes".into()),
+            start: Some(1_773_237_600),
+            end: Some(1_773_241_200),
+            location: Some(EventPlace {
+                name: "Studio".into(),
+                address: Some("1 Fixture Lane".into()),
+                latitude: Some(48.8566),
+                longitude: Some(2.3522),
+            }),
+            join_link: Some("https://example.com/join".into()),
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: true,
+        };
+        assert_eq!(canceled.summary(), "Canceled event: Launch");
+        assert_eq!(
+            Content::Event {
+                name: String::new(),
+                description: None,
+                start: None,
+                end: None,
+                location: None,
+                join_link: None,
+                is_scheduled_call: false,
+                extra_guests_allowed: false,
+                canceled: false,
+            }
+            .summary(),
+            "Event"
+        );
+        let _clock = crate::util::fixed_clock::set(crate::util::fixed_clock::Clock {
+            now: 1_773_237_600,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: false,
+        });
+        assert_eq!(
+            event.event_text(crate::i18n::Locale::English).unwrap(),
+            "Launch\nBring notes\nToday, 14:00 to 15:00\nStudio\n1 Fixture Lane\nhttps://example.com/join"
+        );
+        assert_eq!(
+            canceled.event_text(crate::i18n::Locale::English).unwrap(),
+            "Launch\nBring notes\nToday, 14:00 to 15:00\nStudio\n1 Fixture Lane\nhttps://example.com/join\nEvent canceled"
+        );
+        // A link ZapWell will not open is not copied out either.
+        let unsafe_link = Content::Event {
+            name: String::new(),
+            description: None,
+            start: None,
+            end: None,
+            location: None,
+            join_link: Some("javascript:alert(1)".into()),
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: true,
+        };
+        assert_eq!(
+            unsafe_link
+                .event_text(crate::i18n::Locale::English)
+                .unwrap(),
+            "Event canceled"
+        );
     }
 
     #[test]

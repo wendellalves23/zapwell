@@ -23,6 +23,7 @@ pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
 pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key};
+mod events;
 mod favorites;
 pub use favorites::Favorite;
 mod labels;
@@ -443,7 +444,8 @@ const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp,
 const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
 
 /// The text a search matches: text, captions, file names, poll
-/// questions, contact names and places, one per line.
+/// questions, contact names and places, and event descriptions, one per
+/// line.
 /// `Content::text_matching` previews from the same fields. `{content}` is
 /// the column the expression reads (`content` in a query, `NEW.content`
 /// in a trigger), so the `LIKE` scan and the FTS5 index see one text.
@@ -452,7 +454,8 @@ const SEARCHED_FIELDS: &str = "coalesce(json_extract({content}, '$.text'), '') |
     coalesce(json_extract({content}, '$.file_name'), '') || char(10) ||
     coalesce(json_extract({content}, '$.question'), '') || char(10) ||
     coalesce(json_extract({content}, '$.display_name'), '') || char(10) ||
-    coalesce(json_extract({content}, '$.name'), '')";
+    coalesce(json_extract({content}, '$.name'), '') || char(10) ||
+    coalesce(json_extract({content}, '$.description'), '')";
 
 fn searched_fields(content: &str) -> String {
     SEARCHED_FIELDS.replace("{content}", content)
@@ -742,6 +745,7 @@ impl Archive {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(labels::SCHEMA)?;
         connection.execute_batch(polls::SCHEMA)?;
+        connection.execute_batch(events::SCHEMA)?;
         connection.execute_batch(drafts::SCHEMA)?;
         connection.execute_batch(scheduled::SCHEMA)?;
         connection.execute_batch(snoozed::SCHEMA)?;
@@ -3109,6 +3113,7 @@ impl Archive {
             "edit_ids",
             "polls",
             "poll_history",
+            "events",
             "local_chat_labels",
             "wa_chat_labels",
             "drafts",
@@ -3852,8 +3857,9 @@ impl Archive {
         } else {
             ""
         };
+        // An event row whose message was already gone keeps no orphan key.
         batch.execute_batch(&format!(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM contact_notes; {index}"
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM events; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM contact_notes; {index}"
         ))?;
         batch.commit()?;
         // The index and queue are empty with the messages, so an empty
@@ -5034,6 +5040,41 @@ pub(crate) mod tests {
         let hits = archive.search_messages("e", 1).expect("search");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "m3", "newest first");
+    }
+
+    #[test]
+    fn search_finds_an_event_name_and_description_on_both_paths() {
+        let mut archive = Archive::in_memory().expect("opens");
+        archive.rebuild_search_index().expect("index");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").expect("chat");
+        let mut row = message(chat, "event", 40, false);
+        row.content = Content::Event {
+            name: "Launch party".into(),
+            description: Some("Bring the xylophone fixture".into()),
+            start: None,
+            end: None,
+            location: None,
+            join_link: None,
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: false,
+        };
+        archive.insert_message(&row, None).expect("insert");
+        assert_eq!(archive.drain_search_queue().expect("drain"), 1);
+        let ids = |hits: Vec<crate::model::Message>| {
+            hits.into_iter().map(|hit| hit.id).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(archive.search_messages("xylophone", 10).expect("fts")),
+            vec!["event".to_owned()]
+        );
+        // The scanning fallback reads the same field set.
+        archive.fts_ready = false;
+        assert_eq!(
+            ids(archive.search_messages("xylophone", 10).expect("scan")),
+            vec!["event".to_owned()]
+        );
     }
 
     #[test]

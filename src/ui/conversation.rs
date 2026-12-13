@@ -3879,6 +3879,44 @@ fn estimated_height(message: &Message, width: f32, new_day: bool, notices: usize
         Content::Document { caption, .. } => 70.0 + caption_rows(caption),
         Content::Sticker { .. } => 140.0,
         Content::Audio { .. } => 60.0,
+        Content::Event {
+            description,
+            start,
+            end,
+            location,
+            join_link,
+            is_scheduled_call,
+            extra_guests_allowed,
+            canceled,
+            ..
+        } => {
+            let mut height = 26.0;
+            if crate::util::event_span(crate::i18n::Locale::English, *start, *end).is_some() {
+                height += 20.0;
+            }
+            if *canceled {
+                height += 20.0;
+            }
+            if location.is_some() {
+                height += 42.0;
+            }
+            if *is_scheduled_call {
+                height += 20.0;
+            }
+            if *extra_guests_allowed {
+                height += 20.0;
+            }
+            if join_link
+                .as_deref()
+                .is_some_and(|link| crate::safety::external_url(link).is_some())
+            {
+                height += 20.0;
+            }
+            height
+                + description
+                    .as_deref()
+                    .map_or(0.0, |description| text_rows(description) * 19.0)
+        }
         Content::DisappearingTimer { .. } => 0.0,
         _ => 40.0,
     };
@@ -6434,6 +6472,10 @@ fn message_copy_row(
         Content::Contact { display_name, .. } => Some(format!("[contact: {display_name}]")),
         Content::StickerPack { name, .. } => Some(format!("[sticker pack: {name}]")),
         Content::Poll { question, .. } => Some(format!("[poll: {question}]")),
+        Content::Event { name, .. } => Some(match name.trim() {
+            "" => "[event]".to_owned(),
+            name => format!("[event: {name}]"),
+        }),
         Content::Interactive {
             card: Some(card), ..
         } if card.image.is_some() || card.carousel.iter().any(|card| card.image.is_some()) => {
@@ -7367,6 +7409,7 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
         || match &message.content {
             Content::Text { preview, .. } => preview.is_some(),
             Content::Document { .. } | Content::Audio { .. } | Content::Poll { .. } => true,
+            Content::Event { .. } => true,
             Content::Interactive { card, .. } => card.is_some(),
             // Videos without a poster use the file-row layout, except the
             // round ones, which always draw as a circle.
@@ -9003,7 +9046,7 @@ fn context_menu(
     {
         actions.push(Action::CopyText(url));
     }
-    if let Some(text) = copyable_text(&message.content)
+    if let Some(text) = copyable_text(&message.content, view.locale)
         && widgets::menu_item(
             ui,
             &palette,
@@ -9433,8 +9476,9 @@ pub(crate) fn revoke_refusal_said(locale: crate::i18n::Locale, blocker: RevokeBl
 }
 
 /// What the menu's "Copy text" copies, before mentions are resolved: the
-/// text or caption, a location's coordinates or a contact's card.
-fn copyable_text(content: &Content) -> Option<String> {
+/// text or caption, a location's coordinates, a contact's card, or an event's
+/// plain block in `locale`.
+fn copyable_text(content: &Content, locale: crate::i18n::Locale) -> Option<String> {
     match content {
         Content::Text { text, .. } | Content::Interactive { text, .. } => Some(text.clone()),
         Content::Image { caption, .. }
@@ -9451,6 +9495,7 @@ fn copyable_text(content: &Content) -> Option<String> {
             ..
         } => Some(format!("{latitude},{longitude}")),
         Content::Contact { vcard, .. } => Some(vcard.clone()),
+        Content::Event { .. } => content.event_text(locale),
         _ => None,
     }
 }
@@ -9460,9 +9505,10 @@ fn copyable_text(content: &Content) -> Option<String> {
 /// debugging aid, does not count; a message with neither copies nothing.
 pub(crate) fn copy_key_action(
     message: &Message,
+    locale: crate::i18n::Locale,
     mention_names: &dyn Fn(&str) -> String,
 ) -> Option<Action> {
-    if let Some(text) = copyable_text(&message.content) {
+    if let Some(text) = copyable_text(&message.content, locale) {
         let mentions = mentions_named(message, mention_names);
         return Some(Action::CopyText(markup::plain(&text, &mentions)));
     }
@@ -9706,6 +9752,7 @@ fn content(
         Content::Image { caption, .. }
         | Content::Video { caption, .. }
         | Content::Document { caption, .. } => caption.is_some(),
+        Content::Event { .. } => true,
         _ => false,
     };
     if !has_body && let Some(copy_rows) = view.copy_rows {
@@ -10086,6 +10133,10 @@ fn content(
                 view.chat.left,
                 actions,
             );
+            None
+        }
+        Content::Event { .. } => {
+            super::events::card(ui, &palette, view.locale, message, width, actions);
             None
         }
         Content::Call {

@@ -10,6 +10,7 @@ mod chat_export;
 pub mod chats;
 pub mod conversation;
 pub mod dialogs;
+pub mod events;
 pub(crate) mod focus;
 mod glass;
 pub mod image_editor;

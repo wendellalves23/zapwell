@@ -27,7 +27,9 @@ use whatsapp_rust::prelude::{
 };
 use whatsapp_rust::send::{PinDuration, RevokeType};
 use whatsapp_rust::types::events as wa_events;
-use whatsapp_rust::types::message::{EncMediaType, MessageInfo, MessageSource, PollType};
+use whatsapp_rust::types::message::{
+    EditAttribute, EncMediaType, MessageInfo, MessageSource, PollType,
+};
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::upload::UploadOptions;
 use whatsapp_rust::wacore::download::{DownloadWriter, Downloadable};
@@ -52,6 +54,7 @@ mod disappearing;
 mod download_folders;
 mod early_events;
 use early_events::WaitingReaction;
+mod events;
 mod favorite_chats;
 mod group_admin;
 pub use group_history::HistoryRecovery;
@@ -1168,6 +1171,7 @@ pub async fn run(
     worker.backfill();
     worker.backfill_lottie_stickers();
     worker.backfill_extended_polls();
+    worker.backfill_events();
     worker.backfill_media_albums();
     worker.backfill_video_notes();
     worker.backfill_view_once();
@@ -2313,13 +2317,16 @@ struct ParsedMessage {
     edit_id: Option<String>,
 }
 
-/// An encrypted MESSAGE_EDIT from history, still to be opened. Its message
-/// is filed under the edited message's id, as a full snapshot.
+/// An encrypted edit from history, still to be opened. Its message is filed
+/// under the edited message's id, as a full snapshot.
 struct SealedEdit {
     payload: Vec<u8>,
     iv: Vec<u8>,
     /// The history entry's own message secret, which may be the original's.
     entry_secret: Option<Vec<u8>>,
+    /// Which secret-encrypted addon the payload is: a message edit or an
+    /// event edit.
+    kind: SecretEncKind,
 }
 
 /// How many of a chat's newest messages are searched for one the phone has.
@@ -4362,6 +4369,7 @@ impl Worker {
             }
             Content::Contact { .. } => Some("[Contato]".to_owned()),
             Content::Poll { .. } => Some("[Enquete]".to_owned()),
+            Content::Event { .. } => Some("[Evento]".to_owned()),
             Content::Call { .. } => Some("[Chamada]".to_owned()),
             Content::Revoked
             | Content::DisappearingTimer { .. }
@@ -7392,6 +7400,14 @@ impl Worker {
         };
         let push_name = (!info.push_name.is_empty()).then(|| info.push_name.clone());
         let base = base_message(message);
+        // A live event edit names no target id this device may use, and the
+        // card has no edit path yet. Dropping it keeps the original bubble and
+        // never shows the edit as a second event. History edits are applied
+        // separately, where their sealed target is known.
+        if matches!(info.edit, EditAttribute::MessageEdit) && base.event_message.is_set() {
+            log::debug!("dropped a live event edit; the event card is read-only");
+            return;
+        }
         // Our phone's reaction to a contact's list message names the list,
         // and the message is in the chat with them.
         let chat = if from_me
@@ -7611,6 +7627,9 @@ impl Worker {
         };
         let is_poll = matches!(row.content, Content::Poll { .. });
         self.remember_poll(&row, message, &info.source.sender.to_non_ad_string(), None);
+        if matches!(row.content, Content::Event { .. }) {
+            self.remember_event(&row, message, &info.source.sender.to_non_ad_string(), None);
+        }
         // A new, normally delivered creation has no earlier votes to recover.
         // Offline delivery, PDO recovery and replay of an archived poll do not
         // establish that baseline: they may already have votes on the phone.
@@ -7961,9 +7980,10 @@ impl Worker {
 
     /// Opens an edit history carries encrypted (#582) with the secret of the
     /// message it edits: from this chunk, the archive, or the history entry
-    /// itself. Only the author edits a message, so the author is both the
-    /// original's sender and the editor, by phone number or privacy id.
-    /// Returns the edited body and the secret that opened it.
+    /// itself. For a message edit only the author edits, so the author is
+    /// both the original's sender and the editor. An event edit may come from
+    /// someone other than its creator, so the archive's creator is used when
+    /// known. Returns the edited body and the secret that opened it.
     fn open_history_edit(
         &self,
         chat: &str,
@@ -7973,18 +7993,43 @@ impl Worker {
         edit: &SealedEdit,
         secrets: &HashMap<String, Vec<u8>>,
     ) -> Option<(wa::Message, Vec<u8>)> {
-        let (author, fallback) = if from_me {
+        let own = || {
             let pn = self.me_pn.as_deref().and_then(Self::jid_of);
             let lid = self.me_lid.as_deref().and_then(Self::jid_of);
             match (pn, lid) {
-                (Some(pn), lid) => (pn, lid),
-                (None, Some(lid)) => (lid, None),
-                (None, None) => return None,
+                (Some(pn), lid) => Some((pn, lid)),
+                (None, Some(lid)) => Some((lid, None)),
+                (None, None) => None,
             }
+        };
+        let (editor, editor_fallback) = if from_me {
+            own()?
         } else {
-            let author = Self::jid_of(sender.unwrap_or(chat))?;
-            let fallback = self.alt_jid(&author);
-            (author, fallback)
+            let editor = Self::jid_of(sender.unwrap_or(chat))?;
+            let fallback = self.alt_jid(&editor);
+            (editor, fallback)
+        };
+        let (creator, creator_fallback) = match edit.kind {
+            SecretEncKind::MessageEdit => (editor.clone(), editor_fallback.clone()),
+            SecretEncKind::EventEdit => {
+                let creator = self
+                    .archive
+                    .event_key(chat, target)
+                    .ok()
+                    .flatten()
+                    .map(|(creator, _)| creator)
+                    .or_else(|| {
+                        if from_me {
+                            Some(self.me())
+                        } else {
+                            sender.map(str::to_owned)
+                        }
+                    })
+                    .and_then(|creator| Self::jid_of(&creator))?;
+                let fallback = self.alt_jid(&creator);
+                (creator, fallback)
+            }
+            _ => return None,
         };
         let archived = self
             .archive
@@ -8010,20 +8055,23 @@ impl Worker {
                 &edit.payload,
                 &edit.iv,
                 secret,
-                SecretEncKind::MessageEdit,
+                edit.kind,
                 target,
-                &author,
-                &author,
-                fallback.as_ref(),
-                fallback.as_ref(),
+                &creator,
+                &editor,
+                creator_fallback.as_ref(),
+                editor_fallback.as_ref(),
             ) else {
                 continue;
             };
-            let body = inner
-                .protocol_message
-                .into_option()?
-                .edited_message
-                .into_option()?;
+            let body = match edit.kind {
+                SecretEncKind::EventEdit => inner,
+                _ => inner
+                    .protocol_message
+                    .into_option()?
+                    .edited_message
+                    .into_option()?,
+            };
             return Some((body, secret.to_vec()));
         }
         None
@@ -8916,6 +8964,21 @@ impl Worker {
                         );
                     }
                     poll_history_received = self.history_poll_votes(&row, &message.poll_votes);
+                }
+                if matches!(row.content, Content::Event { .. })
+                    && let Ok(raw) = wa::Message::decode_from_slice(&raw)
+                {
+                    // An edit can arrive before its creation. The key, when
+                    // the archive already has it, keeps the creator right even
+                    // if the edit came from someone else.
+                    let creator = self
+                        .archive
+                        .event_key(&id, &row.id)
+                        .ok()
+                        .flatten()
+                        .map(|(creator, _)| creator)
+                        .unwrap_or_else(|| poll_creator.clone());
+                    self.remember_event(&row, &raw, &creator, message.poll_secret.as_deref());
                 }
                 // History replays and on-demand chunks can repeat a message the
                 // archive already holds; keep the files it already downloaded.
@@ -12984,6 +13047,7 @@ impl Worker {
                 | Content::Unsupported { .. }
                 | Content::PhoneOnly { .. }
                 | Content::Poll { .. }
+                | Content::Event { .. }
                 | Content::Interactive { .. }
                 | Content::DisappearingTimer { .. }
         ) {
@@ -16402,8 +16466,8 @@ fn classify_base(base: &wa::Message) -> Option<Content> {
     if base.group_invite_message.is_set() {
         return unsupported("group invite");
     }
-    if base.event_message.is_set() {
-        return unsupported("event");
+    if let Some(event) = events::definition(base) {
+        return Some(events::content(event));
     }
     if let Some(pack) = base.sticker_pack_message.as_option() {
         return Some(stickers::sticker_pack_content(pack));
@@ -17634,6 +17698,40 @@ fn history_quote(base: &wa::Message) -> Option<Quoted> {
     })
 }
 
+/// The target id and sealed payload of a secret-encrypted edit, whether a
+/// message edit or an event edit. A malformed or other addon is none.
+fn sealed_edit_of(
+    base: &wa::Message,
+    entry_secret: Option<Vec<u8>>,
+) -> Option<(String, SealedEdit)> {
+    if let Some(envelope) = extract_envelope(base) {
+        let target = envelope.target_id().filter(|id| !id.is_empty())?;
+        return Some((
+            target.to_owned(),
+            SealedEdit {
+                payload: envelope.enc_payload.to_vec(),
+                iv: envelope.enc_iv.to_vec(),
+                entry_secret,
+                kind: SecretEncKind::MessageEdit,
+            },
+        ));
+    }
+    let envelope = extract_secret_encrypted(base)?;
+    if envelope.kind != SecretEncKind::EventEdit {
+        return None;
+    }
+    let target = envelope.target_id().filter(|id| !id.is_empty())?;
+    Some((
+        target.to_owned(),
+        SealedEdit {
+            payload: envelope.enc_payload.to_vec(),
+            iv: envelope.enc_iv.to_vec(),
+            entry_secret,
+            kind: SecretEncKind::EventEdit,
+        },
+    ))
+}
+
 /// Converts supported protocol message content into local display types, retaining quoted source metadata.
 fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
     let channel = crate::model::is_channel_id(&conversation.id);
@@ -17722,8 +17820,13 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             base.secret_encrypted_message
                 .as_option()
                 .is_some_and(|envelope| {
-                    envelope.secret_enc_type
-                        == Some(wa::message::secret_encrypted_message::SecretEncType::MESSAGE_EDIT)
+                    matches!(
+                        envelope.secret_enc_type,
+                        Some(
+                            wa::message::secret_encrypted_message::SecretEncType::MESSAGE_EDIT
+                                | wa::message::secret_encrypted_message::SecretEncType::EVENT_EDIT
+                        )
+                    )
                 }),
         );
         let envelope_id = id.clone();
@@ -17863,22 +17966,12 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         }
         // An edit WhatsApp encrypted with the original's secret: the worker
         // opens it, and it is filed under the original's id like the plain
-        // snapshots above (#582).
+        // snapshots above (#582). An event edit shares the envelope shape but
+        // decrypts to the event itself, not an edited message.
         let sealed = snapshot
             .is_none()
-            .then(|| extract_envelope(original.get_base_message()))
-            .flatten()
-            .and_then(|envelope| {
-                let target = envelope.target_id().filter(|id| !id.is_empty())?;
-                Some((
-                    target.to_owned(),
-                    SealedEdit {
-                        payload: envelope.enc_payload.to_vec(),
-                        iv: envelope.enc_iv.to_vec(),
-                        entry_secret: info.message_secret.clone(),
-                    },
-                ))
-            });
+            .then(|| sealed_edit_of(original.get_base_message(), info.message_secret.clone()))
+            .flatten();
         let (id, edited, sealed) = match sealed {
             Some((target, sealed)) => (target, true, Some(sealed)),
             None => (id, edited, None),
@@ -26921,6 +27014,167 @@ mod receipt_tests {
             .unwrap()
             .unwrap();
         assert_eq!(row.content, Content::text("Edited fixture"));
+    }
+
+    /// An event creation with a name and, when `secret` is given, the
+    /// per-message secret the card keeps for RSVPs.
+    fn event_message(name: &str, secret: Option<&[u8]>) -> wa::Message {
+        let mut event = wa::message::EventMessage::default();
+        event.name = Some(name.into());
+        event.start_time = Some(1_773_237_600_000);
+        let mut message = wa::Message::default();
+        message.event_message = MessageField::some(event);
+        if let Some(secret) = secret {
+            message.message_context_info = MessageField::some({
+                let mut context = wa::MessageContextInfo::default();
+                context.message_secret = Some(secret.to_vec());
+                context
+            });
+        }
+        message
+    }
+
+    /// An EVENT_EDIT sealed with the event creation's secret, as history can
+    /// carry one made elsewhere.
+    fn sealed_event_edit(
+        target: &str,
+        author: &str,
+        secret: &[u8],
+        event: wa::Message,
+    ) -> wa::Message {
+        use whatsapp_rust::wacore::secret_enc_addon::{
+            AddonContext, ModificationType, encrypt_addon,
+        };
+        let (payload, iv) = encrypt_addon(
+            &event.encode_to_vec(),
+            secret,
+            &AddonContext {
+                stanza_id: target,
+                parent_msg_original_sender: author,
+                modification_sender: author,
+                modification_type: ModificationType::EventEdit,
+            },
+        )
+        .unwrap();
+        let mut proto = wa::Message::default();
+        proto.secret_encrypted_message = MessageField::some({
+            let mut proto = wa::message::SecretEncryptedMessage::default();
+            proto.secret_enc_type =
+                Some(wa::message::secret_encrypted_message::SecretEncType::EVENT_EDIT);
+            proto.target_message_key = MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.id = Some(target.into());
+                proto.remote_jid = Some(author.into());
+                proto
+            });
+            proto.enc_payload = Some(payload);
+            proto.enc_iv = Some(iv.to_vec());
+            proto
+        });
+        proto
+    }
+
+    #[test]
+    fn history_parses_a_sealed_event_edit_under_its_original() {
+        let secret = [7u8; 32];
+        let parsed = parse_conversation({
+            let mut proto = wa::Conversation::default();
+            proto.id = PEER.into();
+            proto.messages = vec![history_entry(
+                PEER,
+                "event-edit-envelope",
+                false,
+                None,
+                sealed_event_edit(
+                    "event-id",
+                    PEER,
+                    &secret,
+                    event_message("Launch moved", None),
+                ),
+                Vec::new(),
+                None,
+            )];
+            proto
+        });
+        assert_eq!(parsed.diagnostics.unclassified, 0);
+        assert_eq!(parsed.diagnostics.encrypted_edits, 1);
+        assert_eq!(parsed.messages.len(), 1);
+        assert_eq!(parsed.messages[0].id, "event-id");
+        assert!(parsed.messages[0].edited);
+        let edit = parsed.messages[0].sealed_edit.as_ref().unwrap();
+        assert_eq!(edit.kind, SecretEncKind::EventEdit);
+    }
+
+    #[test]
+    fn history_applies_a_sealed_event_edit_and_a_replay_does_not_undo_it() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let secret = vec![5u8; 32];
+        let original = event_message("Launch", Some(&secret));
+        file_history_entries(
+            &mut worker,
+            vec![history_entry(
+                PEER,
+                "event-id",
+                false,
+                None,
+                original.clone(),
+                Vec::new(),
+                Some(secret.clone()),
+            )],
+        );
+        assert_eq!(
+            worker
+                .archive
+                .event_key(PEER, "event-id")
+                .unwrap()
+                .map(|(creator, _)| creator),
+            Some(PEER.to_owned())
+        );
+        file_history_entries(
+            &mut worker,
+            vec![history_entry(
+                PEER,
+                "event-edit-envelope",
+                false,
+                None,
+                sealed_event_edit(
+                    "event-id",
+                    PEER,
+                    &secret,
+                    event_message("Launch moved", None),
+                ),
+                Vec::new(),
+                None,
+            )],
+        );
+        let row = worker.archive.message(PEER, "event-id").unwrap().unwrap();
+        assert!(matches!(&row.content, Content::Event { name, .. } if name == "Launch moved"));
+        assert!(row.edited);
+        assert_eq!(
+            worker
+                .archive
+                .event_key(PEER, "event-id")
+                .unwrap()
+                .map(|(creator, _)| creator),
+            Some(PEER.to_owned()),
+            "the edit keeps the creator it was opened with"
+        );
+        // A replay of the original does not undo the edit.
+        file_history_entries(
+            &mut worker,
+            vec![history_entry(
+                PEER,
+                "event-id",
+                false,
+                None,
+                original,
+                Vec::new(),
+                Some(secret),
+            )],
+        );
+        let row = worker.archive.message(PEER, "event-id").unwrap().unwrap();
+        assert!(matches!(&row.content, Content::Event { name, .. } if name == "Launch moved"));
+        assert!(row.edited);
     }
 
     #[test]

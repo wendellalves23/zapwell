@@ -259,6 +259,20 @@ pub fn content_description(locale: Locale, content: &Content, text: &str) -> Str
                 ("count", &options.len().to_string()),
             ],
         ),
+        Content::Event {
+            name,
+            description,
+            canceled,
+            ..
+        } => join(vec![
+            if *canceled {
+                gettext(locale, "Canceled event").into_owned()
+            } else {
+                gettext(locale, "Event").into_owned()
+            },
+            name.trim().to_owned(),
+            description.clone().unwrap_or_default(),
+        ]),
         Content::LiveLocation { .. } => gettext(locale, "Live location ended").into_owned(),
         Content::DisappearingTimer { seconds } => {
             crate::util::disappearing_line(locale, Some(*seconds))
@@ -619,6 +633,36 @@ mod tests {
         assert_eq!(
             content_description(en, &poll, ""),
             "Poll: Lunch?, 2 options"
+        );
+        let event = Content::Event {
+            name: "Launch".into(),
+            description: Some("Bring notes".into()),
+            start: None,
+            end: None,
+            location: None,
+            join_link: None,
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: false,
+        };
+        assert_eq!(
+            content_description(en, &event, ""),
+            "Event, Launch, Bring notes"
+        );
+        let canceled = Content::Event {
+            name: "Launch".into(),
+            description: Some("Bring notes".into()),
+            start: None,
+            end: None,
+            location: None,
+            join_link: None,
+            is_scheduled_call: false,
+            extra_guests_allowed: false,
+            canceled: true,
+        };
+        assert_eq!(
+            content_description(en, &canceled, ""),
+            "Canceled event, Launch, Bring notes"
         );
         let text = Content::Text {
             text: "hello".into(),

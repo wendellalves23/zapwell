@@ -268,7 +268,7 @@ order, and **Delete…** deletes them all. Unticking the last message keeps the 
 close button ends it. A batch goes out one message at a time, each starting
 once the one before it reached WhatsApp, so a picture cannot overtake the
 text that came before it. Deleted or unsupported messages, phone-only content,
-polls, and interactive messages cannot be selected or forwarded, so they have
+polls, events, and interactive messages cannot be selected or forwarded, so they have
 no box. If a selected message is deleted, it leaves the selection automatically.
 Keyboard focus outlines the box; screen readers identify its message
 by sender, time, and a short summary.
@@ -641,6 +641,17 @@ question with 2 to 12 answers; turn off **Allow multiple answers** for a
 single choice. Click an answer to vote, and click it again to take the vote
 back. Creating polls in chats with disappearing messages is not supported
 yet.
+
+## Events
+
+An event someone shares shows as a read-only card in the chat: its name,
+description, when, place (with a map link when coordinates were sent), a join
+link, and whether it is a scheduled call, allows extra guests, or was canceled.
+Times use this computer's time zone because WhatsApp sends none with the event.
+ZapWell offers no response (Going, Not going, Maybe), no event creation, and no
+edit control yet. A change made to an event on your phone after it arrives is
+not applied to the card; an edited event restored from your phone's history is.
+A join link opens only when it passes the same checks as any other link.
 
 ## Channels
 
