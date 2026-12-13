@@ -1173,6 +1173,9 @@ pub struct App {
     /// leaving it never touches the call, and a call that ends puts the
     /// window back itself.
     pub call_fullscreen: bool,
+    /// The live call drawn in its own small window, when the reader popped it
+    /// out. The call stays on its account's backend; only its drawing moves.
+    pub pip: Option<crate::pip::Pip>,
     /// The incoming call the desktop was told about, so its notification can
     /// be taken back once it is answered or given up.
     call_notified: Option<u64>,
@@ -2536,6 +2539,7 @@ impl App {
             call_devices_open: false,
             call_surface_hidden: false,
             call_fullscreen: false,
+            pip: None,
             call_notified: None,
             call_rings: None,
             call_answering: None,
@@ -2764,6 +2768,11 @@ impl App {
         self.clear_account_ui();
         self.active = index;
         self.adding_account = false;
+        // The small call window belongs to the account that was on screen
+        // when it opened: leaving that account takes it down.
+        if self.pip.as_ref().is_some_and(|pip| &pip.account != id) {
+            self.pip = None;
+        }
         // The persona may be this account's own, so the cached one is stale.
         self.reload_ai_persona();
         if let Some(abandoned) = abandoned {
@@ -3063,6 +3072,9 @@ impl App {
         self.window_focused = false;
         self.hide_intent = false;
         self.wants_show = false;
+        // A window of the call outliving the window it belongs to would keep
+        // showing a call with no way back; the call itself keeps running.
+        self.pip = None;
         // The window is gone with the full screen it was in; a new one starts
         // at its normal size.
         self.call_fullscreen = false;
@@ -4085,6 +4097,12 @@ impl App {
             .name("emoji-font".into())
             .spawn(crate::emoji::warm_up)
             .ok();
+        // The demo's call window page draws the small window inside the main
+        // one, so a headless frame and a screenshot show it.
+        #[cfg(feature = "demo")]
+        if self.pip.is_some() {
+            ctx.set_embed_viewports(true);
+        }
         self.applied_dark = None;
         self.theme_transition = fastframe_theme::Transition::default();
         self.zoom_applied = false;
@@ -7053,6 +7071,7 @@ impl App {
                 self.new_contact_dialog_request = None;
                 self.new_contact_pending = false;
                 let account = self.account().id.clone();
+                self.close_pip_for(&account);
                 self.poll_voting.clear();
                 self.interactive_sending.clear();
                 self.poll_creating = false;
@@ -9880,7 +9899,9 @@ impl App {
             | Action::StopScreenShare
             | Action::LeaveCallSurface
             | Action::ReturnToCall
-            | Action::ToggleCallFullscreen => {}
+            | Action::ToggleCallFullscreen
+            | Action::DetachCall
+            | Action::AttachCall => {}
             Action::PickCall { chat, message } => {
                 self.new_call = false;
                 self.picked_call = Some((chat.clone(), message.clone()));
@@ -13630,6 +13651,9 @@ impl App {
             return;
         }
         self.app_lock.lock();
+        // The small call window is another window over the lock screen: it
+        // closes and is not restored after the unlock.
+        self.pip = None;
         // Nothing private stays readable in the tree behind the lock screen.
         self.announcer.forget_private();
         self.window_focused = false;
@@ -14592,6 +14616,7 @@ impl App {
         }
         self.ime_composing = crate::ime::composing(ctx);
         crate::ui::show(self, ui);
+        self.drain_pip();
         self.apply_actions(ctx);
         // After the view and its actions, so a change this frame starts the
         // pause from now. Nobody types behind the lock screen.
@@ -14611,6 +14636,9 @@ impl App {
         {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
+        // Last: the call may have been detached, returned, or ended while
+        // the frame ran, and the small window follows whatever it now is.
+        self.present_pip(ctx);
     }
 
     fn request_gif_page(&mut self, offset: usize) {
@@ -17688,6 +17716,7 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.call_tones.set(None);
+        self.pip = None;
         self.save_state();
         self.flush_open_draft();
         self.shutdown_backup_flows();
@@ -18303,6 +18332,7 @@ mod backup;
 pub use backup::{BackupWizard, RestoreState, visible as backup_flow_visible};
 mod calls;
 pub use calls::CallPerson;
+mod pip;
 
 /// The character ranges of `text` to wrap in `format`'s markers for a
 /// selection. Markup does not close a marker after a space and reads one line

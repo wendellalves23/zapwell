@@ -3760,6 +3760,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.call_log_loaded = true;
             }
             "call-video" => call_sample(app, false, true),
+            // A live video call moved into its own small window. The window
+            // is drawn as an embedded one here, as a headless frame can.
+            "call-pip" => {
+                call_sample(app, false, true);
+                app.detach_call();
+            }
             "call-video-incoming" => call_sample(app, true, true),
             "call-video-off" => {
                 call_sample(app, false, true);
@@ -11421,6 +11427,7 @@ mod tests {
             "calls-link",
             "call-video",
             "call-video,light",
+            "call-pip",
             "call-video-incoming",
             "call-video-off",
             "pinned",
@@ -28874,6 +28881,56 @@ mod call_surface_tests {
             "our own tile is ours to name"
         );
         assert_eq!(running.call_caller_name(), None);
+    }
+
+    #[test]
+    fn a_detached_call_lives_in_its_own_window() {
+        let (mut app, ctx) = on_a_call();
+        ctx.enable_accesskit();
+        assert!(app.detach_call());
+        let detached = labels(&mut app, &ctx);
+        assert!(app.pip.is_some());
+        assert!(
+            !app.call_surface_open(),
+            "the main window has no call screen"
+        );
+        for expected in [
+            "Mute",
+            "Hang up",
+            "Return to the main window",
+            "ZapWell call",
+        ] {
+            assert!(
+                detached.contains(&expected.to_owned()),
+                "missing accessible label: {expected}"
+            );
+        }
+        // Returning draws the call surface again, with how it was put aside
+        // left untouched.
+        app.attach_call();
+        let returned = labels(&mut app, &ctx);
+        assert!(app.pip.is_none());
+        assert!(app.call_surface_open());
+        assert!(returned.contains(&"Mute".to_owned()));
+    }
+
+    /// The lock closes the call's own window and leaves no generic title or
+    /// contact name on the screen behind it.
+    #[test]
+    fn a_locked_app_closes_the_call_window() {
+        let mut locked = app();
+        apply_flags(&mut locked, Some("call-video"));
+        assert!(locked.detach_call());
+        assert!(locked.pip.is_some());
+        locked.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
+        locked.lock_app();
+        assert!(locked.pip.is_none(), "the lock closes the call window");
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        locked.attach(&ctx);
+        let labels = labels(&mut locked, &ctx);
+        assert!(!labels.iter().any(|label| label == "ZapWell call"));
+        assert!(!labels.iter().any(|label| label == "Ada"));
     }
 
     #[test]

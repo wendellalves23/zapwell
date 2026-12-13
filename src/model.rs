@@ -3539,6 +3539,11 @@ pub enum Action {
     /// Takes the call surface full screen, or leaves full screen again. The window moves; the call
     /// does not.
     ToggleCallFullscreen,
+    /// Moves the live call into a small window of its own, hiding the call
+    /// surface in the main window.
+    DetachCall,
+    /// Brings the detached call back into the main window.
+    AttachCall,
     /// Creates and opens a chat for a contact without one.
     StartChat {
         id: ChatId,

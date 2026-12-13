@@ -829,6 +829,17 @@ call; closing the window to the tray keeps it running. A call you hang up or
 decline leaves the screen at once; one the other side ends, declines, or
 misses, or one that could not connect, says so for a second and a half.
 
+The pop-out control beside full screen, or Ctrl+Shift+D, moves a running call
+into a small window of its own, with the same mute, hang-up and return
+controls. It opens at the bottom right of the monitor on Windows, macOS and
+X11. The
+window stays above other windows while its pin is on, which is the default;
+on Wayland the compositor decides where it goes and whether it stays on top.
+Closing the small window, pressing Escape in it, or its Return control brings
+the call back to the main window. Closing or hiding the main window closes the small
+window, and so does the app lock, which does not bring it back after the
+unlock. It always says **ZapWell call**, never the contact's or group's name.
+
 In a video call the other side's picture fills the window and yours sits in the
 top corner. The camera button turns your camera off and on; in a voice call it
 asks the other side to switch to video, and when they ask, the call screen says

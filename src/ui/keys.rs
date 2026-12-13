@@ -110,6 +110,18 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if let Some(next_account) = next_account {
             key(Modifiers::COMMAND | Modifiers::SHIFT, Key::A, next_account);
         }
+        // Only a live call has a window to move it into or out of.
+        if app.call_live() {
+            key(
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                Key::D,
+                if app.pip.is_some() {
+                    Action::AttachCall
+                } else {
+                    Action::DetachCall
+                },
+            );
+        }
         if app.is_linked() {
             key(
                 Modifiers::COMMAND,
@@ -161,7 +173,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             && app.reaction_target.is_none()
             && app.recording.is_none()
             // The call screen covers the chats.
-            && (app.call.is_none() || app.call_surface_hidden)
+            && (app.call.is_none() || app.call_surface_hidden || app.pip.is_some())
             && messages_key_free
         {
             key(
@@ -221,7 +233,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         && !app.show_update
         && app.picker.is_none()
         && app.reaction_target.is_none()
-        && (app.call.is_none() || app.call_surface_hidden)
+        && (app.call.is_none() || app.call_surface_hidden || app.pip.is_some())
         && !menu_open
         && let Some(chat) = app.open_chat.clone()
         && ctx.memory(|memory| memory.has_focus(crate::ui::conversation::messages_list_id(&chat)))
@@ -238,7 +250,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         && app.recording.is_none()
         && !menu_open
         // The call screen covers the chats.
-        && (app.call.is_none() || app.call_surface_hidden)
+        && (app.call.is_none() || app.call_surface_hidden || app.pip.is_some())
         && let Some((chat, id)) = focused_message(app, ctx)
     {
         let taken = message_keys(app, ctx, &chat, &id);
@@ -1250,6 +1262,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+E", "Archive or unarchive the open chat"),
     ("Ctrl+Shift+A", "Switch to the next linked number"),
     (
+        "Ctrl+Shift+D",
+        "Move the call into its own window, or bring it back",
+    ),
+    (
         "Ctrl+V",
         "Paste text, or stage a picture from the clipboard",
     ),
@@ -1928,6 +1944,51 @@ mod tests {
             Some(crate::calls::CallPhase::Active),
             "Escape never ends the call"
         );
+    }
+
+    /// Ctrl+Shift+D moves a live call into its own window and back; with no
+    /// call it does nothing.
+    #[test]
+    fn ctrl_shift_d_moves_a_live_call_between_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        let ctx = egui::Context::default();
+        let shift_d = Modifiers::COMMAND | Modifiers::SHIFT;
+        press(&mut app, &ctx, Key::D, shift_d);
+        assert!(app.actions.is_empty(), "no call has a window to move into");
+
+        app.call = Some(crate::calls::CallUpdate {
+            generation: 1,
+            chat: "1@s.whatsapp.net".to_owned(),
+            direction: crate::model::CallDirection::Outgoing,
+            video: false,
+            phase: crate::calls::CallPhase::Active,
+            started: Some(std::time::Instant::now()),
+            muted: false,
+            camera_on: false,
+            screen: crate::calls::LocalScreen::Idle,
+            remote_video: false,
+            remote_screen: false,
+            video_requested: false,
+            outcome: None,
+            peer_audio: None,
+            lost_devices: Vec::new(),
+            microphone: None,
+            speaker: None,
+            camera: None,
+            group: None,
+        });
+        app.call_account = Some(app.account().id.clone());
+        press(&mut app, &ctx, Key::D, shift_d);
+        assert_eq!(app.actions.as_slice(), [Action::DetachCall]);
+        app.actions.clear();
+        app.detach_call();
+        press(&mut app, &ctx, Key::D, shift_d);
+        assert_eq!(app.actions.as_slice(), [Action::AttachCall]);
     }
 
     /// Copy is for a picture. The header leaves the action out while a clip is

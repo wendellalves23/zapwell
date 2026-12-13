@@ -235,7 +235,10 @@ protocol. These notes are for coding agents and new contributors.
 - Calls use whatsapp-rust's `voip` feature (`Client::voip()`): signaling,
   keys, the relay transport and the codecs are the library's, never ours.
   `src/calls.rs` is one call's phase machine, fed only by the protocol's own
-  stanzas and media events (a relay alone is not an answered call). The one
+  stanzas and media events (a relay alone is not an answered call).
+  `src/pip.rs` draws the detached call's small window and `src/app/pip.rs`
+  opens, fills, drains and closes it; the root viewport never holds its
+  shared data while the deferred viewport is shown. The one
   local phase is `Placing`: the window draws it ("Connecting…") the moment a
   call button is pressed, under a generation it takes from
   `calls::next_generation` and hands the worker in `Command::StartCall`, with

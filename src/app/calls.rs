@@ -57,6 +57,8 @@ impl App {
             .as_ref()
             .is_some_and(|call| call.phase.is_live() && call.phase != CallPhase::Incoming)
             && !self.call_surface_hidden
+            // A detached call draws in its own window, not over the chat.
+            && self.pip.is_none()
     }
 
     /// Whether this chat of the account on screen has the live call, which is
@@ -227,6 +229,9 @@ impl App {
     pub(super) fn hide_private_call(&mut self) {
         if self.call_is_private() {
             self.call_surface_hidden = true;
+            // A detached call must not keep a locked chat's call on screen
+            // in a window of its own.
+            self.pip = None;
             // No picture lingers for the strip to lift.
             self.drop_call_frames();
         }
@@ -487,6 +492,7 @@ impl App {
         self.call_surface_until = None;
         self.call_placed = None;
         self.call_rings = None;
+        self.pip = None;
         self.drop_call_frames();
         self.sync_call_tone();
         self.request_call_repaint();
@@ -814,6 +820,10 @@ impl App {
                     self.set_call_fullscreen(ctx, fullscreen);
                 }
             }
+            Action::DetachCall => {
+                self.detach_call();
+            }
+            Action::AttachCall => self.attach_call(),
             other => return Some(other),
         }
         None
@@ -822,6 +832,7 @@ impl App {
     /// Whether the account being removed or unlinked has the call: its
     /// backend ends it, and the surface goes with it.
     pub(super) fn forget_call_of(&mut self, account: &AccountId) {
+        self.close_pip_for(account);
         if self.call_account.as_ref() == Some(account) {
             self.close_screen_share_dialog(None);
             self.call = None;

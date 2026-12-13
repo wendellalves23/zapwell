@@ -38,7 +38,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(call) = app.call.clone() else {
         return;
     };
-    if app.call_surface_hidden {
+    // A detached call draws in its own small window, never over the chat.
+    if app.call_surface_hidden || app.pip.is_some() {
         return;
     }
     let palette = app.palette;
@@ -106,7 +107,8 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
     let Some(call) = app.call.clone() else {
         return;
     };
-    if !app.call_surface_hidden {
+    // The small window is the whole call while it is detached.
+    if !app.call_surface_hidden || app.pip.is_some() {
         return;
     }
     let palette = app.palette;
@@ -436,6 +438,21 @@ fn corner_buttons(
                 };
                 if theme::icon_button(ui, icon, 18.0, corner_tint, corner_hover, &tip).clicked() {
                     app.actions.push(Action::ToggleCallFullscreen);
+                }
+                if call.phase.is_live() && app.pip_available() {
+                    let tip = gettext(locale, "Move the call into its own window");
+                    if theme::icon_button(
+                        ui,
+                        Icon::ExternalLink,
+                        18.0,
+                        corner_tint,
+                        corner_hover,
+                        &tip,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::DetachCall);
+                    }
                 }
             });
         });
@@ -1695,6 +1712,17 @@ fn call_texture(
     name: &str,
     image: &std::sync::Arc<egui::ColorImage>,
 ) -> egui::TextureId {
+    call_texture_from(ui.ctx(), kept, name, image)
+}
+
+/// The same upload, for the small detached window: its snapshot is filled
+/// from the root viewport, which is the only side that owns the pictures.
+pub(crate) fn call_texture_from(
+    ctx: &egui::Context,
+    kept: &mut Option<crate::app::CallTexture>,
+    name: &str,
+    image: &std::sync::Arc<egui::ColorImage>,
+) -> egui::TextureId {
     match kept {
         Some(kept) if std::sync::Arc::ptr_eq(&kept.frame, image) => kept.texture.id(),
         Some(kept) => {
@@ -1706,9 +1734,7 @@ fn call_texture(
             kept.texture.id()
         }
         None => {
-            let texture = ui
-                .ctx()
-                .load_texture(name, (**image).clone(), TextureOptions::LINEAR);
+            let texture = ctx.load_texture(name, (**image).clone(), TextureOptions::LINEAR);
             let id = texture.id();
             *kept = Some(crate::app::CallTexture {
                 texture,
