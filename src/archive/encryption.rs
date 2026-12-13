@@ -15,7 +15,7 @@ const SERVICE: &str = "app.zapwell.ZapWell";
 /// would otherwise be invisible under this app's service.
 const LEGACY_SERVICE: &str = "me.paolino.zapfast";
 
-fn plaintext(path: &Path) -> Result<bool> {
+pub(super) fn plaintext(path: &Path) -> Result<bool> {
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
@@ -30,14 +30,88 @@ fn plaintext(path: &Path) -> Result<bool> {
 }
 
 pub(super) fn key_for(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
+    key_for_in(path, &*platform_store()?)
+}
+
+pub(super) fn key_for_in(
+    path: &Path,
+    store: &dyn CredentialStoreApi,
+) -> Result<Zeroizing<[u8; 32]>> {
     let parent = path.parent().context("Archive has no parent directory")?;
     fs::create_dir_all(parent)?;
-    let store = platform_store()?;
     let entry = store
         .build(SERVICE, &identity_for(parent)?, None)
         .map_err(keyring_error)
         .context("The OS keyring could not open ZapWell's archive key")?;
     key_from_entry(path, &entry)
+}
+
+/// Replaces the keyring entry of the archive at `path` with `key` and reads it
+/// back before returning. Used when a restore changes which key protects the
+/// archive.
+#[allow(
+    dead_code,
+    reason = "the archive backup module uses it; its worker wiring lands in phase 2b"
+)]
+pub(super) fn set_key_for(path: &Path, key: &[u8; 32]) -> Result<()> {
+    set_key_for_in(path, key, &*platform_store()?)
+}
+
+#[allow(
+    dead_code,
+    reason = "the archive backup module uses it; its worker wiring lands in phase 2b"
+)]
+pub(super) fn set_key_for_in(
+    path: &Path,
+    key: &[u8; 32],
+    store: &dyn CredentialStoreApi,
+) -> Result<()> {
+    let parent = path.parent().context("Archive has no parent directory")?;
+    fs::create_dir_all(parent)?;
+    let entry = store
+        .build(SERVICE, &identity_for(parent)?, None)
+        .map_err(keyring_error)
+        .context("The OS keyring could not open ZapWell's archive key")?;
+    entry
+        .set_secret(key)
+        .map_err(keyring_error)
+        .context("Could not save the archive key in the OS keyring")?;
+    let saved = Zeroizing::new(
+        entry
+            .get_secret()
+            .map_err(keyring_error)
+            .context("Could not verify the saved archive key")?,
+    );
+    ensure!(
+        saved.as_slice() == key,
+        "The OS keyring did not retain the archive key"
+    );
+    Ok(())
+}
+
+/// Reads the key already stored for the archive at `path`, without creating
+/// one. Used while undoing a restore, where a missing key must not be replaced
+/// by a fresh key that opens nothing.
+#[allow(
+    dead_code,
+    reason = "the archive backup module uses it; its worker wiring lands in phase 2b"
+)]
+pub(super) fn existing_key_for_in(
+    path: &Path,
+    store: &dyn CredentialStoreApi,
+) -> Result<Option<Zeroizing<[u8; 32]>>> {
+    let parent = path.parent().context("Archive has no parent directory")?;
+    let entry = store
+        .build(SERVICE, &identity_for(parent)?, None)
+        .map_err(keyring_error)
+        .context("The OS keyring could not open ZapWell's archive key")?;
+    match entry.get_secret() {
+        Ok(secret) => Ok(Some(key_from_secret(secret)?)),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(error) => {
+            Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapWell")
+        }
+    }
 }
 
 /// Copies the keyring entry when an archive moves to another folder.
@@ -48,7 +122,7 @@ pub fn copy_archive_key(old_archive: &Path, new_archive: &Path) -> Result<()> {
     copy_archive_key_in(old_archive, new_archive, &*platform_store()?)
 }
 
-fn copy_archive_key_in(
+pub(super) fn copy_archive_key_in(
     old_archive: &Path,
     new_archive: &Path,
     store: &dyn CredentialStoreApi,
@@ -147,7 +221,7 @@ pub fn forget_archive_key(identity: &str) -> Result<()> {
     forget_archive_key_in(identity, &*platform_store()?)
 }
 
-fn forget_archive_key_in(identity: &str, store: &dyn CredentialStoreApi) -> Result<()> {
+pub(super) fn forget_archive_key_in(identity: &str, store: &dyn CredentialStoreApi) -> Result<()> {
     let mut first_error = None;
     for service in [SERVICE, LEGACY_SERVICE] {
         let entry = match store.build(service, identity, None) {
@@ -188,7 +262,7 @@ fn identity_for(parent: &Path) -> Result<String> {
     ))
 }
 
-fn platform_store() -> Result<std::sync::Arc<dyn CredentialStoreApi>> {
+pub(super) fn platform_store() -> Result<std::sync::Arc<dyn CredentialStoreApi>> {
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(target_os = "macos")]
@@ -320,7 +394,7 @@ fn unlock(connection: Connection, key: &[u8; 32]) -> Result<Connection> {
     Ok(connection)
 }
 
-fn private_file(path: &Path) -> Result<()> {
+pub(super) fn private_file(path: &Path) -> Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -330,6 +404,20 @@ fn private_file(path: &Path) -> Result<()> {
     }
     options.open(path)?.sync_all()?;
     Ok(())
+}
+
+/// Creates a new, empty SQLCipher database under `key`. The caller owns the
+/// key and must have removed any file already at `path`.
+#[allow(
+    dead_code,
+    reason = "the archive backup module uses it; its worker wiring lands in phase 2b"
+)]
+pub(super) fn create_keyed(path: &Path, key: &[u8; 32]) -> Result<Connection> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    private_file(path)?;
+    keyed(path, key)
 }
 
 pub(super) fn open(path: &Path, key: &[u8; 32]) -> Result<Connection> {

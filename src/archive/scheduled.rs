@@ -178,6 +178,20 @@ impl Archive {
         Ok(ids)
     }
 
+    /// Stops every part still queued from ever sending. A restored archive
+    /// carries a queue from another installation, whose copy of the
+    /// attachments is not restored, so its parts wait as interrupted failures
+    /// for the reader to read or delete. Returns how many were suspended.
+    pub fn suspend_queued(&self, now: i64) -> Result<usize> {
+        self.connection.execute(
+            "UPDATE scheduled_messages
+             SET status = 'failed', error = 'interrupted', claimed_at = NULL,
+                 next_attempt_at = ?1
+             WHERE status = 'queued'",
+            params![now],
+        )
+    }
+
     /// Deletes every part of a submitted batch unless one is being sent right
     /// now. Returns the item folders to remove. `Ok(None)` leaves everything
     /// as it is.
@@ -464,6 +478,29 @@ mod tests {
             assert_eq!(row.error, Some(ScheduledError::Interrupted));
         }
         assert!(archive.scheduled_due(600, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn suspending_the_queue_fails_every_queued_part() {
+        let archive = Archive::in_memory().unwrap();
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Fixture").unwrap();
+        archive
+            .insert_scheduled(
+                &[
+                    text_row("aaaaaaaaaaaaaaaa", 0, chat, 500),
+                    text_row("aaaaaaaaaaaaaaaa", 1, chat, 5_000),
+                ],
+                100,
+            )
+            .unwrap();
+        assert_eq!(archive.suspend_queued(600).unwrap(), 2);
+        assert!(archive.scheduled_due(600, 10).unwrap().is_empty());
+        for row in archive.scheduled_messages().unwrap() {
+            assert_eq!(row.status, ScheduledStatus::Failed);
+            assert_eq!(row.error, Some(ScheduledError::Interrupted));
+            assert_eq!(row.next_attempt_at, 600);
+        }
     }
 
     #[test]

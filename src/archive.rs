@@ -12,6 +12,7 @@ use crate::model::{
 };
 
 mod auto_reply;
+pub(crate) mod backup;
 mod broadcast_lists;
 pub use broadcast_lists::Adopted;
 mod calls;
@@ -648,6 +649,41 @@ impl Archive {
     #[cfg(test)]
     pub(crate) fn open_encrypted_for_test(path: &Path, key: &[u8; 32]) -> anyhow::Result<Self> {
         Self::open_with_key(path, key)
+    }
+
+    /// Prepares a staged restore: creates any schema a newer build wrote,
+    /// applies this build's migrations, suspends every queued scheduled send,
+    /// and folds the write-ahead log back into a self-contained database. The
+    /// caller has already checked the file is a readable ZapWell archive; this
+    /// runs against the decrypted copy in the transfer folder, never the
+    /// archive the app has open.
+    pub(crate) fn validate_for_restore(path: &Path, key: &[u8; 32]) -> anyhow::Result<()> {
+        let archive = Self::open_with_key(path, key)?;
+        archive
+            .suspend_queued(jiff::Timestamp::now().as_second())
+            .map_err(|error| {
+                anyhow::anyhow!("The scheduled sends could not be suspended: {error}")
+            })?;
+        let integrity: String =
+            archive
+                .connection
+                .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        anyhow::ensure!(
+            integrity == "ok",
+            "The restored archive failed its integrity check"
+        );
+        archive
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_row| Ok(()))?;
+        let mode: String =
+            archive
+                .connection
+                .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
+        anyhow::ensure!(
+            mode.eq_ignore_ascii_case("delete"),
+            "The restored archive could not be closed into a single file"
+        );
+        Ok(())
     }
 
     /// Starts writes that commit together at `end_batch`, for a caller that

@@ -433,6 +433,48 @@ impl AccountDirs {
         self.state.join("scheduled")
     }
 
+    /// Scratch space for a backup snapshot or a restore being prepared. It
+    /// never holds a key; every file written here is private.
+    pub fn transfer_dir(&self) -> PathBuf {
+        self.state.join("transfers")
+    }
+
+    /// The marker that records a restore in progress, inside the transfer
+    /// folder.
+    pub fn restore_marker(&self) -> PathBuf {
+        self.transfer_dir().join("restore.json")
+    }
+
+    /// A recovery folder by its strict name, or `None` when the name is not
+    /// exactly `recovery-<digits>` and could climb out of the state folder.
+    pub fn recovery_dir(&self, name: &str) -> Option<PathBuf> {
+        is_recovery_name(name).then(|| self.state.join(name))
+    }
+
+    /// Every recovery folder in the state folder, by name.
+    pub fn recovery_dirs(&self) -> std::io::Result<Vec<(String, PathBuf)>> {
+        let mut found = Vec::new();
+        let entries = match std::fs::read_dir(&self.state) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if is_recovery_name(&name) {
+                found.push((name, entry.path()));
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
     /// One scheduled item's folder, which holds its attachments, or `None`
     /// when `name` is not exactly `<16 hex>-<1..3 digits>`. The check is
     /// strict so a stored name can never climb out of [`Self::scheduled_dir`].
@@ -477,6 +519,15 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::rename(from, to)?;
     }
     Ok(())
+}
+
+/// Whether `name` is exactly `recovery-` and one or more ASCII digits. The
+/// strict shape means a stored name can never leave the state folder.
+fn is_recovery_name(name: &str) -> bool {
+    let Some(digits) = name.strip_prefix("recovery-") else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(unix)]
@@ -1019,6 +1070,58 @@ mod tests {
             b"another history"
         );
         assert!(!account.session_db().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_folders_are_named_strictly() {
+        let root = root("recovery-paths");
+        let dirs = AppDirs::under(&root).account(&AccountId::first());
+        for name in ["recovery-0", "recovery-1750000000"] {
+            assert_eq!(
+                dirs.recovery_dir(name),
+                Some(dirs.state.join(name)),
+                "{name}"
+            );
+        }
+        for name in [
+            "",
+            "recovery-",
+            "recovery--1",
+            "recovery-1a",
+            "recovery- 1",
+            "recovery-1/..",
+            "../recovery-1",
+            "Recovery-1",
+            "recovery-1/",
+            "recovery-1/extra",
+        ] {
+            assert_eq!(dirs.recovery_dir(name), None, "{name}");
+        }
+        assert_eq!(dirs.transfer_dir(), root.join("state/accounts/1/transfers"));
+        assert_eq!(
+            dirs.restore_marker(),
+            root.join("state/accounts/1/transfers/restore.json")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_folder_listing_skips_other_names() {
+        let root = root("recovery-listing");
+        let dirs = AppDirs::under(&root).account(&AccountId::first());
+        dirs.ensure().unwrap();
+        for name in ["recovery-2", "recovery-10", "not-a-recovery"] {
+            std::fs::create_dir(dirs.state.join(name)).unwrap();
+        }
+        std::fs::write(dirs.state.join("recovery-3"), b"a file, not a folder").unwrap();
+        let names: Vec<String> = dirs
+            .recovery_dirs()
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["recovery-10".to_owned(), "recovery-2".to_owned()]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

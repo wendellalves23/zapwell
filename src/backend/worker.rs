@@ -1558,13 +1558,15 @@ fn remove_account_directories(dirs: &AccountDirs) -> Result<(), String> {
 
 /// Removes a linked account's local data in the safe order: the device store
 /// first (so a failure cannot leave usable keys behind), then the archive
-/// (after `close_archive` dropped its connection), then its keyring key, and
-/// only then the folders. Returns a warning when the files went but the
-/// keyring entry could not be deleted; `Err` means the account must be kept.
+/// (after `close_archive` dropped its connection), then its keyring key and
+/// any restore recovery copy, and only then the folders. Returns a warning
+/// when the files went but a keyring entry could not be deleted; `Err` means
+/// the account must be kept.
 fn remove_account_files(
     dirs: &AccountDirs,
     close_archive: impl FnOnce() -> Result<(), String>,
     forget_key: impl FnOnce(&str) -> Result<(), String>,
+    forget_recovery: impl FnOnce(&AccountDirs) -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     remove_session_files(dirs)?;
     close_archive()?;
@@ -1575,8 +1577,16 @@ fn remove_account_files(
             "the archive key could not be identified: {error:#}"
         )),
     };
+    // A recovery copy keeps another archive and its own key until it is
+    // removed. Do it while the folders still exist, before they are deleted.
+    let recovery_warning = forget_recovery(dirs)
+        .err()
+        .map(|error| format!("the restore recovery copy was not fully removed: {error}"));
     remove_account_directories(dirs)?;
-    Ok(key_warning)
+    Ok(match (key_warning, recovery_warning) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (first, second) => first.or(second),
+    })
 }
 
 /// A short explanation for a failed invite lookup or join. Protocol errors
@@ -6776,6 +6786,14 @@ impl Worker {
                         .map_err(|error| format!("{error:#}"))
                 }
             },
+            |dirs| {
+                if cfg!(test) {
+                    Ok(())
+                } else {
+                    crate::archive::backup::forget_recovery(dirs)
+                        .map_err(|error| format!("{error:#}"))
+                }
+            },
         )
     }
 
@@ -6870,6 +6888,17 @@ impl Worker {
         self.set_syncing(false);
         let session_error = remove_session_files(&self.dirs).err();
         let mut cleanup_errors = Vec::new();
+        // An unlink must not leave a restore's recovery copy or its keyring
+        // entry behind. The archive itself was just emptied above; this is the
+        // other copy of the account's history.
+        let recovery_cleanup = if cfg!(test) {
+            crate::archive::backup::forget_recovery_files(&self.dirs)
+        } else {
+            crate::archive::backup::forget_recovery(&self.dirs)
+        };
+        if let Err(error) = recovery_cleanup {
+            cleanup_errors.push(format!("{error:#}"));
+        }
         for dir in [
             self.dirs.avatar_cache_dir(),
             self.dirs.media_cache_dir(),
@@ -33721,6 +33750,7 @@ mod account_cleanup_tests {
                 forgot.set(true);
                 Ok(())
             },
+            |_| Ok(()),
         );
 
         let error = result.unwrap_err();
@@ -33762,13 +33792,22 @@ mod account_cleanup_tests {
                 calls.borrow_mut().push("forget key");
                 Ok(())
             },
+            |_| {
+                assert!(!dirs.archive_db().exists());
+                calls.borrow_mut().push("forget recovery");
+                Ok(())
+            },
         )
         .unwrap();
 
         assert_eq!(warning, None);
         assert_eq!(
             calls.into_inner(),
-            vec!["close archive".to_owned(), "forget key".to_owned()]
+            vec![
+                "close archive".to_owned(),
+                "forget key".to_owned(),
+                "forget recovery".to_owned()
+            ]
         );
         assert!(!dirs.state.exists());
         assert!(!dirs.cache.exists());
@@ -33785,6 +33824,7 @@ mod account_cleanup_tests {
             &dirs,
             || Ok(()),
             |_| Err("the keyring is locked".to_owned()),
+            |_| Ok(()),
         )
         .unwrap();
         assert_eq!(warning.as_deref(), Some("the keyring is locked"));
