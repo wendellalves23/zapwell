@@ -15,6 +15,7 @@ pub mod autocorrect;
 pub mod autostart;
 pub mod backdrop;
 pub mod backend;
+pub mod backup;
 pub mod bidi;
 pub mod blocking;
 pub mod bounded_image;
