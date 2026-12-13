@@ -2471,6 +2471,26 @@ pub struct StorageStats {
     pub other_bytes: u64,
 }
 
+/// What a backup bundle says about the archive inside it, for the restore
+/// preview. Views get these values, never the container's raw manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackupPreview {
+    pub account_label: String,
+    /// The ISO-8601 timestamp the bundle recorded, and its parsed form.
+    pub created_at: String,
+    pub created: Option<jiff::Timestamp>,
+    pub app_version: String,
+    pub format: u16,
+    /// Whether this build is older than the one that made the bundle.
+    pub newer_version: bool,
+    /// The archive's size before it was sealed.
+    pub bytes: u64,
+    pub chats: u64,
+    pub messages: u64,
+    pub included: Vec<String>,
+    pub excluded: Vec<String>,
+}
+
 impl StorageStats {
     /// Counts one cached file of `bytes` under the kind its name says.
     /// Animated GIFs arrive as MP4 videos, so they count with the videos.
@@ -3683,6 +3703,26 @@ pub enum Action {
         include_media: bool,
     },
     CancelChatExport,
+    /// Opens the wizard that explains and seals an encrypted backup.
+    RequestBackup,
+    /// Closes the wizard, or stops the job it started.
+    CancelBackup,
+    /// Opens the native save picker for the passphrase the wizard holds.
+    ChooseBackupTarget,
+    /// Validates and submits the passphrase the wizard holds.
+    SubmitBackupPassphrase,
+    /// Shows the restore warning, then opens the backup file picker.
+    ChooseRestoreBundle,
+    /// Starts decrypting the chosen bundle with the typed passphrase.
+    SubmitRestorePassphrase,
+    /// Stops ZapWell's workers and installs the prepared backup.
+    ConfirmRestore,
+    /// Closes the restore wizard without installing anything.
+    CancelRestore,
+    /// Quits so the restored archive is opened by the next start.
+    QuitAfterRestore,
+    /// Undoes a restore whose archive would not open, from the login screen.
+    UndoRestore,
     SaveAttachmentAs {
         path: PathBuf,
         name: String,

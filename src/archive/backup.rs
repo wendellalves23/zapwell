@@ -15,11 +15,6 @@
 //! No function here logs a passphrase, a key, a phone number, or a message
 //! body.
 
-#![allow(
-    dead_code,
-    reason = "phase 2b wires the snapshot and restore job into the worker and interface"
-)]
-
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},

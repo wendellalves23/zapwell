@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod ai;
 mod attachment_preview;
+mod backup;
 mod blocking;
 pub mod call;
 pub mod calls;
@@ -65,7 +66,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     // A reply draft is a modal: the keys that reach chats and pages wait
     // until it is used, copied, or discarded.
-    if !ai::reply_preview_visible(app) {
+    if !ai::reply_preview_visible(app) && !crate::app::backup_flow_visible(app) {
         keys::handle(app, ctx);
     }
     history_buttons(app, ctx);
@@ -82,6 +83,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.emoji_start.is_none()
         && app.mention_start.is_none()
         && app.slash_start.is_none()
+        // A backup or restore wizard owns the keyboard while it shows.
+        && !crate::app::backup_flow_visible(app)
         // A reply draft is a modal of its own.
         && !ai::reply_preview_visible(app)
         // Selection keeps egui's order so Tab can reach message checkboxes.
@@ -105,6 +108,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         login::show(app, ui);
         accounts::corner(app, ctx);
         dialogs::show(app, ctx);
+        backup::show(app, ctx);
         overlay::finish(ctx);
         update::show(app, ctx);
         toasts(app, ctx);
@@ -132,6 +136,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     update::show(app, ctx);
     picker::show(app, ctx);
     dialogs::show(app, ctx);
+    backup::show(app, ctx);
     ai::show_reply_preview(app, ctx);
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
@@ -404,6 +409,7 @@ fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.image_preview.is_some()
         || ai::reply_preview_visible(app)
         || app.dialog.is_some()
+        || crate::app::backup_flow_visible(app)
         || app.show_update
         || app.picker.is_some()
         || app.reaction_target.is_some()

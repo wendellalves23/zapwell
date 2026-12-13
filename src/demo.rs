@@ -1476,6 +1476,51 @@ fn interactive_sample(app: &mut App, with_image: bool) {
     app.scroll_to_bottom = true;
 }
 
+/// The synthetic manifest the restore preview shows in demos and layout tests.
+fn backup_preview_sample() -> crate::model::BackupPreview {
+    crate::model::BackupPreview {
+        account_label: "Alex Rivera".into(),
+        created_at: "2026-12-13T18:04:00Z".into(),
+        created: "2026-12-13T18:04:00Z".parse().ok(),
+        app_version: "0.24.4".into(),
+        format: crate::backup::FORMAT_VERSION,
+        newer_version: false,
+        bytes: 12_412_672,
+        chats: 128,
+        messages: 14_532,
+        included: [
+            "chats",
+            "messages",
+            "contacts",
+            "drafts",
+            "labels",
+            "favorites",
+            "stars",
+            "pins",
+            "polls",
+            "call history",
+            "scheduled messages",
+            "sticker metadata",
+            "the searchable text index",
+        ]
+        .iter()
+        .map(|item| (*item).to_owned())
+        .collect(),
+        excluded: [
+            "attachments and downloaded media",
+            "profile pictures",
+            "scheduled attachment files",
+            "cached data",
+            "the linked device session",
+            "the archive keyring key",
+            "settings",
+        ]
+        .iter()
+        .map(|item| (*item).to_owned())
+        .collect(),
+    }
+}
+
 /// The first chat with only its last two messages: a conversation shorter
 /// than the view, which sits at its bottom.
 fn short_chat_sample(app: &mut App) {
@@ -4105,6 +4150,71 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         },
                     ));
                 }
+            }
+            "backup-included" | "backup-writing" | "backup-done" | "backup-failed" => {
+                app.page = Page::Settings;
+                app.settings_tab = crate::ui::settings::SettingsTab::System;
+                app.backup_wizard = Some(match part {
+                    "backup-included" => crate::app::BackupWizard::Included {
+                        passphrase: String::new(),
+                        confirm: String::new(),
+                        error: None,
+                    },
+                    "backup-writing" => crate::app::BackupWizard::Writing {
+                        phase: crate::backup::Phase::Working,
+                        done: 3_200_000,
+                        total: 8_000_000,
+                    },
+                    "backup-done" => crate::app::BackupWizard::Done {
+                        path: std::path::PathBuf::from(
+                            "/home/you/Documents/ZapWell backup Alex Rivera 2026-12-13.zwb",
+                        ),
+                        bytes: 8_412_672,
+                    },
+                    _ => crate::app::BackupWizard::Failed(
+                        "The backup folder could not be opened: Permission denied".into(),
+                    ),
+                });
+            }
+            "restore-undo" => {
+                // A restore whose installed archive would not open: the login
+                // screen offers the way back.
+                app.chats.clear();
+                app.open_chat = None;
+                app.link = LinkStatus::Failed("The restored archive could not be opened".into());
+                let dirs = app.account().dirs.clone();
+                std::fs::create_dir_all(dirs.transfer_dir()).unwrap();
+                std::fs::write(
+                    dirs.restore_marker(),
+                    br#"{"phase":"installed","recovery":"recovery-1"}"#,
+                )
+                .unwrap();
+            }
+            "restore-warning" | "restore-passphrase" | "restore-verifying" | "restore-preview"
+            | "restore-restart" => {
+                app.page = Page::Settings;
+                app.settings_tab = crate::ui::settings::SettingsTab::System;
+                let bundle = std::path::PathBuf::from(
+                    "/home/you/Documents/ZapWell backup Alex Rivera 2026-12-13.zwb",
+                );
+                app.restore = Some(match part {
+                    "restore-warning" => crate::app::RestoreState::Choosing,
+                    "restore-passphrase" => crate::app::RestoreState::Passphrase {
+                        bundle,
+                        passphrase: String::new(),
+                        error: Some("The passphrase is wrong or the backup is damaged.".into()),
+                    },
+                    "restore-verifying" => crate::app::RestoreState::Verifying {
+                        bundle,
+                        done: 4_000_000,
+                        total: 12_000_000,
+                    },
+                    "restore-preview" => crate::app::RestoreState::Preview {
+                        bundle,
+                        preview: backup_preview_sample(),
+                    },
+                    _ => crate::app::RestoreState::Restart,
+                });
             }
             "clear-chat" => {
                 app.dialog = app.open_chat.clone().map(Dialog::ConfirmClearChat);
@@ -10912,6 +11022,22 @@ mod tests {
             "export-chat,light",
             "export-chat-progress",
             "export-chat-progress,light",
+            "backup-included",
+            "backup-included,light",
+            "backup-writing",
+            "backup-writing,light",
+            "backup-done",
+            "backup-done,light",
+            "backup-failed",
+            "restore-warning",
+            "restore-warning,light",
+            "restore-passphrase",
+            "restore-verifying",
+            "restore-preview",
+            "restore-preview,light",
+            "restore-restart",
+            "restore-restart,light",
+            "restore-undo",
             "blocked",
             "blocked-contacts",
             "block-confirm",
@@ -11226,6 +11352,32 @@ mod tests {
             apply_flags(&mut app, Some(page));
             render(&mut app, &ctx);
             assert!(!app.is_linked());
+        }
+    }
+
+    /// The backup and restore wizards fit a wide window and a narrow one.
+    #[test]
+    fn backup_pages_lay_out_wide_and_narrow() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let narrow = egui::vec2(480.0, 720.0);
+        for (page, size) in [
+            ("backup-included", wide),
+            ("backup-included", narrow),
+            ("backup-writing", narrow),
+            ("backup-done", narrow),
+            ("restore-warning", narrow),
+            ("restore-passphrase", narrow),
+            ("restore-verifying", narrow),
+            ("restore-preview", narrow),
+            ("restore-preview", wide),
+            ("restore-restart", narrow),
+            ("restore-undo", narrow),
+        ] {
+            let mut app = self::app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            render_sized(&mut app, &ctx, size);
         }
     }
 

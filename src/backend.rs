@@ -553,6 +553,32 @@ pub enum Command {
         request: u64,
         result: Result<Option<(PathBuf, crate::archive::chat_export::Counts)>, String>,
     },
+    /// Whether the encrypted-backup job may run. Off while the app is locked.
+    SetBackupAllowed(bool),
+    /// Starts one backup with a passphrase the worker never logs. The worker
+    /// opens the native save picker and answers through
+    /// [`Command::BackupTarget`].
+    Backup {
+        request: u64,
+        passphrase: crate::backup::Passphrase,
+        label: String,
+    },
+    /// The picker's answer, sent by the worker's own picker task.
+    BackupTarget {
+        request: u64,
+        target: Option<PathBuf>,
+    },
+    CancelBackup,
+    BackupProgress {
+        request: u64,
+        phase: crate::backup::Phase,
+        done: u64,
+        total: u64,
+    },
+    BackupFinished {
+        request: u64,
+        result: Result<Option<(PathBuf, u64)>, String>,
+    },
     /// Stores the open chat's unsent text, so it survives a restart.
     SaveDraft {
         chat: ChatId,
@@ -1887,6 +1913,21 @@ pub enum Event {
     ChatExportFinished {
         request: u64,
         result: Result<Option<(PathBuf, crate::archive::chat_export::Counts)>, String>,
+    },
+    BackupProgress {
+        request: u64,
+        phase: crate::backup::Phase,
+        done: u64,
+        total: u64,
+    },
+    BackupFinished {
+        request: u64,
+        result: Result<Option<(PathBuf, u64)>, String>,
+    },
+    /// Bytes the previous archive's recovery copy took, removed after a
+    /// restored archive opened (never the restored archive itself).
+    RestoreFinished {
+        freed: Option<u64>,
     },
     /// The account's media cache as measured, `None` when it could not be
     /// read. `cleared` says the cache was just emptied, so files the

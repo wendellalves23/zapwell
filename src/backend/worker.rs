@@ -41,6 +41,7 @@ use whatsapp_rust::waproto::protobuf::Message as _;
 use whatsapp_rust::{MediaRetryResult, MediaReuploadRequest};
 
 mod archive_chats;
+mod backup;
 mod blocking;
 mod bot_replies;
 mod calls;
@@ -926,7 +927,15 @@ pub async fn run(
 ) {
     let archive = loop {
         let path = dirs.archive_db();
-        let opened = tokio::task::spawn_blocking(move || Archive::open(&path)).await;
+        let resume_dirs = dirs.clone();
+        // A restore recorded before the last exit is finished or undone here,
+        // before the archive is opened, so no start ever reads a half-swapped
+        // account. The link waits for it as it waits for the unlock.
+        let opened = tokio::task::spawn_blocking(move || {
+            crate::archive::backup::resume_before_open(&resume_dirs)?;
+            Archive::open(&path)
+        })
+        .await;
         match opened {
             Ok(Ok(archive)) => break archive,
             result => {
@@ -1153,6 +1162,7 @@ pub async fn run(
         channels: Default::default(),
         prefetch: prefetch::State::default(),
         chat_export: chat_export::State::default(),
+        backup: backup::State::default(),
         older_serial: 0,
         late_older: VecDeque::new(),
         older_ids_match: false,
@@ -1166,6 +1176,20 @@ pub async fn run(
         forward_queue: None,
     };
     worker.load_state();
+    // A restore that installed before this start leaves the previous archive
+    // in a recovery folder until this build has opened the new one. Clean it
+    // up off the link's path, and tell the window what it freed.
+    let finish_dirs = worker.dirs.clone();
+    let finish_events = worker.events.clone();
+    let finish_waker = worker.waker.clone();
+    tokio::task::spawn_blocking(move || match crate::archive::backup::finish(&finish_dirs) {
+        Ok(Some(freed)) => {
+            let _ = finish_events.send(Event::RestoreFinished { freed: Some(freed) });
+            finish_waker.wake();
+        }
+        Ok(None) => {}
+        Err(error) => log::warn!("could not clean up a restored archive: {error:#}"),
+    });
     worker.recover_scheduled();
     worker.pump_snoozed();
     worker.backfill();
@@ -1306,6 +1330,7 @@ pub async fn run(
         }
     }
     worker.stop_chat_export().await;
+    worker.stop_backup().await;
     worker.shutdown_call().await;
     worker.stop_bot().await;
 }
@@ -1868,6 +1893,7 @@ struct Worker {
     /// Serial background phone-history prefetch.
     prefetch: prefetch::State,
     chat_export: chat_export::State,
+    backup: backup::State,
     /// Numbers phone-history requests, so a send result or a late answer is
     /// matched to the request it belongs to rather than to whichever request
     /// the chat has now.
@@ -6809,6 +6835,7 @@ impl Worker {
     /// failure keeps the account, so this may be retried.
     async fn delete_local_account(&mut self) -> Result<Option<String>, String> {
         self.stop_bot().await;
+        self.stop_backup().await;
         // Nothing the old session still reports belongs to the account that
         // is being removed.
         self.account_session = self.account_session.wrapping_add(1);
@@ -6862,6 +6889,7 @@ impl Worker {
             return;
         }
         self.stop_chat_export().await;
+        self.stop_backup().await;
         // End any call the old account was on before its data is cleared. A runtime left standing
         // would keep running for an account that is gone, hold the next account's calls off, and
         // later write its record into the archive this logout is about to clear.
@@ -9914,6 +9942,26 @@ impl Worker {
             Command::ChatExportFinished { request, result } => {
                 self.chat_export_finished(request, result)
             }
+            Command::SetBackupAllowed(allowed) => {
+                self.backup.allowed = allowed;
+                if !allowed {
+                    self.stop_backup().await;
+                }
+            }
+            Command::Backup {
+                request,
+                passphrase,
+                label,
+            } => self.begin_backup(request, passphrase, label).await,
+            Command::BackupTarget { request, target } => self.backup_target(request, target),
+            Command::CancelBackup => self.stop_backup().await,
+            Command::BackupProgress {
+                request,
+                phase,
+                done,
+                total,
+            } => self.backup_progress(request, phase, done, total),
+            Command::BackupFinished { request, result } => self.backup_finished(request, result),
             Command::LoadPins(chat) => self.emit_pins(&chat),
             Command::FetchOlder { chat, explicit } => {
                 let _ = self.fetch_older(chat, explicit, false);
@@ -25255,6 +25303,7 @@ mod receipt_tests {
             channels: Default::default(),
             prefetch: prefetch::State::default(),
             chat_export: chat_export::State::default(),
+            backup: backup::State::default(),
             older_serial: 0,
             late_older: VecDeque::new(),
             older_ids_match: false,

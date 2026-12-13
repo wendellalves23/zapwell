@@ -153,6 +153,19 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
                     app.actions
                         .push(Action::ShowDialog(crate::model::Dialog::ConfirmStartOver));
                 }
+                // A restore that started before this launch may have left a
+                // recovery copy behind when its archive did not open.
+                if app.pending_restore()
+                    && theme::pill_button(
+                        ui,
+                        &palette,
+                        &crate::i18n::gettext(locale, "Undo the restore"),
+                        false,
+                    )
+                    .clicked()
+                {
+                    app.actions.push(Action::UndoRestore);
+                }
             });
         }
         LinkStatus::Unlinked {

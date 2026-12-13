@@ -150,6 +150,23 @@ protocol. These notes are for coding agents and new contributors.
   size (#839). Archive transactions are `archive::Batch`es, savepoints that
   nest inside such a batch, never `unchecked_transaction` on the worker's
   connection. `write_batching::history_write_bench` (ignored) measures it.
+- Encrypted backups are one `.zwb` bundle per account: `archive::backup` pins a
+  WAL snapshot and copies it, `backup::write` seals it with AES-256-GCM under an
+  Argon2id key derived from the person's passphrase, and the worker reads the
+  written file back whole before reporting success. A bundle carries chats,
+  messages, contacts, drafts, labels, favorites, stars, pins, polls, call
+  history, scheduled message text, sticker metadata and the search index; it
+  leaves out attachments and media, profile pictures, saved stickers, scheduled
+  attachment copies, settings, session keys and the archive keyring key.
+  Restoring decrypts into `transfers/`, migrates and verifies the copy, and only
+  then swaps it in. `transfers/restore.json` records `installing` while the old
+  archive sits in `recovery-<unix>/`, and `installed` once the new one is in
+  place; every state is recoverable from those files. `resume_before_open`
+  finishes or undoes an interrupted swap before the archive opens, `finish`
+  removes the recovery copy once the restored archive opens, and `undo` puts
+  the recovery copy back. Unlinking or removing an account calls
+  `forget_recovery`, so no recovery archive or its key outlives the account.
+  The passphrase is never logged, stored in settings, or put in an event.
 - Scheduled messages are local rows in the encrypted archive
   (`scheduled_messages`), with attachments copied into
   `state/accounts/<id>/scheduled/` when the person schedules them. Accept only

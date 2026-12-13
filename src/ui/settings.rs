@@ -1054,6 +1054,37 @@ fn sections(app: &App) -> Vec<Section> {
         ],
         storage_usage,
     );
+    files.row(
+        translated(locale, "Encrypted backup"),
+        translated(
+            locale,
+            "A passphrase-protected file with this number's messages. Attachments, settings and session keys are not included.",
+        ),
+        move |ui, app| {
+            if theme::soft_button(
+                ui,
+                &palette,
+                None,
+                &crate::i18n::gettext(app.locale, "Restore…"),
+                false,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::ChooseRestoreBundle);
+            }
+            if theme::soft_button(
+                ui,
+                &palette,
+                None,
+                &crate::i18n::gettext(app.locale, "Back up…"),
+                false,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::RequestBackup);
+            }
+        },
+    );
     let log = app.dirs.log_file();
     files.row(
         translated(locale, "Log"),

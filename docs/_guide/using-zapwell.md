@@ -1317,6 +1317,38 @@ Opening a row marks that chat read in its own number and opens it there.
 Visiting the page marks nothing read and changes no unread count. Back, Escape
 or **Chats** returns to the chat list.
 
+## Backup and restore
+
+**Settings > System > Files > Encrypted backup** saves one number's messages to
+a file protected by a passphrase you choose, and puts one back. The file holds
+messages, chats, contacts, groups, labels, stars, pins, notes, drafts,
+scheduled message text, assistant rules and locked chats. It does not hold
+downloaded attachments or media, saved stickers, the wallpaper, app or
+per-number settings, copies of scheduled attachments, the session keys, AI
+transcripts or logs; missing attachments download again from WhatsApp when
+they are available.
+
+Choose **Back up…**, read what is included, and type the same passphrase twice.
+It needs at least eight characters. Then pick where to save the file, which is
+named after the number and the date. ZapWell copies and seals the archive and
+then reads the whole file back before it says it is saved. Cancel stops it and
+removes the partial file. The passphrase is not stored anywhere: if it is
+forgotten, the backup cannot be opened.
+
+Choose **Restore…**, read the warning, pick a `.zwb` file and type its
+passphrase. ZapWell checks the file without changing anything and shows the
+number, date, version, size and counts it carries. A file made for another
+number, or by a newer ZapWell, is marked. **Restore this backup** then stops
+ZapWell's background work, keeps the current archive in a recovery folder and
+installs the backup, and asks you to quit and start again. Your current archive
+is not deleted until the restored one opens; if it does not open, the login
+screen offers **Undo the restore** to put the previous one back.
+
+The file is encrypted with your passphrase and cannot be read without it. It is
+safe to keep it outside ZapWell's folders, on another disk or in your own
+encrypted storage. Do not put it inside ZapWell's configuration, state or cache
+folders: the wizard refuses a destination there.
+
 ## Notifications and the tray
 
 Closing the window keeps ZapWell linked in the tray, unless **Keep running when

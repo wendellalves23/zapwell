@@ -43,6 +43,15 @@ pub const FORMAT_VERSION: u16 = 1;
 /// The plaintext bytes one authenticated chunk carries.
 pub const CHUNK_SIZE: u32 = 1024 * 1024;
 
+/// What a running backup job is doing, for the interface's progress line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Copying the archive, sealing it, and replacing the destination.
+    Working,
+    /// Reading the written file back to prove every chunk authenticates.
+    Verifying,
+}
+
 /// The clear prologue's magic.
 const MAGIC: &[u8; 4] = b"ZWB1";
 /// The prologue bytes counted from the byte after the magic: everything the

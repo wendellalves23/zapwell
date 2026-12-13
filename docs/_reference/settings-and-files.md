@@ -20,6 +20,8 @@ On Linux:
 | Stickers and packs | `~/.local/state/zapwell/accounts/<id>/stickers/` | Plain WebP files; each pack is a folder |
 | Wallpaper image | `~/.local/state/zapwell/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |
 | Scheduled attachments | `~/.local/state/zapwell/accounts/<id>/scheduled/` | Copies of attachments waiting to be sent; plain files, removed after the send or cancellation |
+| Backup scratch space | `~/.local/state/zapwell/accounts/<id>/transfers/` | A snapshot or a restore being prepared; private files, removed after the job |
+| Restore recovery | `~/.local/state/zapwell/accounts/<id>/recovery-<unix>/` | The previous archive and its scheduled attachments, kept only until a restored archive opens |
 | Attachments, avatars | `~/.cache/zapwell/accounts/<id>/` | Safe to delete; available files download again when viewed |
 | Speech model | `~/.local/share/zapwell/models/ggml-base-q5_1.bin` | About 57 MB, installed by the source installer and shared by every number; a packaged install keeps it under `/usr/share/zapwell/models` or beside the binary |
 | Last run's log | `~/.local/state/zapwell/zapwell.log` | `--verbose` for more |
@@ -143,6 +145,50 @@ as you while you are logged in.
 When asking for help, report the OS, the app version, whether the profile was
 moved or restored, and the error text with personal paths removed. Never
 attach the archive, keys, or full logs from older releases.
+
+## Backup and restore
+
+**Settings > System > Files > Encrypted backup** writes one account's messages
+to a passphrase-protected file and restores one. A backup is a single `.zwb`
+file, format version 1: a clear header (format version, Argon2id parameters,
+salt, bundle id, nonce prefix and chunking), then the sealed archive key and
+manifest, then the archive in 1 MiB AES-256-GCM chunks. Each chunk is bound to
+the header, the bundle id, its index, whether it is the last chunk, and its
+length, so a moved, reordered or spliced chunk never opens. The passphrase is
+stretched with Argon2id (64 MiB, 3 passes, one lane by default) and the payload
+key is derived with HKDF-SHA256; the archive key is never derived from the
+passphrase directly. The passphrase and derived keys are zeroized and never
+appear in a log or an error.
+
+The bundle carries chats, messages, contacts, groups, labels, favorites,
+stars, pins, polls, call history, scheduled message text, sticker metadata, the
+searchable text index, and the contact notes and assistant rules stored in the
+archive. Locked chats are included, protected by the backup's passphrase like
+everything else. It does not carry downloaded attachments or media, profile
+pictures, saved stickers, the wallpaper, app or per-number settings, copies of
+scheduled attachments, the linked device session, the archive keyring key,
+AI transcripts, or logs. Missing attachments download again from WhatsApp when
+they are available.
+
+The passphrase is not stored anywhere. If it is forgotten, the backup cannot
+be opened, so keep it with whatever you use for other passwords. A backup
+written by a newer ZapWell may be refused by an older one; use the version that
+made it, or a newer one, to restore it.
+
+Restoring asks for the file and its passphrase, checks the copy, and shows what
+the bundle says before anything changes. It then stops every account's worker
+and moves the current archive and its scheduled attachments into
+`recovery-<unix>/` beside it, saving the old keyring key with them. The
+restored archive is installed with its own key, and the next start removes the
+recovery folder once the restored archive opens. If the restored archive does
+not open, the login screen offers **Undo the restore**, which puts the recovery
+copy and its key back. A crash at any point leaves the marker and files needed
+to finish or undo the swap at the next start; nothing deletes the only copy.
+Unlinking an account removes any recovery copy and its key.
+
+The account's own `transfers/` folder holds transient decrypted or snapshot
+files only while a job runs; a later start removes leftovers. It is not part of
+a backup and never contains a keyring key.
 
 ## Settings
 

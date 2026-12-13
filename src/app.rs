@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::account::Account;
@@ -1021,6 +1022,18 @@ pub struct App {
     /// Whether the unified page's search field takes focus on its next frame.
     pub focus_unified_search: bool,
     pub dialog: Option<Dialog>,
+    /// The backup wizard, from its first step to its saved file.
+    pub backup_wizard: Option<backup::BackupWizard>,
+    /// The restore wizard, from its warning to the restart it needs.
+    pub restore: Option<backup::RestoreState>,
+    /// The backup request the wizard waits for; an older answer is dropped.
+    pub(crate) backup_request: Option<u64>,
+    pub(crate) backup_sequence: u64,
+    /// The restore thread's answers and the channels that steer it.
+    pub(crate) restore_rx: Option<std::sync::mpsc::Receiver<backup::RestoreEvent>>,
+    pub(crate) restore_decision: Option<std::sync::mpsc::Sender<backup::RestoreDecision>>,
+    pub(crate) restore_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) restore_thread: Option<std::thread::JoinHandle<()>>,
     /// Places visited in this window, for the mouse's back and forward
     /// buttons. Cleared when the account on screen changes.
     nav_history: History,
@@ -2452,6 +2465,14 @@ impl App {
             unified_cursor: None,
             focus_unified_search: false,
             dialog: None,
+            backup_wizard: None,
+            restore: None,
+            backup_request: None,
+            backup_sequence: 0,
+            restore_rx: None,
+            restore_decision: None,
+            restore_cancel: None,
+            restore_thread: None,
             nav_history: History::default(),
             forward_search: String::new(),
             forward_recipients: Vec::new(),
@@ -5899,6 +5920,16 @@ impl App {
                     }
                 }
             }
+            Event::BackupProgress {
+                request,
+                phase,
+                done,
+                total,
+            } => self.backup_progress(request, phase, done, total, live),
+            Event::BackupFinished { request, result } => {
+                self.backup_finished(request, result, live);
+            }
+            Event::RestoreFinished { freed } => self.restore_finished(freed, live),
             Event::MessageUpdated(message) => {
                 let message = *message;
                 // The starred panel holds its own copy. An edit has to
@@ -6982,6 +7013,10 @@ impl App {
                 self.schedule_draft = None;
                 self.schedule_awaiting = None;
                 self.open_chat = None;
+                // A backup or restore belonged to the number that left.
+                if !self.events_hidden {
+                    self.shutdown_backup_flows();
+                }
                 // Every recorded place named a chat of the account that just
                 // went away, but only when that account is the one on screen.
                 if !self.events_hidden {
@@ -9185,13 +9220,18 @@ impl App {
         self.settings_dirty = true;
     }
 
-    /// A lock cancels exports for every account, including those off screen.
+    /// A lock cancels exports and backups for every account, including those
+    /// off screen.
     fn sync_chat_export_permission(&mut self) {
         let allowed = !self.app_lock.is_locked();
         for account in &mut self.accounts {
             if account.chat_export_allowed_sent != Some(allowed) {
                 account.backend.send(Command::SetChatExportAllowed(allowed));
                 account.chat_export_allowed_sent = Some(allowed);
+            }
+            if account.backup_allowed_sent != Some(allowed) {
+                account.backend.send(Command::SetBackupAllowed(allowed));
+                account.backup_allowed_sent = Some(allowed);
             }
         }
     }
@@ -10290,6 +10330,17 @@ impl App {
                 }
             }
             Action::CancelChatExport => self.backend.send(Command::CancelChatExport),
+            Action::RequestBackup => self.request_backup(),
+            Action::CancelBackup => self.cancel_backup(),
+            Action::ChooseBackupTarget | Action::SubmitBackupPassphrase => {
+                self.submit_backup_passphrase()
+            }
+            Action::ChooseRestoreBundle => self.choose_restore_bundle(),
+            Action::SubmitRestorePassphrase => self.submit_restore_passphrase(),
+            Action::ConfirmRestore => self.confirm_restore(),
+            Action::CancelRestore => self.cancel_restore(),
+            Action::QuitAfterRestore => self.quit_after_restore(ctx),
+            Action::UndoRestore => self.undo_restore(),
             Action::SaveAttachmentAs { path, name } => {
                 self.backend
                     .send(Command::SaveAttachmentAs { source: path, name });
@@ -13209,6 +13260,7 @@ impl App {
         // Before this frame's pages: a reader who moved on ends the wait.
         self.end_pending_follow(ctx);
         self.handle_events();
+        self.poll_backup_restore();
         self.spell.ensure(
             self.locale,
             self.open_chat.is_some() && self.chat_view(),
@@ -13404,6 +13456,9 @@ impl App {
         self.announcer.forget_private();
         self.window_focused = false;
         self.flush_open_draft();
+        // Passphrases live only in their dialog fields: a lock drops them,
+        // and cancels a restore that has not begun installing.
+        self.lock_backup_flows();
         self.recording = None;
         self.ai_popup_open = false;
         self.cancel_ai();
@@ -17385,6 +17440,7 @@ impl App {
         self.call_tones.set(None);
         self.save_state();
         self.flush_open_draft();
+        self.shutdown_backup_flows();
         self.recording = None;
         // A background resume would die with the process.
         if self.media_hold.take().is_some() {
@@ -17945,6 +18001,8 @@ fn allowed_while_locked(action: &Action) -> bool {
             | Action::SetChatSound { .. }
             | Action::SetNotificationSound { .. }
             | Action::SetDownloadFolder(_)
+            // Only refuses with a toast while locked; it installs nothing.
+            | Action::ConfirmRestore
     )
 }
 
@@ -17991,6 +18049,8 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
     now - message_at <= 60
 }
 
+mod backup;
+pub use backup::{BackupWizard, RestoreState, visible as backup_flow_visible};
 mod calls;
 pub use calls::CallPerson;
 
@@ -23548,6 +23608,10 @@ mod tests {
         assert!(matches!(
             commands.try_recv().unwrap(),
             Command::SetChatExportAllowed(true)
+        ));
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            Command::SetBackupAllowed(true)
         ));
         let request = match commands.try_recv().unwrap() {
             Command::ExportChat {
