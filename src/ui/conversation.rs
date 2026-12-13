@@ -2167,6 +2167,30 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     });
                     return;
                 }
+                if chat.community_role == Some(crate::model::CommunityRole::Parent) {
+                    // A community's own entry holds its subgroups and has no
+                    // thread, so "only admins can send" would be untrue.
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(8.0);
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(app.locale, "This is a community")
+                                .as_ref(),
+                            theme::regular(13.5),
+                            palette.secondary,
+                        );
+                        ui.add_space(2.0);
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(app.locale, "Open a subgroup to send messages")
+                                .as_ref(),
+                            theme::semibold(13.5),
+                            palette.accent,
+                        );
+                        ui.add_space(8.0);
+                    });
+                    return;
+                }
                 ui.vertical_centered(|ui| {
                     ui.add_space(8.0);
                     // A group we left says so instead of blaming the admins:

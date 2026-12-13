@@ -50,6 +50,10 @@ RAM, compared with 1.13 GB for WhatsApp Web and its Chromium processes.
   a quote, web links open in your browser, and copy-code buttons use the clipboard. [See examples and limitations](/using-zapwell/#interactive-messages).
 - **Uses consistent names.** Address-book names take priority over public
   WhatsApp profile names for chats, mentions, replies, and notifications.
+- **Shows communities read-only.** A community's parent group and its
+  subgroups appear in the info panel, with announcement and general chats
+  labelled and the parent's subgroups listed. Creating a community, linking
+  or unlinking subgroups, and leaving a community stay on your phone.
 - **Runs in the background.** Closing the window keeps ZapWell in the system
   tray. Notifications can show the chat picture and open the chat at the
   message they announced; the tray menu's unread chats show the picture and a
@@ -73,7 +77,7 @@ ZapWell does not currently support:
 
 - Creating call links; starting a screen share in a one-to-one call (a
   one-to-one peer's share is received as ordinary video, and group video calls
-  can share); status posts, communities and publishing to channels. Group calls
+  can share); status posts and publishing to channels. Group calls
   work, as an experiment (see the guide).
 - Playing videos outside the supported H.264 MP4 format in the app; they open
   in your system player. Attachments over 64 MiB download only when you click

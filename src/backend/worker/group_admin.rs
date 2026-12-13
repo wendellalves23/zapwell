@@ -1213,6 +1213,8 @@ mod tests {
                 subject_generation: 0,
                 settings: GroupSettings::default(),
                 settings_generation: before,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         let filed = row(&worker);

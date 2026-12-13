@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::model::{
-    Chat, ChatKind, Contact, Content, Delivery, GroupSettings, LastMessage, MediaItem, Message,
+    Chat, ChatKind, CommunityRole, Contact, Content, Delivery, GroupSettings, LastMessage,
+    MediaItem, Message,
 };
 
 mod auto_reply;
@@ -258,7 +259,8 @@ const CHAT_COLUMNS: &str =
                     c.notification_sound, c.marked_unread,
                     (SELECT f.position FROM favorites f WHERE f.chat = c.id), c.left,
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
-                    c.group_settings, s.snoozed_until";
+                    c.group_settings, s.snoozed_until,
+                    c.community_parent, c.community_role";
 
 /// Adds columns introduced after the initial schema when missing.
 const MIGRATIONS: &[(&str, &str, &str)] = &[
@@ -306,6 +308,12 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("chats", "voice_speed", "REAL"),
     // A group's permissions and admins as JSON; NULL until its metadata says.
     ("chats", "group_settings", "TEXT"),
+    // The parent group of a community subgroup, under its canonical id;
+    // NULL for a group outside a community and until the metadata says.
+    ("chats", "community_parent", "TEXT"),
+    // A community role as `CommunityRole::stored`'s integer; NULL until the
+    // metadata says.
+    ("chats", "community_role", "INTEGER"),
     ("contacts", "first_name", "TEXT"),
     // The broadcast list a received message came through, for its receipts.
     ("messages", "broadcast_list", "TEXT"),
@@ -420,6 +428,10 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
             .get::<_, Option<String>>(27)?
             .and_then(|settings| serde_json::from_str(&settings).ok()),
         snoozed_until: row.get(28)?,
+        community_parent: row.get(29)?,
+        community_role: row
+            .get::<_, Option<i64>>(30)?
+            .map(CommunityRole::from_stored),
     })
 }
 
@@ -1050,6 +1062,28 @@ impl Archive {
             ],
         )?;
         Ok(())
+    }
+
+    /// Records a group's role in a community and, for a subgroup, its parent.
+    /// `parent` is the parent's canonical chat id, cleared with the role when
+    /// metadata says the group stands outside a community. A privacy-id
+    /// merge rewrites person ids only, so a `g.us` parent is never remapped.
+    pub fn set_community(&self, id: &str, parent: Option<&str>, role: CommunityRole) -> Result<()> {
+        self.connection.execute(
+            "UPDATE chats SET community_parent = ?2, community_role = ?3 WHERE id = ?1",
+            params![id, parent, role.stored()],
+        )?;
+        Ok(())
+    }
+
+    /// The local subgroups of the community whose parent is `parent`, ordered
+    /// by id. Read from the chat rows, not a table of its own.
+    pub fn community_subgroups(&self, parent: &str) -> Result<Vec<String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id FROM chats WHERE community_parent = ?1 ORDER BY id")?;
+        let rows = statement.query_map(params![parent], |row| row.get::<_, String>(0))?;
+        rows.collect()
     }
 
     /// Records the group's members alone, as a member change WhatsApp
@@ -6106,6 +6140,93 @@ pub(crate) mod tests {
         archive.bump_unread(chat).expect("bump");
         archive.mark_read_through(chat, 100).expect("read through");
         assert_eq!(archive.chat(chat).expect("chat").expect("exists").unread, 0);
+    }
+
+    /// An archive from before communities gains both columns with the
+    /// migration: its groups start unknown, and the parent and role a
+    /// metadata answer files persist, then clear. Reading `community_role`
+    /// bare is part of the check, as `left`'s migration test does.
+    #[test]
+    fn community_columns_migrate_as_unknown_and_persist() {
+        fn has_column(connection: &Connection, column: &str) -> bool {
+            connection
+                .prepare("PRAGMA table_info(chats)")
+                .expect("table info")
+                .query_map([], |row| row.get::<_, String>(1))
+                .expect("column names")
+                .any(|name| name.as_deref() == Ok(column))
+        }
+
+        let connection = Connection::open_in_memory().expect("opens");
+        connection.execute_batch(SCHEMA).expect("the older schema");
+        connection
+            .execute_batch(
+                "INSERT INTO chats (id, name, kind) VALUES ('1-2@g.us', 'Rust', 'group');
+                 INSERT INTO chats (id, name, kind) VALUES ('3-4@g.us', 'Announcements', 'group');",
+            )
+            .expect("rows");
+        assert!(!has_column(&connection, "community_parent"));
+        assert!(!has_column(&connection, "community_role"));
+
+        let archive = Archive::prepare(connection).expect("the migration adds the columns");
+        assert!(has_column(&archive.connection, "community_parent"));
+        assert!(has_column(&archive.connection, "community_role"));
+
+        let id = "1-2@g.us";
+        let parent = "9-8@g.us";
+        let row = archive.chat(id).unwrap().unwrap();
+        assert_eq!(
+            row.community_parent, None,
+            "unknown until the metadata says"
+        );
+        assert_eq!(row.community_role, None);
+        assert!(!row.community_role.is_some_and(CommunityRole::in_community));
+
+        archive
+            .set_community(id, Some(parent), CommunityRole::Announcements)
+            .unwrap();
+        let row = archive.chat(id).unwrap().unwrap();
+        assert_eq!(row.community_parent.as_deref(), Some(parent));
+        assert_eq!(
+            row.community_role,
+            Some(CommunityRole::Announcements),
+            "the announcement subgroup keeps its role"
+        );
+        assert!(row.community_role.is_some_and(CommunityRole::in_community));
+
+        // The parent lists the subgroups filed under it, ordered by id.
+        archive.ensure_chat("0-1@g.us", "General").unwrap();
+        archive.ensure_chat("5-6@g.us", "Trails").unwrap();
+        archive
+            .set_community("0-1@g.us", Some(parent), CommunityRole::General)
+            .unwrap();
+        archive
+            .set_community("5-6@g.us", Some(parent), CommunityRole::Subgroup)
+            .unwrap();
+        assert_eq!(
+            archive.community_subgroups(parent).unwrap(),
+            vec!["0-1@g.us", id, "5-6@g.us"]
+        );
+        assert!(archive.community_subgroups("7-8@g.us").unwrap().is_empty());
+
+        // Clearing puts the group back outside any community.
+        archive
+            .set_community(id, None, CommunityRole::Standalone)
+            .unwrap();
+        let row = archive.chat(id).unwrap().unwrap();
+        assert_eq!(row.community_parent, None);
+        assert_eq!(row.community_role, Some(CommunityRole::Standalone));
+
+        // A bare, unqualified select reads the stored integer.
+        let stored: Option<i64> = archive
+            .connection
+            .query_row(
+                "SELECT community_role FROM chats WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("a bare community_role in a select");
+        assert_eq!(stored, Some(0));
     }
 
     /// An archive from before group editing learns who may edit a group's

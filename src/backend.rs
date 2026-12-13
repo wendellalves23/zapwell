@@ -1656,6 +1656,11 @@ pub enum Command {
         /// for. A snapshot older than a permission or member change made here
         /// cannot undo it.
         settings_generation: u64,
+        /// The parent group of this community subgroup, as the protocol
+        /// names it; `None` for a group outside a community.
+        community_parent: Option<String>,
+        /// Where the group sits in a community.
+        community_role: crate::model::CommunityRole,
     },
     /// Internal pairing-code result.
     PairCode {

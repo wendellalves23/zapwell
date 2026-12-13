@@ -7383,13 +7383,19 @@ impl App {
         self.open_chat = id;
     }
 
-    /// Whether the panel may list its chat's media: a locked chat's stays
-    /// in the locked folder, so a member's panel opened from an unlocked
-    /// group shows who they are and nothing shared with them.
-    pub fn info_media_allowed(&self) -> bool {
+    /// Whether the panel may show its chat's private content: a locked
+    /// chat's stays in the locked folder, so a member's panel opened from an
+    /// unlocked group shows who they are and nothing shared with them.
+    pub fn info_private_allowed(&self) -> bool {
         self.info.as_ref().is_some_and(|info| {
             !self.chat(&info.chat).is_some_and(|chat| chat.locked) || self.locked_folder_open()
         })
+    }
+
+    /// Whether the panel may list its chat's media. The media view's name for
+    /// [`App::info_private_allowed`], which the community section uses too.
+    pub fn info_media_allowed(&self) -> bool {
+        self.info_private_allowed()
     }
 
     /// Whether a local note on `id` may be shown or changed: a locked chat's

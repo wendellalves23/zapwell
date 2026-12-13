@@ -1100,7 +1100,14 @@ in messages. When WhatsApp lets you edit a group's info, change its description 
 pencil beside it, and rename it with the
 pencil beside its name and click its photo to change it. Clicking a
 `chat.whatsapp.com` invite link shows the group and joins it without leaving
-ZapWell. A person's info panel also carries a local **Note**: choose **Add
+ZapWell. A group that belongs to a community shows a **Community** section in
+its info panel. A subgroup names its community, labelled **Announcement
+group** or **General chat** when it is one of those, and clicking the name
+opens the community's parent group. A parent group lists its subgroups, up to
+six at a time, and each opens its chat. The parent itself has no message
+field, so the composer is not offered there: write in its subgroups. Creating
+a community, linking or unlinking subgroups, and leaving a community happen
+on your phone. A person's info panel also carries a local **Note**: choose **Add
 note**, or the pencil beside an existing note, type up to 2000 characters of
 plain text, and save with `Ctrl+Enter` (Command+Enter on macOS) or the check
 button; `Escape` or the cross cancels, and saving an empty note deletes it.

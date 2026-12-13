@@ -13,10 +13,10 @@ use crate::backend::LinkStatus;
 use crate::calls::{CallPhase, CallUpdate};
 use crate::model::CallDirection;
 use crate::model::{
-    Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LastMessage,
-    LinkPreview, Media, MediaTab, MentionRef, Message, Page, Quoted, Reaction, ScheduleDraft,
-    SchedulePreset, ScheduledAttachment, ScheduledError, ScheduledMessage, ScheduledStatus,
-    SnoozeDraft, SnoozePreset,
+    Chat, ChatMedia, CommunityRole, Contact, Content, Delivery, Dialog, InfoPanel, InfoView,
+    LastMessage, LinkPreview, Media, MediaTab, MentionRef, Message, Page, Quoted, Reaction,
+    ScheduleDraft, SchedulePreset, ScheduledAttachment, ScheduledError, ScheduledMessage,
+    ScheduledStatus, SnoozeDraft, SnoozePreset,
 };
 use crate::settings::ThemeChoice;
 
@@ -29,6 +29,12 @@ const JONAS: &str = "491701111111@s.whatsapp.net";
 const DOROTHY: &str = "12025550137@s.whatsapp.net";
 /// A made-up invite link for the sample group.
 const DEMO_INVITE_LINK: &str = "https://chat.whatsapp.com/DemoFamilyInvite2026";
+/// The demo community's parent group.
+const COMMUNITY_PARENT: &str = "120363011100000001@g.us";
+/// Its announcement subgroup.
+const COMMUNITY_ANNOUNCEMENTS: &str = "120363011100000002@g.us";
+/// Its general chat.
+const COMMUNITY_GENERAL: &str = "120363011100000003@g.us";
 
 struct Sample {
     id: &'static str,
@@ -2024,6 +2030,24 @@ fn chat_search_sample(app: &mut App, query: &str) {
 
 /// Opens the info panel on `chat`, listed from the sample's own messages:
 /// the demo has no worker to answer for the archive.
+/// Files the demo community's parent, then the subgroups its metadata would
+/// name, under it. Returns the parent's id.
+fn community_sample(app: &mut App, groups: &[(&str, &str, CommunityRole)]) -> String {
+    let now = crate::util::now();
+    let mut parent = Chat::new(COMMUNITY_PARENT.into(), "Lisbon community".into());
+    parent.last_activity = now;
+    parent.community_role = Some(CommunityRole::Parent);
+    app.chats.push(parent);
+    for (id, name, role) in groups {
+        let mut chat = Chat::new((*id).into(), (*name).into());
+        chat.last_activity = now;
+        chat.community_parent = Some(COMMUNITY_PARENT.into());
+        chat.community_role = Some(*role);
+        app.chats.push(chat);
+    }
+    COMMUNITY_PARENT.to_owned()
+}
+
 fn info_sample(app: &mut App, chat: &str, view: InfoView) {
     let rows = app
         .conversations
@@ -2686,6 +2710,72 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     closed_poll,
                 ];
                 app.open_chat = Some(id.into());
+            }
+            "community-group-info"
+            | "community-parent-info"
+            | "community-announcement-group"
+            | "community-group-info-locked"
+            | "community-group-info-locked-open" => {
+                // A community's parent and its subgroups, with the panel on
+                // one; a locked subgroup shows nothing until its folder opens.
+                let parent_page = part == "community-parent-info";
+                let groups: Vec<(&str, &str, CommunityRole)> = if parent_page {
+                    vec![
+                        (
+                            COMMUNITY_ANNOUNCEMENTS,
+                            "Lisbon announcements",
+                            CommunityRole::Announcements,
+                        ),
+                        (COMMUNITY_GENERAL, "Lisbon general", CommunityRole::General),
+                    ]
+                } else if part == "community-announcement-group" {
+                    vec![(
+                        COMMUNITY_ANNOUNCEMENTS,
+                        "Lisbon announcements",
+                        CommunityRole::Announcements,
+                    )]
+                } else {
+                    vec![(COMMUNITY_GENERAL, "Lisbon trails", CommunityRole::Subgroup)]
+                };
+                let open = if parent_page {
+                    COMMUNITY_PARENT
+                } else {
+                    groups[0].0
+                };
+                community_sample(app, &groups);
+                if part == "community-announcement-group"
+                    && let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == open)
+                {
+                    chat.read_only = true;
+                }
+                let locked = matches!(
+                    part,
+                    "community-group-info-locked" | "community-group-info-locked-open"
+                );
+                if locked {
+                    // Locked by id, never by position: the list order is
+                    // not this fixture's promise.
+                    if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == open) {
+                        chat.locked = true;
+                    }
+                    app.settings.set_chat_lock_code(Some("demo-code"));
+                }
+                match part {
+                    "community-group-info-locked" => app.open_chat = None,
+                    "community-group-info-locked-open" => {
+                        app.open_chat = None;
+                        app.actions
+                            .push(crate::model::Action::UnlockLockedFolder("demo-code".into()));
+                        app.actions
+                            .push(crate::model::Action::OpenChat(open.to_owned()));
+                        app.actions
+                            .push(crate::model::Action::OpenInfo(open.to_owned()));
+                    }
+                    _ => {
+                        app.open_chat = Some(open.to_owned());
+                        info_sample(app, open, InfoView::Overview);
+                    }
+                }
             }
             "meta-ai" => meta_ai_sample(app),
             "ai" => {
@@ -7140,6 +7230,103 @@ mod tests {
         assert!(!labels.contains(&"admins"));
     }
 
+    /// The community section lists a subgroup's parent or a parent's
+    /// subgroups, and stays out of a group with no community, a locked
+    /// chat with its folder closed, and the app lock screen.
+    #[test]
+    fn the_community_section_lists_parent_and_subgroups() {
+        let labels = |page: &str| {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            accessible_labels(&mut app, &ctx)
+        };
+
+        let subgroup = labels("community-group-info");
+        assert!(
+            subgroup.iter().any(|text| text == "Community"),
+            "{subgroup:?}"
+        );
+        assert!(
+            subgroup
+                .iter()
+                .any(|text| text.contains("Lisbon community")),
+            "a subgroup names its parent: {subgroup:?}"
+        );
+
+        let parent = labels("community-parent-info");
+        assert!(parent.iter().any(|text| text == "Community"), "{parent:?}");
+        assert!(
+            parent
+                .iter()
+                .any(|text| text.contains("Lisbon announcements")),
+            "{parent:?}"
+        );
+        assert!(
+            parent.iter().any(|text| text.contains("Lisbon general")),
+            "{parent:?}"
+        );
+        assert!(
+            parent.iter().any(|text| text.contains("2 subgroups")),
+            "{parent:?}"
+        );
+
+        let announcement = labels("community-announcement-group");
+        assert!(
+            announcement
+                .iter()
+                .any(|text| text.contains("Announcement group")),
+            "{announcement:?}"
+        );
+
+        let standalone = labels("group-info");
+        assert!(
+            !standalone.iter().any(|text| text == "Community"),
+            "a group outside a community has no section: {standalone:?}"
+        );
+
+        // The metadata's explicit answer for a group outside a community
+        // draws nothing either.
+        let mut app = self::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("group-info"));
+        let shown = app.info.as_ref().expect("panel").chat.clone();
+        app.chats
+            .iter_mut()
+            .find(|chat| chat.id == shown)
+            .expect("the group")
+            .community_role = Some(CommunityRole::Standalone);
+        let standalone = accessible_labels(&mut app, &ctx);
+        assert!(
+            !standalone.iter().any(|text| text == "Community"),
+            "a standalone answer has no section: {standalone:?}"
+        );
+
+        let closed = labels("community-group-info-locked");
+        assert!(
+            !closed.iter().any(|text| text == "Community"),
+            "a locked chat has no section until its folder opens: {closed:?}"
+        );
+        let open = labels("community-group-info-locked-open");
+        assert!(
+            open.iter().any(|text| text == "Community")
+                && open.iter().any(|text| text == "Lisbon community"),
+            "its folder opened, the panel shows the community: {open:?}"
+        );
+
+        let locked = labels("community-group-info,app-lock");
+        assert!(
+            !locked.iter().any(|text| text == "Community"),
+            "the lock screen hides every name: {locked:?}"
+        );
+        assert!(
+            !locked.iter().any(|text| text == "Lisbon community"),
+            "not even the parent's: {locked:?}"
+        );
+    }
+
     #[test]
     fn blocking_surfaces_show_the_confirmed_state_and_hide_locked_names() {
         let mut app = app();
@@ -10835,6 +11022,11 @@ mod tests {
             "group-info-rename",
             "group-info-locked",
             "group-info-saving",
+            "community-group-info",
+            "community-parent-info",
+            "community-announcement-group",
+            "community-group-info-locked",
+            "community-group-info-locked-open",
             "group-admin",
             "group-admin-menu",
             "group-permissions",

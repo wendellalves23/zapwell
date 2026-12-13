@@ -343,6 +343,55 @@ impl ChatKind {
     }
 }
 
+/// Where a group sits in a WhatsApp community, as its metadata last said.
+/// The archive keeps it as a small integer; a chat without one has met no
+/// metadata yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommunityRole {
+    /// An ordinary group, outside any community.
+    Standalone,
+    /// A community's parent group. It holds the subgroups and has no
+    /// thread of its own.
+    Parent,
+    /// An ordinary subgroup of a community.
+    Subgroup,
+    /// The community's default announcement subgroup.
+    Announcements,
+    /// The community's general chat.
+    General,
+}
+
+impl CommunityRole {
+    /// The archive's integer for this role, which later versions must keep.
+    pub fn stored(self) -> i64 {
+        match self {
+            Self::Standalone => 0,
+            Self::Parent => 1,
+            Self::Subgroup => 2,
+            Self::Announcements => 3,
+            Self::General => 4,
+        }
+    }
+
+    /// Reads a stored role. Anything unknown, as a later version may write,
+    /// reads as standalone.
+    pub fn from_stored(value: i64) -> Self {
+        match value {
+            1 => Self::Parent,
+            2 => Self::Subgroup,
+            3 => Self::Announcements,
+            4 => Self::General,
+            _ => Self::Standalone,
+        }
+    }
+
+    /// Whether the group belongs to a community at all: a parent or any
+    /// subgroup.
+    pub fn in_community(self) -> bool {
+        !matches!(self, Self::Standalone)
+    }
+}
+
 /// The id prefix of a label that belongs to the phone's WhatsApp labels.
 /// The prefix is the mapping: no table joins a wire label to its local id.
 pub const WIRE_LABEL_PREFIX: &str = "wa:";
@@ -615,6 +664,14 @@ pub struct Chat {
     /// Who may do what in the group, and who its admins are; `None` until
     /// the group's metadata has said.
     pub group_settings: Option<GroupSettings>,
+    /// The community whose subgroup this group is: its parent group's id,
+    /// when it has one. `None` until its metadata has said, for a community
+    /// parent, and for a group outside any community.
+    pub community_parent: Option<ChatId>,
+    /// Where this group sits in a community. `None` until its metadata has
+    /// said; `Some(CommunityRole::Standalone)` for a group outside any
+    /// community.
+    pub community_role: Option<CommunityRole>,
     /// Hidden while WhatsApp chat lock is enabled on the phone.
     pub locked: bool,
     /// Disappearing-message duration in seconds. `Some(0)` is the timer
@@ -714,6 +771,8 @@ impl Chat {
             info_locked: None,
             admin: false,
             group_settings: None,
+            community_parent: None,
+            community_role: None,
             locked: false,
             ephemeral_expiration: None,
             labels: Vec::new(),
@@ -725,8 +784,13 @@ impl Chat {
     }
 
     /// Newsletter publishing permissions are not supported by this client.
+    /// A community's parent group has no thread of its own: its subgroups
+    /// carry the messages, so nothing is composed in it.
     pub fn can_send(&self) -> bool {
-        !self.read_only && !self.left && self.kind != ChatKind::Broadcast
+        !self.read_only
+            && !self.left
+            && self.kind != ChatKind::Broadcast
+            && self.community_role != Some(CommunityRole::Parent)
     }
 
     /// A followed WhatsApp channel (newsletter).
@@ -4218,6 +4282,46 @@ mod tests {
             file.text_matching("zebra").as_deref(),
             Some("Zebra report.pdf")
         );
+    }
+
+    #[test]
+    fn a_community_parent_has_no_thread_to_post_in() {
+        let mut chat = super::Chat::new("1-2@g.us".into(), "Community".into());
+        chat.community_role = Some(super::CommunityRole::Parent);
+        assert!(
+            !chat.can_send(),
+            "the parent holds its subgroups and has no message field"
+        );
+        chat.community_role = Some(super::CommunityRole::Subgroup);
+        assert!(chat.can_send(), "a subgroup carries the conversation");
+    }
+
+    #[test]
+    fn community_roles_round_trip_through_the_archive_integers() {
+        use super::CommunityRole;
+        for role in [
+            CommunityRole::Standalone,
+            CommunityRole::Parent,
+            CommunityRole::Subgroup,
+            CommunityRole::Announcements,
+            CommunityRole::General,
+        ] {
+            assert_eq!(CommunityRole::from_stored(role.stored()), role);
+        }
+        assert_eq!(
+            CommunityRole::from_stored(99),
+            CommunityRole::Standalone,
+            "a role a later version writes reads as unknown, not guessed"
+        );
+        assert!(!CommunityRole::Standalone.in_community());
+        for role in [
+            CommunityRole::Parent,
+            CommunityRole::Subgroup,
+            CommunityRole::Announcements,
+            CommunityRole::General,
+        ] {
+            assert!(role.in_community());
+        }
     }
 
     #[test]

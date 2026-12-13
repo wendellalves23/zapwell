@@ -9,7 +9,9 @@ use egui::{Align, Align2, Color32, CornerRadius, Frame, Margin, Rect, Sense, Str
 use egui::{pos2, vec2};
 
 use crate::app::{App, InfoFocus};
-use crate::model::{Action, ChatMedia, Content, Dialog, InfoView, MediaTab, Message};
+use crate::model::{
+    Action, ChatId, ChatMedia, CommunityRole, Content, Dialog, InfoView, MediaTab, Message,
+};
 use crate::theme::{self, Icon};
 
 use super::focus::{Stop, TabStop};
@@ -47,6 +49,51 @@ const LEAVE_STOP: u8 = 30;
 const RETRY_STOP: u8 = 31;
 const TIMER_STOP: u8 = 32;
 const GROUPS_STOP: u8 = 40;
+const COMMUNITY_STOP: u8 = 50;
+const COMMUNITY_SUBGROUP_STOP: u8 = 51;
+
+/// What the panel shows of the group's community: a subgroup's parent, or a
+/// parent's subgroups. Built before the panel draws, so opening another
+/// chat is an action and never a mutation here.
+enum CommunitySection {
+    Subgroup {
+        parent: Option<(ChatId, String)>,
+        role: CommunityRole,
+    },
+    Parent {
+        subgroups: Vec<(ChatId, String)>,
+    },
+}
+
+impl CommunitySection {
+    /// The section for the panel's chat, or `None` when it stands outside a
+    /// community or the panel may not show its private content yet.
+    fn of(app: &App, shown: &Shown) -> Option<Self> {
+        if !app.info_private_allowed() {
+            return None;
+        }
+        let chat = app.chat(&shown.id)?;
+        let role = chat.community_role.filter(|role| role.in_community())?;
+        if role == CommunityRole::Parent {
+            // The parent's own rows carry the community's subgroups, which
+            // are local chats: one we left or locked stays out of the list.
+            let mut subgroups: Vec<(ChatId, String)> = app
+                .chats
+                .iter()
+                .filter(|chat| chat.community_parent.as_deref() == Some(shown.id.as_str()))
+                .filter(|chat| !chat.left && !chat.locked)
+                .map(|chat| (chat.id.clone(), app.chat_title(chat)))
+                .collect();
+            subgroups.sort_by_key(|(_, name)| name.to_lowercase());
+            return Some(Self::Parent { subgroups });
+        }
+        let parent = chat
+            .community_parent
+            .as_ref()
+            .map(|parent| (parent.clone(), app.chat_title_of(parent)));
+        Some(Self::Subgroup { parent, role })
+    }
+}
 
 /// The media view's title, and the overview row that opens it.
 fn media_title(app: &App) -> String {
@@ -756,6 +803,10 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 }
             });
     }
+    if let Some(section) = CommunitySection::of(app, shown) {
+        ui.add_space(8.0);
+        community(app, ui, &section);
+    }
     note_section(app, ui, shown, mine);
     // A locked chat's media stays in the locked folder: the section is not
     // there, rather than empty.
@@ -1135,6 +1186,140 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, photo: 
     {
         app.actions.push(Action::OpenInfo(member));
     }
+}
+
+/// The group's community: the parent a subgroup belongs to, or the
+/// subgroups a parent holds. Rows open their chat, as the groups in common
+/// do; a parent group itself has no message field to offer.
+fn community(app: &mut App, ui: &mut egui::Ui, section: &CommunitySection) {
+    let palette = app.palette;
+    let locale = app.locale;
+    theme::text(
+        ui,
+        crate::i18n::gettext(locale, "Community"),
+        theme::medium(12.5),
+        palette.secondary,
+    );
+    ui.add_space(4.0);
+    match section {
+        CommunitySection::Subgroup { parent, role } => {
+            let mut open = None;
+            if let Some((id, name)) = parent
+                && community_row(app, ui, "community-parent", id, name, COMMUNITY_STOP).clicked()
+            {
+                open = Some(id.clone());
+            }
+            if let Some(open) = open {
+                app.actions
+                    .extend([Action::OpenChat(open), Action::CloseInfo]);
+            }
+            let tag = match role {
+                CommunityRole::Announcements => Some("Announcement group"),
+                CommunityRole::General => Some("General chat"),
+                _ => None,
+            };
+            if let Some(tag) = tag {
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, tag),
+                    theme::regular(12.5),
+                    palette.dim,
+                );
+            }
+        }
+        CommunitySection::Parent { subgroups } => {
+            theme::text(
+                ui,
+                crate::i18n::ngettext(
+                    locale,
+                    "{} subgroup",
+                    "{} subgroups",
+                    subgroups.len() as u32,
+                )
+                .replace("{}", &subgroups.len().to_string()),
+                theme::regular(12.5),
+                palette.dim,
+            );
+            ui.add_space(4.0);
+            let row_height = 30.0;
+            let mut open = None;
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let mut focused = false;
+                let list = egui::ScrollArea::vertical()
+                    .id_salt("community-subgroups")
+                    .max_height(row_height * 6.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (index, (id, name)) in subgroups.iter().enumerate() {
+                            let slot = u8::try_from(index).unwrap_or(u8::MAX);
+                            let stop = COMMUNITY_SUBGROUP_STOP.saturating_add(slot);
+                            let response =
+                                community_row(app, ui, "community-subgroup", id, name, stop);
+                            focused |= response.gained_focus();
+                            if response.clicked() {
+                                open = Some(id.clone());
+                            }
+                        }
+                    });
+                if focused {
+                    ui.scroll_to_rect(list.inner_rect, None);
+                }
+            });
+            if let Some(open) = open {
+                app.actions
+                    .extend([Action::OpenChat(open), Action::CloseInfo]);
+            }
+        }
+    }
+}
+
+/// One community row: the chat's avatar and title, opening its chat. `salt`
+/// separates the parent's row from a parent's subgroup rows, since both
+/// name one chat at most once in the frame.
+fn community_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    salt: &str,
+    id: &str,
+    name: &str,
+    stop: u8,
+) -> egui::Response {
+    let palette = app.palette;
+    let row_height = 30.0;
+    let size = egui::vec2(ui.available_width(), row_height);
+    let (_, rect) = ui.allocate_space(size);
+    let key = ui.make_persistent_id((salt, id));
+    let response = ui.interact(rect, key, egui::Sense::click());
+    let response = response.tab_stop(Stop::InfoControl(stop));
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, 6.0);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, palette.surface_hover);
+        }
+        let picture = app.avatar(id);
+        let avatar = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            egui::Vec2::splat(24.0),
+        );
+        widgets::paint_avatar(ui, &palette, avatar, name, id, picture.as_deref());
+        let line = widgets::line(
+            ui,
+            name,
+            theme::regular(13.0),
+            palette.text,
+            (rect.width() - 38.0).max(20.0),
+            1,
+        );
+        line.paint(
+            ui,
+            egui::pos2(rect.left() + 34.0, rect.center().y - line.size().y / 2.0),
+            palette.text,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// The groups `person` shares with us, by name, as `(id, name)`: those whose

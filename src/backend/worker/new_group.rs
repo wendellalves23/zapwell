@@ -176,6 +176,11 @@ impl Worker {
             .archive
             .set_group_rights(&chat, group.info_locked, group.admin);
         let _ = self.archive.set_group_settings(&chat, &group.settings);
+        // A group made here is never a community subgroup or parent, so its
+        // community role is known without another metadata request.
+        let _ = self
+            .archive
+            .set_community(&chat, None, crate::model::CommunityRole::Standalone);
         let _ = self.archive.set_group_description(&chat, "");
         let _ = self.archive.touch_activity(&chat, group.created_at);
         self.emit_chat(&chat);

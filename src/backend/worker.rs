@@ -45,6 +45,7 @@ mod calls;
 mod channel_pictures;
 mod channels;
 mod chat_export;
+mod community;
 mod contact_names;
 mod device_store;
 mod disappearing;
@@ -5820,6 +5821,9 @@ impl Worker {
                     && (chat.group_description.is_some() || chat.left)
                     // Nor its permissions and admins, before group management.
                     && (chat.group_settings.is_some() || chat.left)
+                    // Nor whether it belongs to a community: archives from
+                    // before communities ask once, then keep the answer.
+                    && (chat.community_role.is_some() || chat.left)
             });
             if known {
                 return;
@@ -5831,6 +5835,25 @@ impl Worker {
         if force {
             self.group_info_queue.push_front(id.to_owned());
         } else {
+            self.group_info_queue.push_back(id.to_owned());
+        }
+    }
+
+    /// Asks for a group's metadata even when the archive already holds every
+    /// field the ordinary request checks, after a notice that changes what
+    /// those fields do not record: a community unlink leaves a subgroup's
+    /// stored role and parent stale without touching its name, members or
+    /// permissions. The generation bump makes an answer already in flight,
+    /// asked for before the notice, unable to stand; a retry already waiting
+    /// keeps its delay, and the new request waits its turn.
+    fn refresh_group_info(&mut self, id: &str) {
+        *self.group_info_generation.entry(id.to_owned()).or_default() += 1;
+        if self.group_info_retry.iter().any(|(_, chat)| chat == id) {
+            return;
+        }
+        self.group_info_requested.remove(id);
+        self.group_info_queue.retain(|chat| chat != id);
+        if self.group_info_requested.insert(id.to_owned()) {
             self.group_info_queue.push_back(id.to_owned());
         }
     }
@@ -5926,6 +5949,7 @@ impl Worker {
                     let (participants, admin) =
                         new_group::group_members(&metadata.participants, &me, &lids);
                     let settings = group_admin::settings_of(&metadata, &lids);
+                    let (community_parent, community_role) = community::of(&metadata);
                     let numbers = new_group::known_numbers(&metadata.participants);
                     if !numbers.is_empty() {
                         let _ = commands.send(Command::LearnNumbers(numbers));
@@ -5957,6 +5981,8 @@ impl Worker {
                         subject_generation,
                         settings,
                         settings_generation,
+                        community_parent,
+                        community_role,
                     });
                 }
                 Err(error) => {
@@ -6398,7 +6424,19 @@ impl Worker {
                 {
                     self.emit_chat(&chat);
                 }
+                // A community's link changes: the parent is refreshed at once.
+                // An unlink can detach subgroups that are only filed here, so
+                // each local subgroup is asked again; a link has no local
+                // subgroups to fan out to yet. The ordinary request would skip
+                // a subgroup whose metadata is already complete, which is
+                // exactly the one whose stored community just went stale.
+                let unlinked = matches!(&*update.action, GroupNotificationAction::Unlink { .. });
                 self.request_group_info(&chat, true);
+                if unlinked {
+                    for subgroup in self.archive.community_subgroups(&chat).unwrap_or_default() {
+                        self.refresh_group_info(&subgroup);
+                    }
+                }
             }
             E::ArchiveUpdate(update) => {
                 let chat = self.canonical(&update.jid);
@@ -12005,6 +12043,8 @@ impl Worker {
                 subject_generation,
                 settings,
                 settings_generation,
+                community_parent,
+                community_role,
             } => {
                 if request_generation != self.group_info_generation.get(&chat).copied().unwrap_or(0)
                 {
@@ -12042,6 +12082,16 @@ impl Worker {
                     let _ = self.archive.set_group_rights(&chat, info_locked, admin);
                     let _ = self.archive.set_group_settings(&chat, &settings);
                 }
+                // The parent is a group id, which no privacy-id mapping names,
+                // but canonicalizing it keeps a device-suffixed answer from
+                // ever filing a parent no chat carries. The request-generation
+                // check above already dropped a superseded answer.
+                let community_parent = community_parent
+                    .as_deref()
+                    .map(|parent| self.canonical_str(parent));
+                let _ =
+                    self.archive
+                        .set_community(&chat, community_parent.as_deref(), community_role);
                 if description_generation
                     >= self.description_generation.get(&chat).copied().unwrap_or(0)
                 {
@@ -23285,6 +23335,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         assert_eq!(
@@ -23314,6 +23366,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         assert_eq!(
@@ -23350,6 +23404,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         assert!(
@@ -23375,6 +23431,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         assert!(
@@ -23436,6 +23494,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         let row = worker.archive.chat(chat).unwrap().unwrap();
@@ -23603,6 +23663,8 @@ mod receipt_tests {
                     subject_generation: 0,
                     settings: Default::default(),
                     settings_generation: 0,
+                    community_parent: None,
+                    community_role: crate::model::CommunityRole::Standalone,
                 })
                 .await;
             assert!(events.try_iter().any(|event| matches!(event,
@@ -23702,6 +23764,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             })
             .await;
         assert_eq!(
@@ -23771,6 +23835,8 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                community_parent: None,
+                community_role: crate::model::CommunityRole::Standalone,
             };
             worker.request_group_info(group, true);
             let older = snapshot(
@@ -23833,6 +23899,260 @@ mod receipt_tests {
                 )));
             }
         }
+    }
+
+    /// A metadata answer files the group's community role and its parent
+    /// under the parent chat's canonical id, never the device-suffixed id the
+    /// protocol may name, and the window hears both.
+    #[tokio::test]
+    async fn group_metadata_files_the_community_role_and_canonical_parent() {
+        use crate::model::CommunityRole;
+        let (mut worker, events, _inbox, _wa) = worker();
+        let parent = "120363000000000002@g.us";
+        let subgroup = "120363000000000003@g.us";
+        worker.archive.ensure_chat(parent, "Community").unwrap();
+        worker.archive.ensure_chat(subgroup, "Rust").unwrap();
+        worker.request_group_info(subgroup, true);
+        let request_generation = worker
+            .group_info_generation
+            .get(subgroup)
+            .copied()
+            .unwrap_or(0);
+        worker
+            .handle_command(Command::GroupInfo {
+                chat: subgroup.into(),
+                request_generation,
+                name: Some("Rust".into()),
+                description: String::new(),
+                description_generation: 0,
+                participants: vec![PEER.into(), ME.into()],
+                read_only: false,
+                ephemeral_expiration: None,
+                ephemeral_setting_timestamp: None,
+                leave_generation: 0,
+                info_locked: false,
+                admin: false,
+                subject_generation: 0,
+                settings: Default::default(),
+                settings_generation: 0,
+                community_parent: Some("120363000000000002:3@g.us".into()),
+                community_role: CommunityRole::Announcements,
+            })
+            .await;
+
+        let filed = worker.archive.chat(subgroup).unwrap().unwrap();
+        assert_eq!(
+            filed.community_parent.as_deref(),
+            Some(parent),
+            "a device suffix is not part of the parent chat's id"
+        );
+        assert_eq!(filed.community_role, Some(CommunityRole::Announcements));
+        assert!(events.try_iter().any(|event| matches!(event,
+            Event::ChatUpdated(row) if row.community_parent.as_deref() == Some(parent)
+                && row.community_role == Some(CommunityRole::Announcements)
+        )));
+    }
+
+    /// A link notice older than a newer metadata answer cannot make a
+    /// subgroup stand alone again.
+    #[tokio::test]
+    async fn superseded_group_metadata_cannot_turn_a_subgroup_standalone() {
+        use crate::model::CommunityRole;
+        let (mut worker, events, _inbox, _wa) = worker();
+        let group = "fixture@g.us";
+        let parent = "120363000000000002@g.us";
+        worker.archive.ensure_chat(parent, "Community").unwrap();
+        worker.archive.ensure_chat(group, "Fixture").unwrap();
+        worker
+            .archive
+            .set_community(group, Some(parent), CommunityRole::Subgroup)
+            .unwrap();
+        let snapshot =
+            |request_generation, role, community_parent: Option<&str>| Command::GroupInfo {
+                chat: group.into(),
+                request_generation,
+                name: Some("Fixture".into()),
+                description: String::new(),
+                description_generation: 0,
+                participants: vec![PEER.into(), ME.into()],
+                read_only: false,
+                ephemeral_expiration: None,
+                ephemeral_setting_timestamp: None,
+                leave_generation: 0,
+                info_locked: false,
+                admin: false,
+                subject_generation: 0,
+                settings: Default::default(),
+                settings_generation: 0,
+                community_parent: community_parent.map(str::to_owned),
+                community_role: role,
+            };
+        worker.request_group_info(group, true);
+        let older = snapshot(
+            worker
+                .group_info_generation
+                .get(group)
+                .copied()
+                .unwrap_or(0),
+            CommunityRole::Standalone,
+            None,
+        );
+        worker.request_group_info(group, true);
+        let newer = snapshot(
+            worker
+                .group_info_generation
+                .get(group)
+                .copied()
+                .unwrap_or(0),
+            CommunityRole::Subgroup,
+            Some(parent),
+        );
+        worker.handle_command(newer).await;
+        events.try_iter().for_each(drop);
+        worker.handle_command(older).await;
+        let filed = worker.archive.chat(group).unwrap().unwrap();
+        assert_eq!(
+            filed.community_role,
+            Some(CommunityRole::Subgroup),
+            "the superseded answer is dropped before it can unlink the group"
+        );
+        assert_eq!(filed.community_parent.as_deref(), Some(parent));
+        assert!(
+            events.try_iter().next().is_none(),
+            "a superseded reply must not reach the UI"
+        );
+    }
+
+    /// A community unlink notice refreshes the parent at once and asks again
+    /// for every subgroup filed under it; a link has no local subgroups yet.
+    #[tokio::test]
+    async fn a_community_unlink_notice_reasks_its_local_subgroups() {
+        use crate::model::CommunityRole;
+        use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
+        use whatsapp_rust::wacore_binary::Node;
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let parent = "120363000000000010@g.us";
+        let first = "120363000000000011@g.us";
+        let second = "120363000000000012@g.us";
+        worker.archive.ensure_chat(parent, "Community").unwrap();
+        worker
+            .archive
+            .set_community(parent, None, CommunityRole::Parent)
+            .unwrap();
+        for (id, role) in [
+            (first, CommunityRole::Announcements),
+            (second, CommunityRole::General),
+        ] {
+            worker.archive.ensure_chat(id, "Subgroup").unwrap();
+            worker
+                .archive
+                .set_community(id, Some(parent), role)
+                .unwrap();
+            // Complete metadata, the state in which the ordinary request
+            // would skip this subgroup even though its community is stale.
+            worker
+                .archive
+                .set_group_info(id, Some("Subgroup"), &["me@s.whatsapp.net".into()], false)
+                .unwrap();
+            worker.archive.set_info_locked(id, false).unwrap();
+            worker.archive.set_group_description(id, "").unwrap();
+            worker
+                .archive
+                .set_group_settings(id, &Default::default())
+                .unwrap();
+        }
+        // The ordinary request does not ask again for a complete row.
+        worker.request_group_info(second, false);
+        assert!(
+            worker.group_info_queue.is_empty(),
+            "a complete row is not asked again by the ordinary request"
+        );
+        let notice = |action| {
+            let update = wa_events::GroupUpdate::builder()
+                .group_jid(parent.parse().unwrap())
+                .timestamp(whatsapp_rust::wacore::time::from_secs(100).unwrap())
+                .is_lid_addressing_mode(false)
+                .action(Box::new(action))
+                .build();
+            Arc::new(wa_events::Event::GroupUpdate(update))
+        };
+        let node = || Node::new("unlink", Default::default(), None);
+
+        let link = GroupNotificationAction::link()
+            .link_type("parent_group_link".into())
+            .raw(node())
+            .build();
+        worker.handle_wa_event(notice(link)).await;
+        assert_eq!(
+            worker.group_info_queue.drain(..).collect::<Vec<_>>(),
+            vec![parent.to_owned()],
+            "a link only refreshes the parent"
+        );
+        worker.group_info_requested.clear();
+
+        let unlink = GroupNotificationAction::unlink()
+            .unlink_type("parent_group_unlink".into())
+            .raw(node())
+            .build();
+        worker.handle_wa_event(notice(unlink)).await;
+        assert_eq!(
+            worker.group_info_queue.drain(..).collect::<Vec<_>>(),
+            vec![parent.to_owned(), first.to_owned(), second.to_owned()],
+            "the parent comes first, then each local subgroup in id order"
+        );
+    }
+
+    /// A group whose row is complete but has never learned its community is
+    /// asked once by the ordinary pump, then no more.
+    #[tokio::test]
+    async fn an_archive_without_a_community_role_backfills_once() {
+        use crate::model::CommunityRole;
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let chat = "fixture@g.us";
+        worker.archive.ensure_chat(chat, "Weekend plans").unwrap();
+        worker
+            .archive
+            .set_group_info(chat, Some("Weekend plans"), &[PEER.into()], false)
+            .unwrap();
+        worker.archive.set_group_rights(chat, false, false).unwrap();
+        worker.archive.set_group_description(chat, "Plans").unwrap();
+        worker
+            .archive
+            .set_group_settings(chat, &Default::default())
+            .unwrap();
+        worker.request_group_info(chat, false);
+        assert_eq!(
+            worker.group_info_queue.pop_front().as_deref(),
+            Some(chat),
+            "the community role is the one thing still unknown"
+        );
+        worker.group_info_requested.clear();
+        worker
+            .handle_command(Command::GroupInfo {
+                chat: chat.into(),
+                request_generation: 0,
+                name: Some("Weekend plans".into()),
+                description: String::new(),
+                description_generation: 0,
+                participants: vec![PEER.into(), ME.into()],
+                read_only: false,
+                ephemeral_expiration: None,
+                ephemeral_setting_timestamp: None,
+                leave_generation: 0,
+                info_locked: false,
+                admin: false,
+                subject_generation: 0,
+                settings: Default::default(),
+                settings_generation: 0,
+                community_parent: None,
+                community_role: CommunityRole::Standalone,
+            })
+            .await;
+        worker.request_group_info(chat, false);
+        assert!(
+            worker.group_info_queue.is_empty(),
+            "the standalone answer settles it"
+        );
     }
 
     #[tokio::test]
@@ -24018,6 +24338,8 @@ mod receipt_tests {
             subject_generation,
             settings: Default::default(),
             settings_generation: 0,
+            community_parent: None,
+            community_role: crate::model::CommunityRole::Standalone,
         };
         worker
             .handle_command(Command::GroupEdited {

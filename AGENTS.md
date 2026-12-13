@@ -526,6 +526,15 @@ protocol. These notes are for coding agents and new contributors.
   dialog. A rename lands only after WhatsApp accepts it, and bumps
   `subject_generation` so a metadata answer asked for earlier cannot restore
   the old subject. A refusal re-asks the metadata to relearn the rights.
+  A group's community role and parent come from the same answer
+  (`backend/worker/community.rs`): `chats.community_role` stores a
+  `CommunityRole` integer, NULL until the metadata says, and
+  `chats.community_parent` the parent's canonical id. The library's
+  precedence stands: an explicit linked parent names a subgroup even when
+  the parent marker is also set. A community's parent has no thread of its
+  own, so `Chat::can_send` refuses it and the composer follows. An unlink
+  notice refreshes the parent and re-asks each local subgroup; listing a
+  parent's subgroups from the phone (`groups().get_subgroups`) is deferred.
 - New chat's **New group** turns the same dialog into steps
   (`new_group::Draft` on the `Account`: choosing with check boxes and chips,
   then naming with an optional photo picked and cropped as the group dialog's
