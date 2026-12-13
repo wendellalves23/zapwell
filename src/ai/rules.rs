@@ -4,9 +4,9 @@
 //! A rule is a short, free-text preference the reader enables for every
 //! request ("escreva estou, não tô"). The file keeps the order and any
 //! duplicate the reader typed; what travels to a model is enabled, normalized,
-//! deduplicated, and bounded here. The panel receives the rules as their own
-//! JSON array, never folded into one instruction string, so its own guardrails
-//! apply before them.
+//! deduplicated, and bounded here. They travel in their own section of the
+//! prompt, never folded into one instruction string, so ZapWell's own
+//! guardrails apply before them.
 
 use std::collections::HashSet;
 

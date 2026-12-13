@@ -44,7 +44,10 @@ pub const MAX_TRANSCRIPT_CHARS: usize = 16_000;
 /// of speech without a trace and still cache the rest as a transcript.
 pub const CACHE_VERSION: u32 = 2;
 
-/// The cache source of a transcript the persona panel made.
+/// The cache source of a transcript an older build made through the
+/// removed panel connection. Nothing writes this any more; entries already
+/// on disk are still readable on load (see [`load_cached_transcript`]), so
+/// a transcript the reader already has is not thrown away.
 pub const SOURCE_MCP: &str = "mcp";
 /// The cache source of a transcript made through a Whisper endpoint.
 pub const SOURCE_WHISPER_API: &str = "whisper-api";
@@ -128,7 +131,7 @@ pub enum AiTranscriptState {
         retry_after_secs: u64,
     },
     /// The transcript, and where it came from (`whisper-api`,
-    /// `multimodal`, `local-engine`, `local-cli`, or `mcp`).
+    /// `multimodal`, `local-engine`, `local-cli`, or the legacy `mcp`).
     Ready {
         /// The transcribed text.
         text: String,
@@ -300,9 +303,10 @@ pub async fn transcribe_direct_file_with_cancel(
 /// Reads one cached transcript, without ever naming a chat in a log.
 ///
 /// The caller compares [`TranscriptCacheEntry::sha256`] with the audio file
-/// before trusting the text. An entry the panel made may leave the hash out,
-/// since the panel transcribes the message itself; every local entry carries
-/// one.
+/// before trusting the text. Every entry this build writes carries one; an
+/// entry an older build wrote through the removed panel connection may
+/// leave it out and is still readable here, though nothing writes one any
+/// more.
 pub fn load_cached_transcript(
     cache_dir: &Path,
     chat: &str,
@@ -325,8 +329,8 @@ pub fn load_cached_transcript(
         return None;
     }
     let sha256 = entry.sha256.trim();
-    let panel_entry = entry.source.trim() == SOURCE_MCP && sha256.is_empty();
-    if !valid_sha256(sha256) && !panel_entry {
+    let legacy_entry = entry.source.trim() == SOURCE_MCP && sha256.is_empty();
+    if !valid_sha256(sha256) && !legacy_entry {
         return None;
     }
     Some(entry)
@@ -351,11 +355,7 @@ pub fn save_cached_transcript(
     if entry.text.trim().is_empty() {
         return Err(invalid_cache());
     }
-    if entry.sha256.is_empty() {
-        if entry.source != SOURCE_MCP {
-            return Err(invalid_cache());
-        }
-    } else if !valid_sha256(&entry.sha256) {
+    if !valid_sha256(&entry.sha256) {
         return Err(invalid_cache());
     }
     if entry.created_at == 0 {
@@ -1813,15 +1813,27 @@ mod tests {
         assert_eq!(loaded.text, "texto novo");
     }
 
+    /// An entry without the audio hash, as an older build wrote for a
+    /// transcript it did not make itself, is never written now (the direct
+    /// paths always hash the file they transcribed), but one already on
+    /// disk stays readable so its transcript is not thrown away.
     #[test]
-    fn a_panel_entry_may_leave_the_audio_hash_out() {
+    fn a_hashless_legacy_entry_stays_readable_but_is_never_saved() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("ai_transcripts");
-        let saved = entry("pelo painel", "", SOURCE_MCP);
-        save_cached_transcript(&cache, "chat", "msg", &saved).unwrap();
+        let saved = entry("texto antigo", "", SOURCE_MCP);
+        assert!(save_cached_transcript(&cache, "chat", "msg", &saved).is_err());
+        assert!(load_cached_transcript(&cache, "chat", "msg").is_none());
+
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(
+            cache_key_path(&cache, "chat", "msg"),
+            serde_json::to_vec(&saved).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             load_cached_transcript(&cache, "chat", "msg").map(|entry| entry.text),
-            Some("pelo painel".to_owned())
+            Some("texto antigo".to_owned())
         );
     }
 

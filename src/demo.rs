@@ -2401,7 +2401,7 @@ fn starred_sample(app: &mut App, menu: Option<&str>) {
 /// The synthetic persona preview the AI settings scenes show.
 const DEMO_PERSONA_MARKDOWN: &str = "# Personalidade\n\n## Quem escreve\nFalo de forma direta e cordial, com frases curtas.\n\n## Prioridades\n1. Ser claro.\n2. Confirmar o combinado.\n3. Avisar quando algo mudar.\n\n## Como decide\nPrefiro confirmar antes de prometer e peço detalhes quando faltam.\n\n## Sob pressão\nMantenho a calma, reconheço o problema e proponho o próximo passo.\n\n## Cede / não cede\nCedo em preferências de estilo; não cedo em fatos nem em compromissos.\n\n## Estilo\n### Registros\nInformal no dia a dia, mais formal quando o assunto pede.\n### Tamanho\nUma a três frases por mensagem.\n### Forma\nSem listas, sem títulos e sem assinatura.\n### Vocabulário\nPortuguês do Brasil, palavras simples e sem jargão.\n### Exemplos\nFrases curtas e diretas, como nesta conversa.\n### Evitar\nExcesso de exclamações e emojis em série.\n";
 
-/// Enables the synthetic local AI panel used by the composer popup and settings.
+/// Enables the synthetic direct AI provider used by the composer popup and settings.
 fn ai_demo(app: &mut App) {
     app.settings.ai.enabled = true;
     app.whisper_model = crate::ai::local_whisper::WhisperModel::Ready(std::path::PathBuf::from(
@@ -2409,7 +2409,6 @@ fn ai_demo(app: &mut App) {
     ));
     app.settings.ai.web_search_enabled = true;
     app.settings.ai.auto_reply_paused = false;
-    app.settings.ai.auto_reply_sync_mcp = true;
     app.account_mut().ai_auto_reply_rules.insert(
         SAMPLES[0].id.into(),
         crate::settings::ChatAutoReplyRule {
@@ -2418,7 +2417,6 @@ fn ai_demo(app: &mut App) {
             cooldown_secs: Some(90),
         },
     );
-    app.settings.ai.account_slug = Some("pessoal".into());
     app.settings.ai.context_limit = 40;
     app.settings.ai.context_chars = 8_000;
     app.settings.ai.rules = vec![
@@ -2435,43 +2433,7 @@ fn ai_demo(app: &mut App) {
             enabled: false,
         },
     ];
-    app.settings.ai.model = None;
-    app.account_mut().settings.ai_account_slug = Some("pessoal".into());
-    app.ai_panel_accounts = vec![
-        crate::ai::AiPanelAccount {
-            slug: "pessoal".into(),
-            display_name: "Pessoal".into(),
-            enabled: true,
-            self_jid: Some("5511999999999@s.whatsapp.net".into()),
-            self_lid: None,
-            owner_jid: Some("5511999999999@s.whatsapp.net".into()),
-            phone_masked: Some("+55 11 ****-9999".into()),
-            mode: "opencode".into(),
-            model: Some("opencode/modelo-a".into()),
-            has_custom_persona: true,
-        },
-        crate::ai::AiPanelAccount {
-            slug: "trabalho".into(),
-            display_name: "Trabalho".into(),
-            enabled: true,
-            self_jid: Some("5511888888888@s.whatsapp.net".into()),
-            self_lid: None,
-            owner_jid: Some("5511888888888@s.whatsapp.net".into()),
-            phone_masked: Some("+55 11 ****-8888".into()),
-            mode: "opencode".into(),
-            model: None,
-            has_custom_persona: false,
-        },
-    ];
-    app.ai_bootstrap_loaded = true;
-    app.ai_bootstrap_error = None;
     app.ai_test_status = None;
-    app.ai_capabilities = crate::ai::AiCapabilities {
-        audio_transcription: true,
-        web_search: true,
-        ai_test: true,
-        chat_auto_reply: true,
-    };
     app.ai_detected_providers = vec![
         crate::ai::DetectedProvider {
             kind: crate::settings::DirectProviderKind::OpenCodeCli,
@@ -2509,9 +2471,6 @@ fn ai_demo(app: &mut App) {
     app.ai_persona_loaded = true;
     app.ai_persona_error = None;
     app.ai_persona_message = None;
-    app.ai_token = Some(crate::ai::PanelToken::new("demo-panel-token"));
-    app.ai_token_loaded = true;
-    app.ai_token_status = None;
     app.ai_models = vec![
         crate::ai::ProviderModels {
             id: "opencode".into(),
@@ -2536,7 +2495,6 @@ fn ai_demo(app: &mut App) {
 
 /// The direct mode with a local provider already chosen.
 fn ai_direct_demo(app: &mut App) {
-    app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
     app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
     app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
     app.settings.ai.direct_model = Some("qwen3:8b".into());
@@ -2940,7 +2898,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // The composer popup with the direct mode's local provider.
             "ai-direct" => {
                 ai_demo(app);
-                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
                 app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
                 app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
                 app.settings.ai.direct_model = Some("qwen3:8b".into());
@@ -2980,25 +2937,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "settings-ai" => {
                 ai_demo(app);
+                ai_direct_demo(app);
                 app.settings.ai.auto_reply_paused = true;
-                app.page = Page::Settings;
-                app.settings_search = "Assistente de IA".into();
-            }
-            // The direct mode with a local provider already chosen.
-            "settings-ai-direct" => {
-                ai_demo(app);
-                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
-                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
-                app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
-                app.settings.ai.direct_model = Some("qwen3:8b".into());
-                app.ai_direct_key = None;
-                app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
-                app.ai_direct_key_loaded = true;
-                app.ai_models = vec![crate::ai::ProviderModels {
-                    id: "ollama".into(),
-                    models: vec!["qwen3:8b".into(), "llama3.2".into()],
-                }];
-                app.ai_models_loaded = true;
                 app.page = Page::Settings;
                 app.settings_search = "Assistente de IA".into();
             }
@@ -3047,7 +2987,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // The direct mode with a cloud provider and a stored key.
             "settings-ai-key" => {
                 ai_demo(app);
-                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
                 app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
                 app.settings.ai.direct_base_url = None;
                 app.settings.ai.direct_model = Some("gpt-5".into());
@@ -3062,7 +3001,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // the local tools already found.
             "settings-ai-audio" => {
                 ai_demo(app);
-                app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
                 app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
                 app.settings.ai.direct_base_url = None;
                 app.settings.ai.direct_model = Some("gpt-5".into());
@@ -7750,14 +7688,19 @@ mod tests {
 
     /// Every label and value in the accessibility tree of one frame.
     fn accessible_labels(app: &mut App, ctx: &egui::Context) -> Vec<String> {
-        render(app, ctx);
+        accessible_labels_sized(app, ctx, egui::vec2(1180.0, 780.0))
+    }
+
+    fn accessible_labels_sized(
+        app: &mut App,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> Vec<String> {
+        render_sized(app, ctx, size);
         ctx.enable_accesskit();
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 ..Default::default()
             },
             |ui| app.frame_ui(ui),
@@ -11139,8 +11082,6 @@ mod tests {
             "ai-reply",
             "ai-reply,light",
             "settings-ai",
-            "settings-ai-direct",
-            "settings-ai-direct,light",
             "settings-ai-persona",
             "settings-ai-persona,light",
             "settings-ai-persona-saving",
@@ -11517,6 +11458,45 @@ mod tests {
             app.attach(&ctx);
             apply_flags(&mut app, Some(page));
             render_sized(&mut app, &ctx, size);
+        }
+    }
+
+    /// The assistant surfaces draw only the direct provider: no panel
+    /// address, token, slug or sync wording is drawn, wide or narrow.
+    #[test]
+    fn the_assistant_surfaces_draw_no_panel_controls_wide_or_narrow() {
+        for (page, size) in [
+            ("settings-ai", egui::vec2(1180.0, 780.0)),
+            ("settings-ai", egui::vec2(480.0, 720.0)),
+            ("settings-ai-persona", egui::vec2(1180.0, 780.0)),
+            ("settings-ai-persona", egui::vec2(480.0, 720.0)),
+            ("ai-direct", egui::vec2(1180.0, 780.0)),
+            ("ai-direct", egui::vec2(480.0, 720.0)),
+            ("ai-reply", egui::vec2(1180.0, 780.0)),
+            ("ai-reply", egui::vec2(480.0, 720.0)),
+        ] {
+            let mut app = self::app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            let labels = accessible_labels_sized(&mut app, &ctx, size);
+            let joined = labels.join("\n");
+            for forbidden in [
+                "Painel MCP",
+                "Token do painel",
+                "Conta no painel",
+                "Endereço do painel",
+                "Sincronizar painel",
+                "Sincronizar regras com o painel",
+                "zapwell-mcp",
+                "8787",
+                "pessoal",
+            ] {
+                assert!(
+                    !joined.contains(forbidden),
+                    "{page} at {size:?} draws {forbidden:?}: {joined}"
+                );
+            }
         }
     }
 

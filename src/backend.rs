@@ -1508,48 +1508,47 @@ pub enum Command {
     ClearMediaCache {
         token: u64,
     },
-    /// Lists the providers and models the chosen AI backend offers this
+    /// Lists the providers and models the chosen AI provider offers this
     /// account.
     AiModels {
         request_id: u64,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
     },
-    /// Revises or completes composer text through the chosen AI backend. The
-    /// panel receives only the composer text here, never the chat id, so a
-    /// rewrite cannot make it read the conversation.
+    /// Revises or completes composer text through the chosen AI provider.
+    /// Only the composer text is sent here, never the chat id, so a rewrite
+    /// cannot make the provider read the conversation.
     AiAssist {
         request_id: u64,
         mode: crate::ai::AssistMode,
         text: String,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
     },
-    /// Asks the chosen AI backend for a draft answer to the chat's
-    /// conversation. Only a direct provider reads the archive, and it reads
-    /// the last messages of `chat`; nothing is sent to WhatsApp.
+    /// Asks the chosen AI provider for a draft answer to the chat's
+    /// conversation. The worker reads the last messages of `chat` from the
+    /// archive; nothing is sent to WhatsApp.
     AiReply {
         request_id: u64,
         chat: ChatId,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
     },
-    /// Asks for a persona document written from a chat's messages. Only the
-    /// direct mode makes one: the panel owns its persona. The chat is read
-    /// here, within the message and character limits, only because the reader
-    /// pressed the button.
+    /// Asks for a persona document written from a chat's messages. The chat
+    /// is read here, within the message and character limits, only because
+    /// the reader pressed the button.
     AiPersonaDraft {
         request_id: u64,
         chat: ChatId,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
     },
-    /// Transcribes one voice message of `chat`. The panel mode asks the panel,
-    /// which reads the audio from the phone; the direct mode reads the file
-    /// this account already downloaded and never uploads anything by itself
-    /// beyond that one transcription. Answered by `Event::AiAudioTranscript`,
-    /// and cancellable with `AiCancel` like the other AI requests.
+    /// Transcribes one voice message of `chat`, reading the file this
+    /// account already downloaded and never uploading anything by itself
+    /// beyond that one transcription. Answered by
+    /// `Event::AiAudioTranscript`, and cancellable with `AiCancel` like the
+    /// other AI requests.
     AiTranscribeAudio {
         request_id: u64,
         chat: ChatId,
         message: String,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
         /// Ask again even when a transcript is cached here.
         force: bool,
     },
@@ -1561,20 +1560,15 @@ pub enum Command {
         chat: ChatId,
         message_ids: Vec<String>,
     },
-    /// Reads the local AI panel's defaults, accounts, and capabilities.
-    AiBootstrap {
-        request_id: u64,
-        config: crate::ai::AiConfig,
-    },
     /// Probes this computer for the direct-mode providers. Answered by
     /// `Event::AiLocalDetected`; nothing is saved.
     AiDetectLocal {
         request_id: u64,
     },
-    /// Pings the chosen AI backend's model without saving anything.
+    /// Pings the chosen AI provider's model without saving anything.
     AiTest {
         request_id: u64,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
         model: Option<String>,
     },
     /// Stops the AI request `request_id`, if it is still in flight.
@@ -1585,7 +1579,7 @@ pub enum Command {
     AiFinished {
         request_id: u64,
     },
-    /// Runs one composer `/` command through the chosen AI backend. `text` is
+    /// Runs one composer `/` command through the chosen AI provider. `text` is
     /// the material the command rewrites (the composer or a chosen message);
     /// the invocation's argument is the query, link, language, tone, or the
     /// instruction, as the command names it. `web_enabled` is the account's
@@ -1595,28 +1589,19 @@ pub enum Command {
         chat: ChatId,
         invocation: crate::ai::slash::Invocation,
         text: String,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
         web_enabled: bool,
         include_audio_transcripts: bool,
     },
-    /// Stores one chat's auto-reply rule in the encrypted archive and, when
-    /// `sync` names the panel, mirrors it there beside this write.
+    /// Stores one chat's auto-reply rule in the encrypted archive.
     SetChatAutoReply {
         chat: ChatId,
         rule: crate::settings::ChatAutoReplyRule,
-        sync: Option<crate::ai::AiConfig>,
-    },
-    /// Mirrors every stored auto-reply rule of this account to the panel,
-    /// when `sync` names it. Sent when the panel connection becomes usable,
-    /// so rules stored before it existed still reach the panel.
-    SyncAllChatAutoReplyRules {
-        sync: Option<crate::ai::AiConfig>,
     },
     /// Pauses or resumes every automatic answer on this account at once. A
     /// pause also stops every automatic answer still being written.
     SyncAutoReplyPaused {
         paused: bool,
-        sync: Option<crate::ai::AiConfig>,
     },
     /// Asks for an answer to a chat that just received a live message. The
     /// rule decides between a draft and an automatic send, and both are
@@ -1624,7 +1609,7 @@ pub enum Command {
     AiAutoReplyRun {
         request_id: u64,
         chat: ChatId,
-        config: crate::ai::AiBackendConfig,
+        config: crate::ai::DirectAiConfig,
         include_audio_transcripts: bool,
     },
     /// Internal: an automatic answer finished being written, so the worker
@@ -1954,7 +1939,7 @@ pub enum Event {
         token: u64,
         cleared: bool,
     },
-    /// The AI panel's providers and models, answering `Command::AiModels`.
+    /// The provider's models, answering `Command::AiModels`.
     AiModels {
         request_id: u64,
         result: Result<Vec<crate::ai::ProviderModels>, crate::ai::AiError>,
@@ -1988,7 +1973,7 @@ pub enum Event {
         result: Result<crate::ai::ReplyDraft, crate::ai::AiError>,
     },
     /// One voice message's transcript, answering `Command::AiTranscribeAudio`.
-    /// A direct reply draft also sends one of these for each voice message it
+    /// A reply draft also sends one of these for each voice message it
     /// reads, under its own `request_id`, so the bubble catches up while the
     /// draft is made.
     AiAudioTranscript {
@@ -2002,11 +1987,6 @@ pub enum Event {
     AiCachedTranscripts {
         chat: ChatId,
         entries: Vec<(String, crate::ai::audio::AiTranscriptState)>,
-    },
-    /// The panel's bootstrap answer, answering `Command::AiBootstrap`.
-    AiBootstrapResult {
-        request_id: u64,
-        result: Result<crate::ai::AiBootstrapInfo, crate::ai::AiError>,
     },
     /// A model test, answering `Command::AiTest`.
     AiTestResult {

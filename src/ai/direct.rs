@@ -345,7 +345,7 @@ impl DirectClient {
     /// Pings the provider, with `model` when one was chosen.
     ///
     /// A provider that answers with an error is reported as a failed outcome,
-    /// keeping the sanitized reason, as the panel mode does.
+    /// keeping the sanitized reason.
     pub async fn test_connection(&self, model: Option<&str>) -> Result<AiTestOutcome, AiError> {
         let task = "Responda apenas com a palavra ok, sem pontuação e sem comentários.";
         let started = Instant::now();
@@ -1174,14 +1174,14 @@ fn gemini_model(model: &str) -> Result<String, AiError> {
 }
 
 fn missing_key() -> AiError {
-    AiError::Panel {
+    AiError::Provider {
         status: 401,
         message: "Informe a chave de API do provedor nas configurações.".into(),
     }
 }
 
 fn missing_model() -> AiError {
-    AiError::Panel {
+    AiError::Provider {
         status: 400,
         message: "Nenhum modelo disponível. Escolha um modelo nas configurações.".into(),
     }
@@ -1241,7 +1241,7 @@ fn json_body(body: &[u8]) -> Result<Value, AiError> {
 fn status_error(status: reqwest::StatusCode, body: &[u8]) -> AiError {
     let code = status.as_u16();
     if let Some(message) = provider_error(body) {
-        return AiError::Panel {
+        return AiError::Provider {
             status: code,
             message,
         };
@@ -1374,7 +1374,7 @@ fn parse_opencode_cli_output(stdout: &str) -> (Option<String>, Option<String>) {
 /// on stdout, not on stderr.
 fn opencode_cli_failure(output: &CliOutput) -> AiError {
     if let Some(message) = opencode_error_message(&output.stdout) {
-        return AiError::Panel {
+        return AiError::Provider {
             status: 400,
             message,
         };
@@ -1433,7 +1433,7 @@ fn cli_failure(output: &CliOutput) -> AiError {
     } else {
         text
     };
-    AiError::Panel {
+    AiError::Provider {
         status: 400,
         message,
     }
@@ -1962,7 +1962,7 @@ fn label(value: Option<&str>, max: usize) -> Option<String> {
 
 /// One message body as prompt data: line breaks kept, controls removed,
 /// markup escaped, and a long body bounded.
-/// A short, person-readable size for a draft, as the panel reports one.
+/// A short, person-readable size for a draft.
 fn size_label(draft: &str) -> String {
     let words = draft.split_whitespace().count();
     match words {
@@ -2297,7 +2297,7 @@ mod tests {
         let client = DirectClient::new(ai).unwrap();
         assert!(matches!(
             client.request_headers(),
-            Err(AiError::Panel { status: 401, .. })
+            Err(AiError::Provider { status: 401, .. })
         ));
     }
 
@@ -2891,7 +2891,7 @@ exit 0
         };
         assert_eq!(
             opencode_cli_failure(&output),
-            AiError::Panel {
+            AiError::Provider {
                 status: 400,
                 message: "modelo indisponível".to_owned(),
             }
@@ -2903,7 +2903,7 @@ exit 0
         };
         assert_eq!(
             opencode_cli_failure(&output),
-            AiError::Panel {
+            AiError::Provider {
                 status: 400,
                 message: "modelo caiu".to_owned(),
             }
@@ -2948,7 +2948,7 @@ exit 0
     }
 
     #[tokio::test]
-    async fn a_refused_direct_connection_does_not_blame_the_panel() {
+    async fn a_refused_direct_connection_is_reported_as_a_connection_failure() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
@@ -2960,8 +2960,7 @@ exit 0
         assert_eq!(error, AiError::Connection);
         let shown = error.to_string().to_lowercase();
         assert!(shown.contains("conectar"), "{shown}");
-        assert!(!shown.contains("painel local"), "{shown}");
-        assert!(!shown.contains("token do painel"), "{shown}");
+        assert!(!shown.contains("painel"), "{shown}");
     }
 
     #[tokio::test]

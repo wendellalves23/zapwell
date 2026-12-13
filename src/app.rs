@@ -772,7 +772,7 @@ pub struct App {
     next_pending_id: AttachmentId,
     /// Whether the composer plus menu is open or closing.
     pub composer_tools_open: bool,
-    /// The AI panel's providers and models, once loaded.
+    /// The provider's models, once loaded.
     pub ai_models: Vec<crate::ai::ProviderModels>,
     /// The models request the app is waiting for.
     pub ai_models_request: Option<u64>,
@@ -780,18 +780,10 @@ pub struct App {
     pub ai_models_error: Option<String>,
     /// Whether the last models request succeeded, even with no models.
     pub ai_models_loaded: bool,
-    /// The panel accounts the bootstrap answer offered.
-    pub ai_panel_accounts: Vec<crate::ai::AiPanelAccount>,
-    /// The bootstrap request the app is waiting for.
-    pub ai_bootstrap_request: Option<u64>,
-    /// Why the last bootstrap request failed.
-    pub ai_bootstrap_error: Option<String>,
-    /// Whether a bootstrap answer arrived, even one with no accounts.
-    pub ai_bootstrap_loaded: bool,
     /// The model test the app is waiting for.
     pub ai_test_request: Option<u64>,
     /// The last model test, `true` when it answered: its message says how
-    /// long the model took or what the panel reported.
+    /// long the model took or what the provider reported.
     pub ai_test_status: Option<(bool, String)>,
     /// The composer request the app is waiting for.
     pub ai_pending: Option<crate::ui::ai::AiPending>,
@@ -809,22 +801,10 @@ pub struct App {
     pub ai_popup_open: bool,
     /// The chat whose composer the popup belongs to.
     pub ai_popup_chat: Option<ChatId>,
-    /// The panel token read from the system keyring.
-    pub ai_token: Option<crate::ai::PanelToken>,
-    /// Whether the keyring has been read once.
-    pub ai_token_loaded: bool,
-    /// Whether a keyring read or write is under way.
-    pub ai_token_loading: bool,
-    /// The write-only panel token field.
-    pub ai_token_draft: String,
-    /// The last token save or removal, `true` when it worked.
-    pub ai_token_status: Option<(bool, String)>,
-    /// Whether removing the token waits for the keyring job in flight.
-    pub(crate) ai_token_remove_after: bool,
-    /// Whether the panel account help is open.
-    pub ai_slug_hint: bool,
-    /// What the panel says it can do, from the last bootstrap answer.
-    pub ai_capabilities: crate::ai::AiCapabilities,
+    /// Whether the removed panel connection's keyring entry has been
+    /// deleted this launch. Only the real app deletes it (see
+    /// `pauses_media`), once, off-thread, and only while unlocked.
+    panel_token_cleanup_done: bool,
     /// The speech model this install carries, and whether it is usable.
     pub whisper_model: crate::ai::local_whisper::WhisperModel,
     /// The local providers the last detection found.
@@ -906,7 +886,6 @@ pub struct App {
     /// context to move its cursor in.
     ai_assist_apply: Option<(crate::ai::AssistMode, String)>,
     /// The keyring job's answer.
-    ai_token_rx: Option<std::sync::mpsc::Receiver<crate::ui::ai::TokenOutcome>>,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -2160,7 +2139,6 @@ impl App {
             // flight answers without asking the window.
             account.backend.send(Command::SyncAutoReplyPaused {
                 paused: app.settings.ai.auto_reply_paused,
-                sync: None,
             });
         }
         let login_waker = waker.clone();
@@ -2364,10 +2342,6 @@ impl App {
             ai_models_request: None,
             ai_models_error: None,
             ai_models_loaded: false,
-            ai_panel_accounts: Vec::new(),
-            ai_bootstrap_request: None,
-            ai_bootstrap_error: None,
-            ai_bootstrap_loaded: false,
             ai_test_request: None,
             ai_test_status: None,
             ai_pending: None,
@@ -2378,14 +2352,7 @@ impl App {
             next_ai_request: 0,
             ai_popup_open: false,
             ai_popup_chat: None,
-            ai_token: None,
-            ai_token_loaded: false,
-            ai_token_loading: false,
-            ai_token_draft: String::new(),
-            ai_token_status: None,
-            ai_token_remove_after: false,
-            ai_slug_hint: false,
-            ai_capabilities: crate::ai::AiCapabilities::default(),
+            panel_token_cleanup_done: false,
             ai_detected_providers: Vec::new(),
             ai_detect_request: None,
             ai_detect_loaded: false,
@@ -2421,7 +2388,6 @@ impl App {
             ai_direct_key_rx: None,
             ai_persona_rx: None,
             ai_assist_apply: None,
-            ai_token_rx: None,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -2759,7 +2725,7 @@ impl App {
         self.park_composer();
         self.cancel_ai();
         self.dismiss_ai_reply();
-        self.reset_ai_panel();
+        self.reset_ai_test();
         self.reset_ai_models();
         self.reset_ai_detection();
         self.ai_assist_apply = None;
@@ -2938,13 +2904,12 @@ impl App {
         ));
         account.backend.send(Command::SyncAutoReplyPaused {
             paused: self.settings.ai.auto_reply_paused,
-            sync: None,
         });
         self.account_before_adding = Some(self.account().id.clone());
         self.park_composer();
         self.cancel_ai();
         self.dismiss_ai_reply();
-        self.reset_ai_panel();
+        self.reset_ai_test();
         self.reset_ai_models();
         self.reset_ai_detection();
         self.ai_assist_apply = None;
@@ -3012,7 +2977,7 @@ impl App {
             self.park_composer();
             self.cancel_ai();
             self.dismiss_ai_reply();
-            self.reset_ai_panel();
+            self.reset_ai_test();
             self.reset_ai_models();
             self.reset_ai_detection();
             self.ai_assist_apply = None;
@@ -3035,7 +3000,6 @@ impl App {
             ));
             account.backend.send(Command::SyncAutoReplyPaused {
                 paused: self.settings.ai.auto_reply_paused,
-                sync: None,
             });
             self.accounts.push(account);
             self.active = 0;
@@ -5192,21 +5156,6 @@ impl App {
                     }
                 }
             }
-            Event::AiBootstrapResult { request_id, result } => {
-                // An answer for an account that is not on screen, or for a
-                // request this window stopped waiting for, changes nothing.
-                if !live || self.ai_bootstrap_request != Some(request_id) {
-                    return;
-                }
-                self.ai_bootstrap_request = None;
-                match result {
-                    Ok(info) => self.apply_ai_bootstrap(info),
-                    Err(error) => {
-                        self.ai_bootstrap_error = Some(error.to_string());
-                        self.ai_bootstrap_loaded = false;
-                    }
-                }
-            }
             Event::AiLocalDetected {
                 request_id,
                 providers,
@@ -5241,7 +5190,7 @@ impl App {
                             .replace("{latency}", &outcome.latency_ms.to_string()),
                             None => crate::i18n::gettext(
                                 self.locale,
-                                "O modelo não respondeu. Confira o painel.",
+                                "O modelo não respondeu. Confira o provedor nas configurações.",
                             )
                             .into_owned(),
                         };
@@ -5333,7 +5282,6 @@ impl App {
                 if self.app_lock.is_locked()
                     || self.events_hidden
                     || !self.settings.ai.enabled
-                    || self.ai_connection_mode() != crate::settings::AiConnectionMode::Direct
                     || account != self.account().id
                 {
                     return;
@@ -5452,15 +5400,6 @@ impl App {
                 self.me_lid = lid;
                 self.me_name = name;
                 self.me_about = about;
-                // A link that completed after the panel answer can still name
-                // this account's own JID or privacy id.
-                if self.ai_bootstrap_loaded && self.ai_own_slug().is_none() {
-                    let accounts = self.ai_panel_accounts.clone();
-                    if self.adopt_ai_account_slug(&accounts).is_some() && !self.events_hidden {
-                        self.reset_ai_models();
-                        self.request_ai_models();
-                    }
-                }
             }
             Event::LinkPreviewsDisabled(disabled) => {
                 self.link_previews_disabled = disabled;
@@ -7120,7 +7059,7 @@ impl App {
                     // that just left.
                     self.cancel_ai();
                     self.dismiss_ai_reply();
-                    self.reset_ai_panel();
+                    self.reset_ai_test();
                     self.reset_ai_models();
                     self.reset_ai_detection();
                     self.dismiss_ai_persona();
@@ -13465,17 +13404,14 @@ impl App {
             self.open_chat.is_some() && self.chat_view(),
             &self.waker,
         );
-        self.poll_ai_token();
+        self.cleanup_removed_panel_token_once();
         self.poll_ai_direct_key();
         self.poll_ai_whisper_key();
         self.poll_ai_audio_tools();
         self.poll_ai_persona();
         // Only the real app touches the keyring and the disk for the direct
         // mode; tests and demos keep their own synthetic state.
-        if self.pauses_media
-            && self.settings.ai.enabled
-            && self.settings.ai.connection_mode == crate::settings::AiConnectionMode::Direct
-        {
+        if self.pauses_media && self.settings.ai.enabled {
             self.ensure_ai_direct_key();
             self.ensure_ai_persona();
             if self.settings.ai.include_audio_transcripts
@@ -13664,13 +13600,10 @@ impl App {
         self.recording = None;
         self.ai_popup_open = false;
         self.cancel_ai();
-        self.reset_ai_panel();
+        self.reset_ai_test();
         self.reset_ai_models();
         self.dismiss_ai_reply();
         self.dismiss_ai_persona();
-        self.ai_token_draft.clear();
-        self.ai_token_status = None;
-        self.ai_slug_hint = false;
         self.ai_direct_key_draft.clear();
         self.ai_direct_key_status = None;
         self.ai_persona_error = None;
@@ -14803,97 +14736,6 @@ impl App {
         self.set_composer_cursor(ctx, at + text.chars().count());
     }
 
-    /// The slug this account chose itself, if any.
-    fn ai_own_slug(&self) -> Option<String> {
-        self.account()
-            .settings
-            .ai_account_slug
-            .as_deref()
-            .map(str::trim)
-            .filter(|slug| !slug.is_empty())
-            .map(str::to_owned)
-    }
-
-    /// This account's panel slug, falling back to the shared one only when
-    /// ZapWell and the panel each have just one account. Otherwise the shared
-    /// slug names another account's persona and must not be borrowed.
-    pub fn ai_account_slug(&self) -> Option<String> {
-        if let Some(own) = self.ai_own_slug() {
-            return Some(own);
-        }
-        if self.accounts.len() != 1 || self.ai_panel_accounts.len() > 1 {
-            return None;
-        }
-        self.settings
-            .ai
-            .account_slug
-            .as_deref()
-            .map(str::trim)
-            .filter(|slug| !slug.is_empty())
-            .map(str::to_owned)
-    }
-
-    /// The panel connection before an account is chosen, for bootstrap.
-    fn ai_panel_config(&self) -> Option<crate::ai::AiConfig> {
-        let token = self.ai_token.clone()?;
-        if token.is_empty() {
-            return None;
-        }
-        Some(crate::ai::AiConfig {
-            base_url: self.settings.ai.base_url.trim().to_owned(),
-            panel_token: token,
-            account_slug: self.ai_account_slug().unwrap_or_default(),
-            model: self
-                .settings
-                .ai
-                .model
-                .clone()
-                .filter(|model| !model.trim().is_empty()),
-            context_limit: self.settings.ai.context_limit.clamp(5, 100),
-            context_chars: self.settings.ai.effective_context_chars() as u32,
-            rules: self.settings.ai.effective_rules(),
-            timeout_secs: self.settings.ai.timeout_secs,
-        })
-    }
-
-    /// The panel connection, once its token and account are known.
-    pub fn ai_config(&self) -> Option<crate::ai::AiConfig> {
-        let config = self.ai_panel_config()?;
-        (!config.account_slug.is_empty()).then_some(config)
-    }
-
-    /// How the assistant reaches a model: the panel, or the provider itself.
-    pub fn ai_connection_mode(&self) -> crate::settings::AiConnectionMode {
-        self.settings.ai.connection_mode
-    }
-
-    /// Changes how the assistant reaches a model, forgetting answers that
-    /// belong to the previous choice.
-    pub fn set_ai_connection_mode(&mut self, mode: crate::settings::AiConnectionMode) {
-        if self.settings.ai.connection_mode == mode {
-            return;
-        }
-        self.settings.ai.connection_mode = mode;
-        self.mark_settings_dirty();
-        self.cancel_ai();
-        self.dismiss_ai_reply();
-        self.dismiss_ai_persona();
-        self.reset_ai_models();
-        self.reset_ai_panel();
-        self.reset_ai_detection();
-        self.ai_assist_apply = None;
-        self.ai_error = None;
-        if mode == crate::settings::AiConnectionMode::Direct {
-            self.ensure_ai_direct_key();
-            self.reload_ai_persona();
-        } else {
-            // Rules stored while answering directly reach the panel now
-            // that it owns the answers; the bootstrap answer, once it
-            // lands, asks again.
-            self.sync_all_chat_auto_reply_rules();
-        }
-    }
-
     /// Chooses the provider the direct mode talks to. The previous provider's
     /// address, model, key, and answers do not carry over.
     pub fn set_ai_direct_provider(&mut self, provider: crate::settings::DirectProviderKind) {
@@ -14908,13 +14750,11 @@ impl App {
         self.dismiss_ai_reply();
         self.cancel_ai_persona();
         self.reset_ai_models();
-        self.reset_ai_panel();
+        self.reset_ai_test();
         self.reset_ai_direct_key();
         self.ai_assist_apply = None;
         self.ai_error = None;
-        if self.settings.ai.connection_mode == crate::settings::AiConnectionMode::Direct {
-            self.ensure_ai_direct_key();
-        }
+        self.ensure_ai_direct_key();
     }
 
     /// Adopts a provider the detection found and, when it offers one, the
@@ -14947,79 +14787,65 @@ impl App {
     /// Whether the assistant can answer with what is known now. A direct
     /// provider whose keyring entry is still being read is not ready yet.
     pub fn ai_ready(&self) -> bool {
-        match self.settings.ai.connection_mode {
-            crate::settings::AiConnectionMode::McpPanel => self.ai_config().is_some(),
-            crate::settings::AiConnectionMode::Direct => {
-                let provider = self.settings.ai.direct_provider;
-                if provider.accepts_api_key()
-                    && (!self.ai_direct_key_loaded || self.ai_direct_key_provider != Some(provider))
-                {
-                    return false;
-                }
-                !provider.needs_api_key()
-                    || self
-                        .ai_direct_key
-                        .as_ref()
-                        .is_some_and(|key| !key.is_empty())
-            }
+        let provider = self.settings.ai.direct_provider;
+        if provider.accepts_api_key()
+            && (!self.ai_direct_key_loaded || self.ai_direct_key_provider != Some(provider))
+        {
+            return false;
         }
+        !provider.needs_api_key()
+            || self
+                .ai_direct_key
+                .as_ref()
+                .is_some_and(|key| !key.is_empty())
     }
 
-    /// The backend that answers the next assistant request, for the mode the
-    /// reader chose. The keyring is never read here: the cached key is used.
-    pub fn ai_backend_config(&self) -> Option<crate::ai::AiBackendConfig> {
+    /// The config that answers the next assistant request. The keyring is
+    /// never read here: the cached key is used.
+    pub fn ai_backend_config(&self) -> Option<crate::ai::DirectAiConfig> {
         if !self.ai_ready() {
             return None;
         }
-        match self.settings.ai.connection_mode {
-            crate::settings::AiConnectionMode::McpPanel => {
-                self.ai_config().map(crate::ai::AiBackendConfig::McpPanel)
-            }
-            crate::settings::AiConnectionMode::Direct => {
-                let provider = self.settings.ai.direct_provider;
-                // Only a provider that is reached at an address this reader
-                // may change carries one, so an old local address never follows
-                // the choice to a cloud provider.
-                let base_url = provider
-                    .uses_base_url()
-                    .then(|| {
-                        self.settings
-                            .ai
-                            .direct_base_url
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|url| !url.is_empty())
-                            .map(str::to_owned)
-                    })
-                    .flatten();
-                let api_key = provider
-                    .accepts_api_key()
-                    .then(|| self.ai_direct_key.clone())
-                    .flatten();
-                let model = self
-                    .settings
+        let provider = self.settings.ai.direct_provider;
+        // Only a provider that is reached at an address this reader may
+        // change carries one, so an old local address never follows the
+        // choice to a cloud provider.
+        let base_url = provider
+            .uses_base_url()
+            .then(|| {
+                self.settings
                     .ai
-                    .direct_model
-                    .clone()
-                    .filter(|model| !model.trim().is_empty());
-                let audio = self.ai_audio_config().map(Box::new);
-                Some(crate::ai::AiBackendConfig::Direct(
-                    crate::ai::DirectAiConfig {
-                        provider,
-                        base_url,
-                        api_key,
-                        model,
-                        persona_path: self.ai_persona_path(),
-                        rules: self.settings.ai.effective_rules(),
-                        context_limit: self.settings.ai.context_limit.clamp(5, 100),
-                        context_chars: self.settings.ai.effective_context_chars() as u32,
-                        timeout_secs: self.settings.ai.timeout_secs.clamp(15, 600),
-                        cli_dir: Some(self.account().dirs.ai_cli_dir()),
-                        audio,
-                    },
-                ))
-            }
-        }
+                    .direct_base_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let api_key = provider
+            .accepts_api_key()
+            .then(|| self.ai_direct_key.clone())
+            .flatten();
+        let model = self
+            .settings
+            .ai
+            .direct_model
+            .clone()
+            .filter(|model| !model.trim().is_empty());
+        let audio = self.ai_audio_config().map(Box::new);
+        Some(crate::ai::DirectAiConfig {
+            provider,
+            base_url,
+            api_key,
+            model,
+            persona_path: self.ai_persona_path(),
+            rules: self.settings.ai.effective_rules(),
+            context_limit: self.settings.ai.context_limit.clamp(5, 100),
+            context_chars: self.settings.ai.effective_context_chars() as u32,
+            timeout_secs: self.settings.ai.timeout_secs.clamp(15, 600),
+            cli_dir: Some(self.account().dirs.ai_cli_dir()),
+            audio,
+        })
     }
 
     /// Looks again for the included model after an install while running.
@@ -15029,8 +14855,8 @@ impl App {
         }
     }
 
-    /// The audio transcription settings, when the direct mode may use them.
-    /// The keyring is never read here: the cached key is used.
+    /// The audio transcription settings, when they may be used. The keyring
+    /// is never read here: the cached key is used.
     fn ai_audio_config(&self) -> Option<crate::ai::audio::AudioTranscriptionConfig> {
         if !self.settings.ai.include_audio_transcripts
             || self.settings.ai.audio_transcription_mode
@@ -15083,21 +14909,11 @@ impl App {
     }
 
     /// Whether this account may transcribe a voice message and read its text.
-    /// The panel's capability is unknown until its bootstrap answer arrives,
-    /// so the button is offered until the panel says it cannot.
     pub fn ai_audio_enabled(&self) -> bool {
-        if !self.settings.ai.enabled || !self.settings.ai.include_audio_transcripts {
-            return false;
-        }
-        match self.settings.ai.connection_mode {
-            crate::settings::AiConnectionMode::McpPanel => {
-                !self.ai_bootstrap_loaded || self.ai_capabilities.audio_transcription
-            }
-            crate::settings::AiConnectionMode::Direct => {
-                self.settings.ai.audio_transcription_mode
-                    != crate::settings::AudioTranscriptionMode::Disabled
-            }
-        }
+        self.settings.ai.enabled
+            && self.settings.ai.include_audio_transcripts
+            && self.settings.ai.audio_transcription_mode
+                != crate::settings::AudioTranscriptionMode::Disabled
     }
 
     /// Asks the worker for the transcripts it already cached for the voice
@@ -15135,9 +14951,9 @@ impl App {
         });
     }
 
-    /// Asks for one voice message's transcript. In the direct mode the file
-    /// is downloaded first when it is not on disk, and the transcription
-    /// resumes when its download lands (`resumed`).
+    /// Asks for one voice message's transcript. The file is downloaded
+    /// first when it is not on disk, and the transcription resumes when its
+    /// download lands (`resumed`).
     fn start_ai_transcribe(&mut self, chat: ChatId, message: String, force: bool, resumed: bool) {
         // With transcription off, a click that still reaches here must not
         // replace a transcript already made with a failure, nor ask anyone.
@@ -15162,40 +14978,38 @@ impl App {
         {
             return;
         }
-        if let crate::ai::AiBackendConfig::Direct(direct) = &config {
-            if direct.audio.is_none() {
-                self.set_ai_transcript_failed(
-                    chat,
-                    message,
-                    "A transcrição de áudio não está configurada".into(),
-                );
-                return;
-            }
-            let downloaded = self
-                .conversations
-                .get(&chat)
-                .and_then(|conversation| conversation.message(&message))
-                .and_then(|message| message.content.media())
-                .is_some_and(|media| media.path.as_ref().is_some_and(|path| path.is_file()));
-            if !downloaded {
-                let request_id = self.take_ai_request();
-                self.account_mut().ai_transcripts.insert(
-                    key.clone(),
-                    crate::ai::audio::AiTranscriptState::Pending { request_id },
-                );
-                self.account_mut()
-                    .ai_pending_download_transcribe
-                    .insert(key);
-                self.backend.send(Command::Download {
-                    // The reader asked for this message's text, so the
-                    // automatic size limit does not apply.
-                    manual: true,
-                    card: None,
-                    chat,
-                    message,
-                });
-                return;
-            }
+        if config.audio.is_none() {
+            self.set_ai_transcript_failed(
+                chat,
+                message,
+                "A transcrição de áudio não está configurada".into(),
+            );
+            return;
+        }
+        let downloaded = self
+            .conversations
+            .get(&chat)
+            .and_then(|conversation| conversation.message(&message))
+            .and_then(|message| message.content.media())
+            .is_some_and(|media| media.path.as_ref().is_some_and(|path| path.is_file()));
+        if !downloaded {
+            let request_id = self.take_ai_request();
+            self.account_mut().ai_transcripts.insert(
+                key.clone(),
+                crate::ai::audio::AiTranscriptState::Pending { request_id },
+            );
+            self.account_mut()
+                .ai_pending_download_transcribe
+                .insert(key.clone());
+            self.backend.send(Command::Download {
+                // The reader asked for this message's text, so the automatic
+                // size limit does not apply.
+                manual: true,
+                card: None,
+                chat,
+                message,
+            });
+            return;
         }
         let request_id = self.take_ai_request();
         self.account_mut().ai_transcripts.insert(
@@ -15218,133 +15032,34 @@ impl App {
         );
     }
 
-    /// The message shown when the chosen mode cannot answer yet.
+    /// The message shown when the provider cannot answer yet.
     fn ai_missing_config_message(&self) -> String {
-        match self.settings.ai.connection_mode {
-            crate::settings::AiConnectionMode::McpPanel => crate::i18n::gettext(
+        let provider = self.settings.ai.direct_provider;
+        if provider.needs_api_key() && !self.ai_direct_key_loaded {
+            crate::i18n::gettext(
                 self.locale,
-                "Adicione o token e a conta do painel em Configurações > IA.",
+                "A chave do provedor está sendo lida. Tente de novo em instantes.",
             )
-            .into_owned(),
-            crate::settings::AiConnectionMode::Direct => {
-                let provider = self.settings.ai.direct_provider;
-                if provider.needs_api_key() && !self.ai_direct_key_loaded {
-                    crate::i18n::gettext(
-                        self.locale,
-                        "A chave do provedor está sendo lida. Tente de novo em instantes.",
-                    )
-                    .into_owned()
-                } else if provider.needs_api_key() {
-                    crate::i18n::gettext(
-                        self.locale,
-                        "Salve a chave do provedor em Configurações > IA.",
-                    )
-                    .into_owned()
-                } else if provider.accepts_api_key() && !self.ai_direct_key_loaded {
-                    crate::i18n::gettext(
-                        self.locale,
-                        "A chave do provedor está sendo lida. Tente de novo em instantes.",
-                    )
-                    .into_owned()
-                } else {
-                    crate::i18n::gettext(
-                        self.locale,
-                        "Escolha o provedor de IA em Configurações > IA.",
-                    )
-                    .into_owned()
-                }
-            }
+            .into_owned()
+        } else if provider.needs_api_key() {
+            crate::i18n::gettext(
+                self.locale,
+                "Salve a chave do provedor em Configurações > IA.",
+            )
+            .into_owned()
+        } else if provider.accepts_api_key() && !self.ai_direct_key_loaded {
+            crate::i18n::gettext(
+                self.locale,
+                "A chave do provedor está sendo lida. Tente de novo em instantes.",
+            )
+            .into_owned()
+        } else {
+            crate::i18n::gettext(
+                self.locale,
+                "Escolha o provedor de IA em Configurações > IA.",
+            )
+            .into_owned()
         }
-    }
-
-    /// Files the panel's bootstrap answer: its accounts, the slug this
-    /// number matches, its defaults and capabilities, and the models when it
-    /// carried them.
-    fn apply_ai_bootstrap(&mut self, info: crate::ai::AiBootstrapInfo) {
-        self.ai_bootstrap_loaded = true;
-        self.ai_bootstrap_error = None;
-        self.ai_panel_accounts = info.accounts.clone();
-        self.ai_capabilities = info.capabilities;
-        let _ = self.adopt_ai_account_slug(&info.accounts);
-        // The panel can take the rules now, and a slug may have been adopted
-        // above: rules stored before this moment reach it in one pass.
-        if self.ai_capabilities.chat_auto_reply {
-            self.sync_all_chat_auto_reply_rules();
-        }
-        if self
-            .settings
-            .ai
-            .model
-            .as_deref()
-            .map(str::trim)
-            .is_none_or(str::is_empty)
-            && let Some(model) = info.default_model.clone()
-        {
-            self.settings.ai.model = Some(model);
-            self.mark_settings_dirty();
-        }
-        // The panel's defaults only fill a setting the reader never touched:
-        // the stock 40 messages and 180 seconds.
-        if self.settings.ai.context_limit == 40
-            && let Some(limit) = info
-                .default_context_limit
-                .filter(|limit| (5..=100).contains(limit))
-            && limit != self.settings.ai.context_limit
-        {
-            self.settings.ai.context_limit = limit;
-            self.mark_settings_dirty();
-        }
-        if self.settings.ai.timeout_secs == 180
-            && let Some(timeout) = info
-                .default_timeout_secs
-                .filter(|timeout| (15..=600).contains(timeout))
-            && timeout != self.settings.ai.timeout_secs
-        {
-            self.settings.ai.timeout_secs = timeout;
-            self.mark_settings_dirty();
-        }
-        if !info.providers.is_empty() {
-            self.ai_models = info.providers;
-            self.ai_models_loaded = true;
-            self.ai_models_error = None;
-            return;
-        }
-        if self.ai_models.is_empty()
-            && !self.ai_models_loaded
-            && self.ai_models_request.is_none()
-            && self.ai_models_error.is_none()
-            && self.ai_config().is_some()
-        {
-            self.request_ai_models();
-        }
-    }
-
-    /// Saves the panel account this WhatsApp account is, when its own JID or
-    /// privacy id names one exactly, or when there is one account on each
-    /// side. A slug chosen here wins, and the shared legacy slug is never
-    /// copied onto another account.
-    fn adopt_ai_account_slug(&mut self, accounts: &[crate::ai::AiPanelAccount]) -> Option<String> {
-        if self.ai_own_slug().is_some() {
-            return None;
-        }
-        let own_jids: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect();
-        let matched = crate::ai::match_panel_account_identity(accounts, &own_jids)
-            .map(|account| account.slug.clone());
-        let matched = matched.or_else(|| {
-            let mut enabled = accounts.iter().filter(|account| account.enabled);
-            match (self.accounts.len(), enabled.next(), enabled.next()) {
-                (1, Some(account), None) => Some(account.slug.clone()),
-                _ => None,
-            }
-        });
-        if let Some(slug) = matched.as_deref() {
-            self.account_mut().settings.ai_account_slug = Some(slug.to_owned());
-            self.account_mut().mark_settings_dirty();
-        }
-        matched
     }
 
     fn take_ai_request(&mut self) -> u64 {
@@ -16251,159 +15966,31 @@ impl App {
         receiver
     }
 
-    /// Reads the panel token from the keyring, once.
-    pub fn ensure_ai_token(&mut self) {
-        if self.ai_token_loaded || self.ai_token_loading {
+    /// Forgets the keyring entry an older build saved for the removed panel
+    /// connection, once per launch. Only the real app does this (never a
+    /// test or a demo, whose `pauses_media` is off), only while unlocked
+    /// (while locked it simply waits for a later frame), and off this
+    /// thread. A failure is logged as one fixed line with no error text and
+    /// retried at the next launch; it never blocks or toasts.
+    fn cleanup_removed_panel_token_once(&mut self) {
+        if self.panel_token_cleanup_done || !self.pauses_media || self.app_lock.is_locked() {
             return;
         }
-        self.ai_token_loading = true;
-        self.ai_token_rx = Some(crate::ui::ai::spawn_token_load(self.waker.clone()));
-    }
-
-    fn poll_ai_token(&mut self) {
-        let Some(receiver) = self.ai_token_rx.as_ref() else {
-            return;
-        };
-        let outcome = match receiver.try_recv() {
-            Ok(outcome) => outcome,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                crate::ui::ai::TokenOutcome::Failed(
-                    crate::i18n::gettext(
-                        self.locale,
-                        "Não foi possível concluir a tarefa do chaveiro.",
-                    )
-                    .into_owned(),
-                )
-            }
-        };
-        self.ai_token_rx = None;
-        self.ai_token_loading = false;
-        match outcome {
-            crate::ui::ai::TokenOutcome::Loaded(token) => {
-                let has_token = token.as_ref().is_some_and(|token| !token.is_empty());
-                self.ai_token = token;
-                self.ai_token_loaded = true;
-                if has_token
-                    && self.ai_panel_accounts.is_empty()
-                    && !self.ai_bootstrap_loaded
-                    && self.ai_bootstrap_request.is_none()
-                    && self.ai_bootstrap_error.is_none()
-                {
-                    self.request_ai_bootstrap();
-                } else if self.ai_popup_open
-                    && self.ai_models.is_empty()
-                    && !self.ai_models_loaded
-                    && self.ai_models_request.is_none()
-                    && self.ai_models_error.is_none()
-                    && self.ai_config().is_some()
-                {
-                    self.request_ai_models();
+        self.panel_token_cleanup_done = true;
+        let spawned = std::thread::Builder::new()
+            .name("ai-legacy-token-cleanup".into())
+            .spawn(|| {
+                if crate::ai::delete_panel_token().is_err() {
+                    log::warn!("ai: the removed panel token could not be deleted from the keyring");
                 }
-            }
-            crate::ui::ai::TokenOutcome::Saved(token) => {
-                self.ai_token = Some(token);
-                self.ai_token_loaded = true;
-                self.ai_token_draft.clear();
-                self.reset_ai_models();
-                self.reset_ai_panel();
-                self.ai_token_status = Some((
-                    true,
-                    crate::i18n::gettext(self.locale, "Token salvo.").into_owned(),
-                ));
-                // The panel now has what it needs: read its accounts so the
-                // slug for this number can be picked without the reader
-                // typing it.
-                self.request_ai_bootstrap();
-            }
-            crate::ui::ai::TokenOutcome::Removed => {
-                self.ai_token = None;
-                self.ai_token_loaded = true;
-                self.ai_token_draft.clear();
-                self.reset_ai_models();
-                self.reset_ai_panel();
-                self.ai_token_status = Some((
-                    true,
-                    crate::i18n::gettext(self.locale, "Token removido.").into_owned(),
-                ));
-            }
-            crate::ui::ai::TokenOutcome::Failed(error) => {
-                // Do not retry the keyring on every frame; the status offers
-                // an explicit retry, and a save or removal can try again.
-                self.ai_token_loaded = true;
-                self.ai_token_status = Some((false, error));
-            }
+            });
+        if spawned.is_err() {
+            self.panel_token_cleanup_done = false;
         }
-        if self.ai_token_remove_after {
-            self.ai_token_remove_after = false;
-            self.remove_ai_token();
-        }
-    }
-
-    /// Saves the token typed in Settings without keeping it in the clear. A
-    /// one-click bundle is accepted too, and sets the panel address it names.
-    pub fn save_ai_token(&mut self) {
-        if self.ai_token_loading {
-            return;
-        }
-        self.ai_token_remove_after = false;
-        let mut token = self.ai_token_draft.trim().to_owned();
-        let mut bundle = false;
-        if let Some((base_url, bundle_token)) = crate::ai::parse_mcp_bundle(&token) {
-            if self.settings.ai.base_url != base_url {
-                self.settings.ai.base_url = base_url;
-                self.mark_settings_dirty();
-            }
-            token = bundle_token;
-            bundle = true;
-        } else if token.starts_with("zapwell-mcp:") {
-            self.ai_token_status = Some((
-                false,
-                crate::i18n::gettext(self.locale, "O link de conexão não é válido.").into_owned(),
-            ));
-            return;
-        }
-        if token.is_empty() {
-            self.ai_token_status = Some((
-                false,
-                crate::i18n::gettext(self.locale, "Digite o token do painel primeiro.")
-                    .into_owned(),
-            ));
-            return;
-        }
-        if bundle {
-            self.reset_ai_models();
-            self.reset_ai_panel();
-        }
-        self.ai_token_loading = true;
-        self.ai_token_status = None;
-        self.ai_token_rx = Some(crate::ui::ai::spawn_token_save(token, self.waker.clone()));
-    }
-
-    /// Reads the keyring again after a failed read, on the reader's ask.
-    pub fn retry_ai_token(&mut self) {
-        if self.ai_token_loading {
-            return;
-        }
-        self.ai_token_loaded = false;
-        self.ai_token_status = None;
-        self.ensure_ai_token();
-    }
-
-    /// Forgets the panel token, in the keyring and here.
-    pub fn remove_ai_token(&mut self) {
-        if self.ai_token_loading {
-            self.ai_token_remove_after = true;
-            return;
-        }
-        self.ai_token_remove_after = false;
-        self.ai_token_loading = true;
-        self.ai_token_status = None;
-        self.ai_token_rx = Some(crate::ui::ai::spawn_token_remove(self.waker.clone()));
     }
 
     /// Forgets the models on screen and stops the request that would replace
-    /// them, e.g. after the panel address or the account changed.
+    /// them, e.g. after the provider or the account changed.
     pub fn reset_ai_models(&mut self) {
         if let Some(request_id) = self.ai_models_request.take() {
             self.backend.send(Command::AiCancel { request_id });
@@ -16413,24 +16000,15 @@ impl App {
         self.ai_models_error = None;
     }
 
-    /// Forgets the discovered accounts and the last test, stopping either
-    /// request still in flight.
-    pub fn reset_ai_panel(&mut self) {
-        if let Some(request_id) = self.ai_bootstrap_request.take() {
-            self.backend.send(Command::AiCancel { request_id });
-        }
+    /// Forgets the last model test, stopping it if it is still in flight.
+    pub fn reset_ai_test(&mut self) {
         if let Some(request_id) = self.ai_test_request.take() {
             self.backend.send(Command::AiCancel { request_id });
         }
-        self.ai_panel_accounts.clear();
-        self.ai_bootstrap_loaded = false;
-        self.ai_bootstrap_error = None;
         self.ai_test_status = None;
-        // The capabilities described the panel just forgotten.
-        self.ai_capabilities = Default::default();
     }
 
-    /// Asks the chosen backend for its providers and models.
+    /// Asks the provider for its models.
     pub fn request_ai_models(&mut self) {
         if self.app_lock.is_locked() || self.ai_models_request.is_some() {
             return;
@@ -16446,22 +16024,6 @@ impl App {
         self.backend.send(Command::AiModels { request_id, config });
     }
 
-    /// Reads the panel's accounts, defaults and capabilities. A token is
-    /// needed; without one this does nothing and the UI asks for it.
-    pub fn request_ai_bootstrap(&mut self) {
-        if self.app_lock.is_locked() || self.ai_bootstrap_request.is_some() {
-            return;
-        }
-        let Some(config) = self.ai_panel_config() else {
-            return;
-        };
-        let request_id = self.take_ai_request();
-        self.ai_bootstrap_request = Some(request_id);
-        self.ai_bootstrap_error = None;
-        self.backend
-            .send(Command::AiBootstrap { request_id, config });
-    }
-
     /// Pings the chosen model, keeping its real latency or error.
     pub fn request_ai_test(&mut self) {
         if self.app_lock.is_locked() || self.ai_test_request.is_some() {
@@ -16474,11 +16036,10 @@ impl App {
         let request_id = self.take_ai_request();
         self.ai_test_request = Some(request_id);
         self.ai_test_status = None;
-        let model = match &config {
-            crate::ai::AiBackendConfig::McpPanel(panel) => panel.model.clone(),
-            crate::ai::AiBackendConfig::Direct(direct) => direct.model.clone(),
-        }
-        .filter(|model| !model.trim().is_empty());
+        let model = config
+            .model
+            .clone()
+            .filter(|model| !model.trim().is_empty());
         self.backend.send(Command::AiTest {
             request_id,
             config,
@@ -16566,8 +16127,8 @@ impl App {
         });
     }
 
-    /// Stops waiting for the panel and aborts its request there. Its answer
-    /// is discarded by request id.
+    /// Stops waiting for the provider and aborts its request there. Its
+    /// answer is discarded by request id.
     pub fn cancel_ai(&mut self) {
         if let Some(pending) = self.ai_pending.take() {
             self.backend.send(Command::AiCancel {
@@ -16598,16 +16159,6 @@ impl App {
                 crate::i18n::gettext(
                     self.locale,
                     "Ative o assistente de IA em Configurações > IA para gerar a personalidade.",
-                )
-                .into_owned(),
-            );
-            return;
-        }
-        if self.ai_connection_mode() != crate::settings::AiConnectionMode::Direct {
-            self.ai_persona_error = Some(
-                crate::i18n::gettext(
-                    self.locale,
-                    "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > IA.",
                 )
                 .into_owned(),
             );
@@ -16651,16 +16202,6 @@ impl App {
             self.ai_persona_error = Some(self.ai_missing_config_message());
             return;
         };
-        if !matches!(&config, crate::ai::AiBackendConfig::Direct(_)) {
-            self.ai_persona_error = Some(
-                crate::i18n::gettext(
-                    self.locale,
-                    "Gerar a personalidade da conversa usa apenas a IA Direta em Configurações > IA.",
-                )
-                .into_owned(),
-            );
-            return;
-        }
         let request_id = self.take_ai_request();
         // A new generation replaces the previous preview once it answers, so
         // no stale text can be saved while the request is in flight.
@@ -16695,9 +16236,7 @@ impl App {
         if self.ai_persona_loading || self.ai_persona_request.is_some() {
             return;
         }
-        if !self.settings.ai.enabled
-            || self.ai_connection_mode() != crate::settings::AiConnectionMode::Direct
-        {
+        if !self.settings.ai.enabled {
             return;
         }
         let Some(draft) = self.ai_persona_draft.clone() else {
@@ -16742,59 +16281,6 @@ impl App {
         ));
     }
 
-    /// The panel connection that keeps this account's auto-reply rules, when
-    /// the account mirrors them there and the panel says it can.
-    fn auto_reply_sync_config(&self) -> Option<crate::ai::AiConfig> {
-        self.auto_reply_sync_config_for(self.account())
-    }
-
-    /// The same connection for one specific account, whose own panel slug is
-    /// the only one it may write to; the shared slug is borrowed only while
-    /// the window has a single account.
-    fn auto_reply_sync_config_for(&self, account: &Account) -> Option<crate::ai::AiConfig> {
-        // Only the panel mode hands the answer to the panel. In Direct mode
-        // this app answers, and a rule mirrored to the panel would let both
-        // of them answer the same message.
-        if self.settings.ai.connection_mode != crate::settings::AiConnectionMode::McpPanel {
-            return None;
-        }
-        if !self.settings.ai.enabled || !self.settings.ai.auto_reply_sync_mcp {
-            return None;
-        }
-        if self.ai_bootstrap_loaded && !self.ai_capabilities.chat_auto_reply {
-            return None;
-        }
-        let token = self.ai_token.clone()?;
-        if token.is_empty() {
-            return None;
-        }
-        let slug = |value: Option<&str>| {
-            value
-                .map(str::trim)
-                .filter(|slug| !slug.is_empty())
-                .map(str::to_owned)
-        };
-        let own = slug(account.settings.ai_account_slug.as_deref());
-        let shared = (self.accounts.len() == 1 && self.ai_panel_accounts.len() <= 1)
-            .then(|| slug(self.settings.ai.account_slug.as_deref()))
-            .flatten();
-        Some(crate::ai::AiConfig {
-            base_url: self.settings.ai.base_url.trim().to_owned(),
-            panel_token: token,
-            account_slug: own.or(shared)?,
-            model: self
-                .settings
-                .ai
-                .model
-                .clone()
-                .filter(|model| !model.trim().is_empty()),
-            context_limit: self.settings.ai.context_limit.clamp(5, 100),
-            context_chars: self.settings.ai.effective_context_chars() as u32,
-            rules: self.settings.ai.effective_rules(),
-            timeout_secs: self.settings.ai.timeout_secs,
-        })
-    }
-
     /// The rule the account holds for `chat`; a chat without one never answers.
     pub fn chat_auto_reply_rule(&self, chat: &str) -> crate::settings::ChatAutoReplyRule {
         self.account()
@@ -16804,8 +16290,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// Stores one chat's rule through the worker, which also mirrors it to the
-    /// panel when this account asks for that.
+    /// Stores one chat's rule locally through the worker.
     pub fn set_chat_auto_reply(
         &mut self,
         chat: ChatId,
@@ -16818,9 +16303,7 @@ impl App {
             allow_group,
             cooldown_secs,
         };
-        let sync = self.auto_reply_sync_config();
-        self.backend
-            .send(Command::SetChatAutoReply { chat, rule, sync });
+        self.backend.send(Command::SetChatAutoReply { chat, rule });
         // A command-line provider is refused every automatic answer (see
         // `evaluate_auto_reply`). Say so when the rule is turned on, not
         // only by the silence that follows.
@@ -16833,25 +16316,6 @@ impl App {
         }
     }
 
-    /// Mirrors every account's stored rules to the panel that account syncs
-    /// with, when it has one. Rules written before the panel connection
-    /// could carry them (no slug or token yet, direct mode, sync off) reach
-    /// it through this instead of never.
-    pub fn sync_all_chat_auto_reply_rules(&self) {
-        let syncs: Vec<_> = self
-            .accounts
-            .iter()
-            .map(|account| self.auto_reply_sync_config_for(account))
-            .collect();
-        for (account, sync) in self.accounts.iter().zip(syncs) {
-            if let Some(sync) = sync {
-                account
-                    .backend
-                    .send(Command::SyncAllChatAutoReplyRules { sync: Some(sync) });
-            }
-        }
-    }
-
     /// Pauses or resumes every automatic answer of every account, including
     /// the ones already being written.
     pub fn set_auto_reply_paused(&mut self, paused: bool) {
@@ -16860,17 +16324,10 @@ impl App {
         }
         self.settings.ai.auto_reply_paused = paused;
         self.mark_settings_dirty();
-        // Each account mirrors the pause to its own panel slug, never the one
-        // of whichever account happens to be on screen.
-        let syncs: Vec<_> = self
-            .accounts
-            .iter()
-            .map(|account| self.auto_reply_sync_config_for(account))
-            .collect();
-        for (account, sync) in self.accounts.iter().zip(syncs) {
+        for account in &self.accounts {
             account
                 .backend
-                .send(Command::SyncAutoReplyPaused { paused, sync });
+                .send(Command::SyncAutoReplyPaused { paused });
         }
         if paused {
             for account in &mut self.accounts {
@@ -16922,10 +16379,6 @@ impl App {
             can_send: known.can_send(),
             is_group: known.is_group(),
             max_per_hour: self.settings.ai.auto_reply_max_per_hour,
-            // The panel owns the answer only when this account's rules can
-            // actually reach it. Capability, mode and toggle alone once
-            // silenced this side for an account the panel never heard of.
-            mcp_handles_autosend: self.auto_reply_sync_config().is_some(),
         };
         let decision = self.account_mut().ai_auto_reply_guard.decide(&input, now);
         match decision {
@@ -16951,7 +16404,7 @@ impl App {
         }
     }
 
-    fn start_auto_reply(&mut self, chat: &str, config: crate::ai::AiBackendConfig, now: Instant) {
+    fn start_auto_reply(&mut self, chat: &str, config: crate::ai::DirectAiConfig, now: Instant) {
         self.account_mut()
             .ai_auto_reply_guard
             .mark_started(chat, now);
@@ -16977,7 +16430,7 @@ impl App {
         let draft = match result {
             Ok(draft) => draft,
             Err(error) => {
-                // Only the panel's status is logged: the error's own text
+                // Only the error's status is logged: the error's own text
                 // may name the request it refused. On screen the reader
                 // sees the reason, as a manual draft's error is shown.
                 log::warn!(
@@ -18558,7 +18011,6 @@ mod tests {
     ) -> (App, ChatId, tokio::sync::mpsc::UnboundedReceiver<Command>) {
         let (mut app, _) = App::headless(AppDirs::under(directory), Settings::default());
         app.settings.ai.enabled = true;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
         app.ai_direct_key = None;
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
@@ -18598,11 +18050,7 @@ mod tests {
             }) => {
                 assert_eq!(sent, *request_id);
                 assert_eq!(asked, chat);
-                assert!(matches!(
-                    config,
-                    crate::ai::AiBackendConfig::Direct(ref direct)
-                        if direct.provider == crate::settings::DirectProviderKind::Ollama
-                ));
+                assert_eq!(config.provider, crate::settings::DirectProviderKind::Ollama);
             }
             other => panic!("the persona request was not sent: {other:?}"),
         }
@@ -18638,7 +18086,7 @@ mod tests {
     }
 
     #[test]
-    fn a_persona_draft_is_refused_when_the_assistant_off_panel_or_unready() {
+    fn a_persona_draft_is_refused_when_the_assistant_off_or_unready() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _chat, mut commands) = direct_persona_app(directory.path(), "Ana");
 
@@ -18653,18 +18101,6 @@ mod tests {
         );
 
         app.settings.ai.enabled = true;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        app.ai_persona_error = None;
-        app.request_ai_persona();
-        assert!(app.ai_persona_request.is_none());
-        assert!(commands.try_recv().is_err());
-        assert!(
-            app.ai_persona_error
-                .as_deref()
-                .is_some_and(|error| error.contains("IA Direta"))
-        );
-
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
         app.ai_direct_key = None;
         app.ai_direct_key_loaded = false;
@@ -18756,7 +18192,7 @@ mod tests {
     }
 
     #[test]
-    fn a_persona_preview_is_dropped_on_lock_a_switch_or_a_mode_change() {
+    fn a_persona_preview_is_dropped_on_lock_or_a_switch() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, chat, _commands) = direct_persona_app(directory.path(), "Ana");
         app.ai_persona_draft = Some(persona_preview(&chat, "# Personalidade\nSou breve."));
@@ -18810,13 +18246,14 @@ mod tests {
             "an answer for the previous account is dropped"
         );
 
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
+        // A provider change cancels the request in flight.
         app.ai_persona_draft = Some(persona_preview(
             "15550002222@s.whatsapp.net",
             "# Personalidade",
         ));
-        app.set_ai_connection_mode(crate::settings::AiConnectionMode::McpPanel);
-        assert!(app.ai_persona_draft.is_none());
+        app.ai_persona_request = Some((7, app.account().id.clone()));
+        app.set_ai_direct_provider(crate::settings::DirectProviderKind::Ollama);
+        assert!(app.ai_persona_request.is_none());
     }
 
     #[test]
@@ -18923,29 +18360,6 @@ mod tests {
     }
 
     #[test]
-    fn ai_config_waits_for_a_token_and_an_account() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-        assert!(app.ai_config().is_none());
-
-        app.settings.ai.account_slug = Some("casa".into());
-        app.settings.ai.model = Some("modelo-a".into());
-        app.ai_token = Some(crate::ai::PanelToken::new("segredo"));
-        let config = app.ai_config().expect("token and account are set");
-        assert_eq!(config.base_url, crate::ai::DEFAULT_BASE_URL);
-        assert_eq!(config.account_slug, "casa");
-        assert_eq!(config.model.as_deref(), Some("modelo-a"));
-        assert_eq!(config.context_limit, 40);
-        assert_eq!(config.timeout_secs, 180);
-
-        app.settings.ai.account_slug = Some("  ".into());
-        assert!(app.ai_config().is_none());
-        app.settings.ai.account_slug = Some("casa".into());
-        app.ai_token = Some(crate::ai::PanelToken::new(""));
-        assert!(app.ai_config().is_none());
-    }
-
-    #[test]
     fn slash_completions_replace_only_the_typed_command() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
@@ -18984,7 +18398,6 @@ mod tests {
 
     fn direct_ai_ready(app: &mut App) {
         app.settings.ai.enabled = true;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
         app.ai_direct_key = None;
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
@@ -19027,14 +18440,9 @@ mod tests {
             &egui::Context::default(),
         );
         match commands.try_recv().unwrap() {
-            Command::SetChatAutoReply {
-                chat: sent,
-                rule,
-                sync,
-            } => {
+            Command::SetChatAutoReply { chat: sent, rule } => {
                 assert_eq!(sent, chat);
                 assert_eq!(rule.mode, crate::settings::ChatAutoReplyMode::Draft);
-                assert!(sync.is_none());
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -19349,7 +18757,7 @@ mod tests {
     }
 
     #[test]
-    fn the_app_lock_holds_an_automatic_answer_and_an_unmirrored_panel_sends() {
+    fn the_app_lock_holds_an_automatic_answer_and_an_unlocked_app_answers_locally() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let (backend, mut commands) = Backend::recording();
@@ -19369,15 +18777,9 @@ mod tests {
         assert!(commands.try_recv().is_err());
         assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
 
-        // The panel only owns the answer when it advertises the rules; a
-        // panel that does not leaves the answer to this app, once.
+        // Unlocked, the same rule is evaluated locally, once.
         app.app_lock.release();
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        app.settings.ai.account_slug = Some("pessoal".into());
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-        app.ai_bootstrap_loaded = true;
-        app.ai_capabilities.chat_auto_reply = false;
-        app.evaluate_auto_reply(&chat, "panel", crate::util::now(), true);
+        app.evaluate_auto_reply(&chat, "free", crate::util::now(), true);
         match commands.try_recv().unwrap() {
             Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
             other => panic!("unexpected command: {other:?}"),
@@ -19546,44 +18948,60 @@ mod tests {
         );
     }
 
+    /// Auto-reply always evaluates locally: storing a rule sends no sync
+    /// payload (the command has none) and an active rule with a non-CLI
+    /// direct config starts exactly one local answer, with no other
+    /// backend command behind it.
     #[test]
-    fn only_the_panel_mode_mirrors_auto_reply_rules_to_the_panel() {
+    fn auto_reply_evaluates_locally_with_no_sync_config() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
-        app.settings.ai.enabled = true;
-        app.settings.ai.auto_reply_sync_mcp = true;
-        app.settings.ai.account_slug = Some("pessoal".into());
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-        app.ai_capabilities.chat_auto_reply = true;
-        app.ai_bootstrap_loaded = true;
+        direct_ai_ready(&mut app);
         let chat = "ada@s.whatsapp.net".to_owned();
         app.chats.push(Chat::new(chat.clone(), "Ada".into()));
 
-        // Direct mode answers here, so a rule mirrored to the panel would let
-        // both of them answer the same message.
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
-        assert!(
-            app.auto_reply_sync_config_for(app.account()).is_none(),
-            "direct mode syncs nothing"
-        );
         app.set_chat_auto_reply(
             chat.clone(),
-            crate::settings::ChatAutoReplyMode::Draft,
+            crate::settings::ChatAutoReplyMode::AutoSend,
             false,
         );
         match commands.try_recv().unwrap() {
-            Command::SetChatAutoReply { sync, .. } => assert!(sync.is_none()),
+            Command::SetChatAutoReply { chat: sent, rule } => {
+                assert_eq!(sent, chat);
+                assert_eq!(rule.mode, crate::settings::ChatAutoReplyMode::AutoSend);
+            }
             other => panic!("unexpected command: {other:?}"),
         }
 
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        assert!(app.auto_reply_sync_config_for(app.account()).is_some());
+        app.account_mut().ai_auto_reply_rules.insert(
+            chat.clone(),
+            chat_rule(crate::settings::ChatAutoReplyMode::AutoSend),
+        );
+        app.evaluate_auto_reply(&chat, "live", crate::util::now(), true);
+        match commands.try_recv().unwrap() {
+            Command::AiAutoReplyRun {
+                chat: sent, config, ..
+            } => {
+                assert_eq!(sent, chat);
+                assert_eq!(
+                    config.provider,
+                    crate::settings::DirectProviderKind::Ollama,
+                    "the local answer uses the direct config"
+                );
+                assert!(!config.is_cli());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(
+            commands.try_recv().is_err(),
+            "exactly one local answer command, and no sync command behind it"
+        );
     }
 
     #[test]
-    fn a_paused_or_panel_answered_account_starts_no_automatic_answer() {
+    fn a_paused_account_starts_no_automatic_answer_until_it_resumes() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let (backend, mut commands) = Backend::recording();
@@ -19602,50 +19020,9 @@ mod tests {
         assert!(commands.try_recv().is_err());
         assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
 
-        // The panel answers for this account, so asking here would double it.
+        // Resuming lets the same local evaluation answer at once.
         app.settings.ai.auto_reply_paused = false;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        app.settings.ai.account_slug = Some("pessoal".into());
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-        app.ai_capabilities.chat_auto_reply = true;
-        app.evaluate_auto_reply(&chat, "panel", crate::util::now(), true);
-        assert!(commands.try_recv().is_err());
-        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
-    }
-
-    /// The panel owns an answer only through a sync connection that exists
-    /// for the account. Before the bootstrap lands the capability is
-    /// unknown, but a usable connection (token and slug) is enough; once
-    /// the panel says it cannot take rules there is no such connection, and
-    /// this app answers instead of staying quiet for nobody.
-    #[test]
-    fn the_panel_suppresses_a_local_answer_only_with_a_sync_config() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        direct_ai_ready(&mut app);
-        let chat = "ada@s.whatsapp.net".to_owned();
-        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
-        app.open_chat = Some(chat.clone());
-        app.account_mut().ai_auto_reply_rules.insert(
-            chat.clone(),
-            chat_rule(crate::settings::ChatAutoReplyMode::Draft),
-        );
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        app.settings.ai.account_slug = Some("pessoal".into());
-        app.settings.ai.auto_reply_sync_mcp = true;
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-
-        assert!(app.auto_reply_sync_config().is_some());
-        app.evaluate_auto_reply(&chat, "first", crate::util::now(), true);
-        assert!(commands.try_recv().is_err(), "the panel owns this answer");
-        assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
-
-        app.ai_bootstrap_loaded = true;
-        app.ai_capabilities.chat_auto_reply = false;
-        assert!(app.auto_reply_sync_config().is_none());
-        app.evaluate_auto_reply(&chat, "second", crate::util::now(), true);
+        app.evaluate_auto_reply(&chat, "free", crate::util::now(), true);
         match commands.try_recv().unwrap() {
             Command::AiAutoReplyRun { chat: sent, .. } => assert_eq!(sent, chat),
             other => panic!("unexpected command: {other:?}"),
@@ -19707,56 +19084,6 @@ mod tests {
         app.finish_auto_reply(&chat, false, Err(crate::ai::AiError::Connection), false);
         assert_eq!(app.account().ai_auto_reply_guard.in_flight_count(), 0);
         assert!(app.toasts.is_empty(), "a hidden account shows nothing");
-    }
-
-    /// A bootstrap that advertises the rules asks for every stored rule to
-    /// be mirrored, including rules written before the panel connection
-    /// could carry them. Without the capability, or in direct mode, nothing
-    /// is mirrored; switching back to the panel asks again.
-    #[test]
-    fn a_bootstrap_with_auto_reply_support_syncs_every_stored_rule() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-        let (backend, mut commands) = Backend::recording();
-        app.backend = backend;
-        app.settings.ai.enabled = true;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        app.settings.ai.account_slug = Some("pessoal".into());
-        app.settings.ai.auto_reply_sync_mcp = true;
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-
-        let synced_to_pessoal = |command: &Command| matches!(command, Command::SyncAllChatAutoReplyRules { sync: Some(config) } if config.account_slug == "pessoal");
-
-        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
-            capabilities: crate::ai::AiCapabilities {
-                chat_auto_reply: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-        assert!(
-            sent.iter().any(synced_to_pessoal),
-            "the bootstrap asks for the stored rules: {sent:?}"
-        );
-
-        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo::default());
-        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-        assert!(
-            !sent
-                .iter()
-                .any(|command| matches!(command, Command::SyncAllChatAutoReplyRules { .. })),
-            "a panel without the capability is sent nothing: {sent:?}"
-        );
-
-        app.set_ai_connection_mode(crate::settings::AiConnectionMode::Direct);
-        while commands.try_recv().is_ok() {}
-        app.set_ai_connection_mode(crate::settings::AiConnectionMode::McpPanel);
-        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-        assert!(
-            sent.iter().any(synced_to_pessoal),
-            "switching to the panel mirrors the stored rules: {sent:?}"
-        );
     }
 
     #[test]
@@ -19950,7 +19277,6 @@ mod tests {
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         app.settings.ai.enabled = true;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
         app.settings.ai.audio_transcription_mode =
             crate::settings::AudioTranscriptionMode::WhisperApi;
@@ -20103,7 +19429,7 @@ mod tests {
                 result: Ok(crate::ai::audio::AudioTranscriptResult {
                     state: crate::ai::audio::AiTranscriptState::Ready {
                         text: "da outra conta".into(),
-                        source: "mcp".into(),
+                        source: "whisper-api".into(),
                     },
                     cached: true,
                 }),
@@ -20120,7 +19446,7 @@ mod tests {
             app.accounts[1].ai_transcripts.get(&key),
             Some(&crate::ai::audio::AiTranscriptState::Ready {
                 text: "da outra conta".into(),
-                source: "mcp".into(),
+                source: "whisper-api".into(),
             })
         );
     }
@@ -20144,7 +19470,7 @@ mod tests {
                         "failed".into(),
                         crate::ai::audio::AiTranscriptState::Ready {
                             text: "cópia antiga".into(),
-                            source: "mcp".into(),
+                            source: "whisper-api".into(),
                         },
                     ),
                     (
@@ -20232,7 +19558,6 @@ mod tests {
         );
 
         // The direct mode's Disabled choice hides it too, and Auto shows it.
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
         app.settings.ai.audio_transcription_mode =
             crate::settings::AudioTranscriptionMode::Disabled;
@@ -20245,53 +19570,44 @@ mod tests {
 
     #[test]
     fn a_turned_off_audio_transcript_keeps_a_ready_text_and_asks_nothing() {
-        for mode in [
-            crate::settings::AiConnectionMode::McpPanel,
-            crate::settings::AiConnectionMode::Direct,
-        ] {
-            let directory = tempfile::tempdir().unwrap();
-            let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-            let (backend, mut commands) = Backend::recording();
-            app.backend = backend;
-            app.settings.ai.enabled = true;
-            app.settings.ai.connection_mode = mode;
-            app.settings.ai.include_audio_transcripts = false;
-            if mode == crate::settings::AiConnectionMode::Direct {
-                app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
-                app.settings.ai.audio_transcription_mode =
-                    crate::settings::AudioTranscriptionMode::Auto;
-            }
-            assert!(!app.ai_audio_enabled(), "{mode:?}");
-            let chat = "audio@s.whatsapp.net".to_owned();
-            let key = (chat.clone(), "voice".to_owned());
-            let ready = crate::ai::audio::AiTranscriptState::Ready {
-                text: "pronto".into(),
-                source: "whisper-api".into(),
-            };
-            app.account_mut()
-                .ai_transcripts
-                .insert(key.clone(), ready.clone());
-            app.apply(
-                Action::TranscribeAudio {
-                    chat,
-                    message: "voice".into(),
-                    force: true,
-                },
-                &egui::Context::default(),
-            );
-            assert_eq!(
-                app.account().ai_transcripts.get(&key),
-                Some(&ready),
-                "{mode:?}: with transcription off, a ready text stays"
-            );
-            assert!(
-                !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
-                    command,
-                    Command::Download { .. } | Command::AiTranscribeAudio { .. }
-                )),
-                "{mode:?}: with transcription off, nothing is asked for"
-            );
-        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.settings.ai.enabled = true;
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.settings.ai.audio_transcription_mode = crate::settings::AudioTranscriptionMode::Auto;
+        app.settings.ai.include_audio_transcripts = false;
+        assert!(!app.ai_audio_enabled());
+        let chat = "audio@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "voice".to_owned());
+        let ready = crate::ai::audio::AiTranscriptState::Ready {
+            text: "pronto".into(),
+            source: "whisper-api".into(),
+        };
+        app.account_mut()
+            .ai_transcripts
+            .insert(key.clone(), ready.clone());
+        app.apply(
+            Action::TranscribeAudio {
+                chat,
+                message: "voice".into(),
+                force: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.account().ai_transcripts.get(&key),
+            Some(&ready),
+            "with transcription off, a ready text stays"
+        );
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Download { .. } | Command::AiTranscribeAudio { .. }
+            )),
+            "with transcription off, nothing is asked for"
+        );
     }
 
     #[test]
@@ -20352,7 +19668,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         app.settings.ai.enabled = true;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::OpenAi;
         app.settings.ai.include_audio_transcripts = true;
         app.settings.ai.audio_transcription_mode =
@@ -20496,19 +19811,15 @@ mod tests {
     fn a_direct_config_carries_a_base_url_only_where_the_provider_takes_one() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
         app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
         app.settings.ai.direct_model = Some("qwen3".into());
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
         app.ai_direct_key_loaded = true;
         app.settings.ai.include_audio_transcripts = true;
-        let crate::ai::AiBackendConfig::Direct(config) = app
+        let config = app
             .ai_backend_config()
-            .expect("a local provider needs no key")
-        else {
-            panic!("the direct mode must build a direct config");
-        };
+            .expect("a local provider needs no key");
         assert_eq!(config.base_url.as_deref(), Some("http://127.0.0.1:11434"));
         assert_eq!(config.model.as_deref(), Some("qwen3"));
         assert!(config.api_key.is_none(), "a local provider takes no key");
@@ -20523,11 +19834,7 @@ mod tests {
         app.ai_direct_key = Some(crate::ai::PanelToken::new("segredo"));
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::OpenAi);
         app.ai_direct_key_loaded = true;
-        let crate::ai::AiBackendConfig::Direct(config) =
-            app.ai_backend_config().expect("the key is loaded")
-        else {
-            panic!("the direct mode must build a direct config");
-        };
+        let config = app.ai_backend_config().expect("the key is loaded");
         assert!(config.base_url.is_none(), "OpenAI does not take one");
         assert!(config.api_key.is_some());
         assert!(
@@ -20535,11 +19842,7 @@ mod tests {
             "the direct config carries the audio settings"
         );
         app.settings.ai.include_audio_transcripts = false;
-        let crate::ai::AiBackendConfig::Direct(config) =
-            app.ai_backend_config().expect("the key is loaded")
-        else {
-            panic!("the direct mode must build a direct config");
-        };
+        let config = app.ai_backend_config().expect("the key is loaded");
         assert!(
             config.audio.is_none(),
             "turning audio transcripts off takes them out of the direct config"
@@ -20547,11 +19850,10 @@ mod tests {
     }
 
     #[test]
-    fn a_config_carries_the_effective_rules_and_clamped_budget_in_both_modes() {
+    fn a_config_carries_the_effective_rules_and_the_clamped_budget() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         app.settings.ai.enabled = true;
-        app.settings.ai.account_slug = Some("casa".into());
         app.settings.ai.rules = vec![
             crate::settings::AiRule {
                 text: "Use estou, não tô.".into(),
@@ -20568,40 +19870,23 @@ mod tests {
         ];
         app.settings.ai.context_chars = 100_000;
 
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
-        let crate::ai::AiBackendConfig::Direct(config) = app
+        let config = app
             .ai_backend_config()
-            .expect("a local provider needs no key")
-        else {
-            panic!("the direct mode must build a direct config");
-        };
+            .expect("a local provider needs no key");
         assert_eq!(config.rules, ["Use estou, não tô.", "sem gírias"]);
         assert_eq!(
             config.context_chars,
             crate::settings::AI_CONTEXT_CHARS_MAX,
             "a stored budget over the maximum travels clamped"
         );
-
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::McpPanel;
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-        app.ai_token_loaded = true;
-        let crate::ai::AiBackendConfig::McpPanel(config) = app
-            .ai_backend_config()
-            .expect("the panel token and account are known")
-        else {
-            panic!("the panel mode must build a panel config");
-        };
-        assert_eq!(config.rules, ["Use estou, não tô.", "sem gírias"]);
-        assert_eq!(config.context_chars, crate::settings::AI_CONTEXT_CHARS_MAX);
     }
 
     #[test]
-    fn rules_survive_a_mode_switch_and_disabled_rules_never_travel() {
+    fn rules_survive_a_provider_switch_and_disabled_rules_never_travel() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         app.settings.ai.enabled = true;
-        app.settings.ai.account_slug = Some("casa".into());
         app.settings.ai.rules = vec![
             crate::settings::AiRule {
                 text: "Use estou, não tô.".into(),
@@ -20612,71 +19897,23 @@ mod tests {
                 enabled: false,
             },
         ];
-        app.set_ai_connection_mode(crate::settings::AiConnectionMode::Direct);
+        app.set_ai_direct_provider(crate::settings::DirectProviderKind::Ollama);
         assert_eq!(app.settings.ai.rules.len(), 2);
-        app.set_ai_connection_mode(crate::settings::AiConnectionMode::McpPanel);
+        app.set_ai_direct_provider(crate::settings::DirectProviderKind::LmStudio);
         assert_eq!(
             app.settings.ai.rules.len(),
             2,
-            "switching modes must not lose the reader's rules"
+            "switching providers must not lose the reader's rules"
         );
-        app.ai_token = Some(crate::ai::PanelToken::new("token"));
-        app.ai_token_loaded = true;
-        let crate::ai::AiBackendConfig::McpPanel(config) = app
+        let config = app
             .ai_backend_config()
-            .expect("the panel token and account are known")
-        else {
-            panic!("the panel mode must build a panel config");
-        };
+            .expect("a local provider needs no key");
         assert_eq!(config.rules, ["Use estou, não tô."]);
         assert!(
             !config.rules.iter().any(|rule| rule.contains("desligada")),
             "a disabled rule never travels: {:?}",
             config.rules
         );
-    }
-
-    #[test]
-    fn bootstrap_fills_untouched_defaults_and_keeps_chosen_ones() {
-        let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
-        app.settings.ai.context_limit = 40;
-        app.settings.ai.timeout_secs = 180;
-        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
-            default_context_limit: Some(60),
-            default_timeout_secs: Some(240),
-            capabilities: crate::ai::AiCapabilities {
-                audio_transcription: true,
-                web_search: true,
-                ai_test: true,
-                chat_auto_reply: true,
-            },
-            ..Default::default()
-        });
-        assert_eq!(app.settings.ai.context_limit, 60);
-        assert_eq!(app.settings.ai.timeout_secs, 240);
-        assert!(app.ai_capabilities.ai_test);
-
-        app.settings.ai.context_limit = 50;
-        app.settings.ai.timeout_secs = 30;
-        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
-            default_context_limit: Some(80),
-            default_timeout_secs: Some(300),
-            ..Default::default()
-        });
-        assert_eq!(app.settings.ai.context_limit, 50, "a chosen limit stays");
-        assert_eq!(app.settings.ai.timeout_secs, 30, "a chosen timeout stays");
-
-        // A default outside the allowed ranges is not adopted either.
-        app.settings.ai.context_limit = 40;
-        app.settings.ai.timeout_secs = 180;
-        app.apply_ai_bootstrap(crate::ai::AiBootstrapInfo {
-            default_context_limit: Some(101),
-            default_timeout_secs: Some(601),
-            ..Default::default()
-        });
-        assert_eq!(app.settings.ai.context_limit, 40);
-        assert_eq!(app.settings.ai.timeout_secs, 180);
     }
 
     #[test]
@@ -20804,16 +20041,13 @@ mod tests {
     }
 
     #[test]
-    fn the_ai_test_pings_the_direct_model_and_not_the_panel_one() {
+    fn the_ai_test_pings_the_chosen_model() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let (backend, mut commands) = crate::backend::Backend::recording();
         app.backend = backend;
-        app.settings.ai.connection_mode = crate::settings::AiConnectionMode::Direct;
         app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
         app.settings.ai.direct_model = Some("qwen3:8b".into());
-        // A panel model left from the other mode must not be pinged here.
-        app.settings.ai.model = Some("opencode/painel".into());
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
         app.ai_direct_key_loaded = true;
 
@@ -20827,64 +20061,43 @@ mod tests {
             }) => {
                 assert_eq!(sent, request_id);
                 assert_eq!(model.as_deref(), Some("qwen3:8b"));
-                assert!(matches!(
-                    config,
-                    crate::ai::AiBackendConfig::Direct(ref direct)
-                        if direct.model.as_deref() == Some("qwen3:8b")
-                ));
+                assert_eq!(config.model.as_deref(), Some("qwen3:8b"));
             }
-            other => panic!("the direct mode must ask its own model: {other:?}"),
+            other => panic!("the test must ask the chosen model: {other:?}"),
         }
 
-        // Without a chosen direct model the test asks for the provider's
-        // default instead of borrowing the panel's model.
+        // Without a chosen model the test asks for the provider's default.
         app.ai_test_request = None;
         app.settings.ai.direct_model = None;
         app.request_ai_test();
         match commands.try_recv() {
             Ok(Command::AiTest { config, model, .. }) => {
                 assert_eq!(model, None);
-                assert!(matches!(config, crate::ai::AiBackendConfig::Direct(_)));
+                assert_eq!(config.provider, crate::settings::DirectProviderKind::Ollama);
             }
-            other => panic!("the direct mode must still test directly: {other:?}"),
+            other => panic!("the test must still ask the provider: {other:?}"),
         }
     }
 
     #[test]
-    fn changing_the_ai_mode_or_provider_forgets_the_previous_answers() {
+    fn changing_the_ai_provider_forgets_the_previous_answers() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let (backend, mut commands) = crate::backend::Backend::recording();
         app.backend = backend;
-        // A local provider never touches the keyring, so the mode switch
-        // stays off the operating system's secrets store.
+        // A local provider never touches the keyring, so the switch stays
+        // off the operating system's secrets store.
         app.set_ai_direct_provider(crate::settings::DirectProviderKind::Ollama);
         app.ai_models = vec![crate::ai::ProviderModels {
-            id: "painel".into(),
+            id: "ollama".into(),
             models: vec!["modelo".into()],
         }];
         app.ai_models_loaded = true;
         app.ai_test_request = Some(41);
         app.ai_test_status = Some((true, "ok".into()));
-        app.ai_detect_request = Some(42);
-        app.ai_detected_providers = vec![crate::ai::DetectedProvider {
-            kind: crate::settings::DirectProviderKind::Ollama,
-            available: true,
-            detail: String::new(),
-            base_url: None,
-            binary_path: None,
-            models: Vec::new(),
-        }];
-        app.ai_detect_loaded = true;
         app.ai_direct_key = Some(crate::ai::PanelToken::new("chave"));
         app.ai_direct_key_provider = Some(crate::settings::DirectProviderKind::Ollama);
         app.ai_direct_key_loaded = true;
-        app.ai_capabilities = crate::ai::AiCapabilities {
-            audio_transcription: true,
-            web_search: true,
-            ai_test: true,
-            chat_auto_reply: true,
-        };
         app.ai_reply_preview = Some(crate::ai::ReplyDraft {
             draft: "rascunho".into(),
             analysis: String::new(),
@@ -20898,49 +20111,11 @@ mod tests {
         app.ai_replace_confirm = true;
         app.ai_assist_apply = Some((crate::ai::AssistMode::Revise, "texto".into()));
 
-        app.set_ai_connection_mode(crate::settings::AiConnectionMode::Direct);
-        assert!(app.ai_models.is_empty());
-        assert!(!app.ai_models_loaded);
-        assert_eq!(app.ai_test_request, None);
-        assert_eq!(app.ai_test_status, None);
-        assert!(app.ai_detected_providers.is_empty());
-        assert!(!app.ai_detect_loaded);
-        assert!(app.ai_error.is_none());
-        assert!(app.settings_dirty);
-        assert_eq!(
-            app.ai_capabilities,
-            Default::default(),
-            "the previous panel's capabilities are forgotten"
-        );
-        assert!(
-            app.ai_reply_preview.is_none()
-                && app.ai_reply_chat.is_none()
-                && !app.ai_replace_confirm,
-            "a draft from the previous backend is not applied"
-        );
-        assert!(app.ai_assist_apply.is_none());
-        let cancelled: Vec<u64> = std::iter::from_fn(|| commands.try_recv().ok())
-            .filter_map(|command| match command {
-                Command::AiCancel { request_id } => Some(request_id),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            cancelled.contains(&41) && cancelled.contains(&42),
-            "both requests in flight are cancelled: {cancelled:?}"
-        );
-
-        // Another provider does not inherit the last one's address, model or
-        // cached key, nor an answer waiting to be applied.
+        // Another provider does not inherit the last one's models, test,
+        // address, model or cached key, nor an answer waiting to be applied.
         app.settings.ai.direct_base_url = Some("http://127.0.0.1:11434".into());
         app.settings.ai.direct_model = Some("qwen3".into());
         app.ai_direct_key = Some(crate::ai::PanelToken::new("chave"));
-        app.ai_capabilities = crate::ai::AiCapabilities {
-            audio_transcription: true,
-            web_search: true,
-            ai_test: true,
-            chat_auto_reply: true,
-        };
         app.ai_reply_preview = Some(crate::ai::ReplyDraft {
             draft: "rascunho".into(),
             analysis: String::new(),
@@ -20952,10 +20127,23 @@ mod tests {
         });
         app.ai_assist_apply = Some((crate::ai::AssistMode::Complete, "mais".into()));
         app.set_ai_direct_provider(crate::settings::DirectProviderKind::LmStudio);
-        assert_eq!(
-            app.ai_capabilities,
-            Default::default(),
-            "the previous provider's capabilities are forgotten"
+        assert!(
+            app.ai_models.is_empty(),
+            "the previous provider's models are forgotten"
+        );
+        assert!(!app.ai_models_loaded);
+        assert_eq!(app.ai_test_request, None);
+        assert_eq!(app.ai_test_status, None);
+        assert!(app.settings_dirty);
+        let cancelled: Vec<u64> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::AiCancel { request_id } => Some(request_id),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            cancelled.contains(&41),
+            "the test in flight is cancelled: {cancelled:?}"
         );
         assert!(app.ai_reply_preview.is_none());
         assert!(app.ai_assist_apply.is_none());
@@ -21050,13 +20238,8 @@ mod tests {
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let (backend, mut commands) = crate::backend::Backend::recording();
         app.backend = backend;
-        app.ai_capabilities = crate::ai::AiCapabilities {
-            audio_transcription: true,
-            web_search: true,
-            ai_test: true,
-            chat_auto_reply: true,
-        };
-        app.ai_bootstrap_request = Some(51);
+        app.ai_test_request = Some(51);
+        app.ai_test_status = Some((true, "ok".into()));
         app.ai_models_request = Some(52);
         app.ai_detect_request = Some(53);
         app.ai_reply_preview = Some(crate::ai::ReplyDraft {
@@ -21074,10 +20257,10 @@ mod tests {
 
         app.add_account();
         assert_eq!(app.account().id.as_str(), "2");
-        assert_eq!(app.ai_bootstrap_request, None);
+        assert_eq!(app.ai_test_request, None);
+        assert_eq!(app.ai_test_status, None);
         assert_eq!(app.ai_models_request, None);
         assert_eq!(app.ai_detect_request, None);
-        assert_eq!(app.ai_capabilities, Default::default());
         assert!(app.ai_reply_preview.is_none());
         assert!(app.ai_reply_chat.is_none());
         assert!(!app.ai_replace_confirm);
@@ -21095,18 +20278,13 @@ mod tests {
 
         // Removing the account that is on screen returns to the first one with
         // the same clean slate.
-        app.ai_capabilities = crate::ai::AiCapabilities {
-            audio_transcription: true,
-            web_search: true,
-            ai_test: true,
-            chat_auto_reply: true,
-        };
-        app.ai_bootstrap_request = Some(54);
+        app.ai_test_request = Some(54);
+        app.ai_test_status = Some((true, "ok".into()));
         app.ai_assist_apply = Some((crate::ai::AssistMode::Complete, "mais".into()));
         app.finish_removed(1);
         assert_eq!(app.account().id.as_str(), "1");
-        assert_eq!(app.ai_bootstrap_request, None);
-        assert_eq!(app.ai_capabilities, Default::default());
+        assert_eq!(app.ai_test_request, None);
+        assert_eq!(app.ai_test_status, None);
         assert!(app.ai_assist_apply.is_none());
     }
 
@@ -24496,13 +23674,8 @@ mod tests {
         let (mut app, _commands) = two_accounts(directory.path());
         let chat = "15550007777@s.whatsapp.net";
         let account = app.account().id.clone();
-        app.ai_capabilities = crate::ai::AiCapabilities {
-            audio_transcription: true,
-            web_search: true,
-            ai_test: true,
-            chat_auto_reply: true,
-        };
-        app.ai_bootstrap_request = Some(71);
+        app.ai_test_request = Some(71);
+        app.ai_test_status = Some((true, "ok".into()));
         app.ai_models_request = Some(72);
         app.ai_reply_preview = Some(crate::ai::ReplyDraft {
             draft: "rascunho".into(),
@@ -24543,8 +23716,8 @@ mod tests {
 
         app.handle_link(LinkStatus::LoggedOut, true);
 
-        assert_eq!(app.ai_capabilities, Default::default());
-        assert_eq!(app.ai_bootstrap_request, None);
+        assert_eq!(app.ai_test_request, None);
+        assert_eq!(app.ai_test_status, None);
         assert_eq!(app.ai_models_request, None);
         assert!(app.ai_reply_preview.is_none());
         assert!(app.ai_reply_chat.is_none());

@@ -405,18 +405,7 @@ pub enum NotificationSound {
     Custom(std::path::PathBuf),
 }
 
-/// How the personal AI assist reaches a model.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AiConnectionMode {
-    /// Talk to the provider directly from this computer.
-    Direct,
-    /// Ask the local persona panel (MCP) to talk to the provider.
-    #[default]
-    McpPanel,
-}
-
-/// A provider the direct mode can talk to without the persona panel.
+/// A provider the assistant can talk to from this computer.
 ///
 /// The serde names are the settings file's (`open_code_cli`), while
 /// [`Self::id`] is the shorter name the keyring entry and the interface use.
@@ -619,7 +608,7 @@ impl ChatAutoReplyMode {
     /// Every mode, in the order Settings offers them.
     pub const ALL: [Self; 3] = [Self::Off, Self::Draft, Self::AutoSend];
 
-    /// The stable name the panel and the archive store.
+    /// The stable name the archive store.
     pub const fn id(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -662,7 +651,7 @@ impl ChatAutoReplyMode {
     }
 }
 
-/// What the assistant may do in one chat, as the panel and the archive keep it.
+/// What the assistant may do in one chat, as the archive keeps it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatAutoReplyRule {
@@ -680,7 +669,7 @@ impl ChatAutoReplyRule {
         self.mode.is_active()
     }
 
-    /// The wait this rule really enforces, kept inside the panel's own bounds.
+    /// The wait this rule really enforces, kept inside the bounds Settings offers.
     pub fn effective_cooldown_secs(self) -> u32 {
         self.cooldown_secs
             .unwrap_or(CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS)
@@ -732,17 +721,14 @@ impl fmt::Debug for AiRule {
     }
 }
 
-/// The personal AI assist's connection to the local persona panel. The panel
-/// token is not here: it lives in the OS keyring ([`crate::ai`]).
+/// The personal AI assist's settings. API keys are not here: they live in
+/// the OS keyring ([`crate::ai`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiSettings {
     /// Whether the assist's buttons and settings are offered.
     pub enabled: bool,
-    /// Whether the assist asks the panel or the provider itself.
-    #[serde(default)]
-    pub connection_mode: AiConnectionMode,
-    /// The provider the direct mode talks to.
+    /// The provider the assistant talks to.
     #[serde(default)]
     pub direct_provider: DirectProviderKind,
     /// The address the direct provider is reached at; `None` uses the
@@ -759,21 +745,15 @@ pub struct AiSettings {
     /// The permanent rules every request follows, in the reader's order.
     #[serde(default)]
     pub rules: Vec<AiRule>,
-    /// The loopback address the panel listens on.
-    pub base_url: String,
-    /// The panel account whose conversations and models are used.
-    pub account_slug: Option<String>,
-    /// The model the panel should use; `None` leaves the panel's choice.
-    pub model: Option<String>,
     /// How many messages of the conversation a reply draft may read.
     pub context_limit: u16,
     /// How many characters of that conversation one request may read. Media
     /// placeholders and transcripts count; older messages are left out whole.
     pub context_chars: u32,
-    /// How long one panel request may take.
+    /// How long one request may take.
     pub timeout_secs: u16,
     /// Whether a reply draft may read the text of the conversation's voice
-    /// messages, transcribed in the direct mode or read from the panel.
+    /// messages, transcribed here.
     pub include_audio_transcripts: bool,
     /// How the direct mode turns a voice message into text.
     #[serde(default)]
@@ -798,23 +778,17 @@ pub struct AiSettings {
     pub auto_reply_cooldown_secs: u32,
     /// The most automatic answers one chat may send in an hour.
     pub auto_reply_max_per_hour: u32,
-    /// Keep the panel's per-chat auto-reply rules in step with this account.
-    pub auto_reply_sync_mcp: bool,
 }
 
 impl Default for AiSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            connection_mode: AiConnectionMode::McpPanel,
             direct_provider: DirectProviderKind::OpenCodeCli,
             direct_base_url: None,
             direct_model: None,
             persona_path: None,
             rules: Vec::new(),
-            base_url: crate::ai::DEFAULT_BASE_URL.to_owned(),
-            account_slug: None,
-            model: None,
             context_limit: 40,
             context_chars: AI_CONTEXT_CHARS_DEFAULT,
             timeout_secs: 180,
@@ -827,7 +801,6 @@ impl Default for AiSettings {
             auto_reply_paused: false,
             auto_reply_cooldown_secs: CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS,
             auto_reply_max_per_hour: 12,
-            auto_reply_sync_mcp: true,
         }
     }
 }
@@ -953,7 +926,7 @@ pub struct Settings {
     /// Proxy for WhatsApp, media, and updates, such as
     /// `socks5h://127.0.0.1:9050`. Empty follows `ALL_PROXY` / `HTTPS_PROXY`.
     pub proxy: String,
-    /// The personal AI assist through the local persona panel.
+    /// The personal AI assist and the provider it talks to.
     #[serde(default)]
     pub ai: AiSettings,
     /// Ask GitHub once a day whether a newer release exists. On by default:
@@ -1074,7 +1047,10 @@ impl Default for Settings {
 /// 2. Update checks and automatic downloads were off in this fork while its
 ///    releases were unsigned; releases are signed now, so both turn on. The
 ///    old `false` was the default, not a choice, so it is replaced once.
-pub const SETTINGS_VERSION: u32 = 2;
+/// 3. The panel connection's fields left the AI settings. Files that still
+///    carry them load with those keys ignored and are rewritten scrubbed
+///    once; no panel value is carried into a direct choice.
+pub const SETTINGS_VERSION: u32 = 3;
 
 /// Optional build-time GIPHY key from `ZAPWELL_GIPHY_KEY`.
 /// The previous name remains accepted for existing build setups.
@@ -1225,6 +1201,11 @@ impl Settings {
             self.check_for_updates = true;
             self.download_updates_automatically = true;
         }
+        // Version 3 needs no step of its own: the fields the removed panel
+        // connection wrote are gone, so the load above already ignored
+        // those keys (whatever type they held) and the rewrite this version
+        // triggers stores the file without them. In particular the panel
+        // model is not carried into `direct_model`.
         crate::ai::rules::sanitize(&mut self.ai.rules);
         self.version = self.version.max(SETTINGS_VERSION);
     }
@@ -1315,10 +1296,6 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
-    /// The panel account this WhatsApp account talks to, when it has its own
-    /// instead of the shared one in Settings.
-    #[serde(default)]
-    pub ai_account_slug: Option<String>,
     /// The persona document this account reads instead of the shared one.
     #[serde(default)]
     pub ai_persona_path: Option<String>,
@@ -1338,7 +1315,6 @@ impl Default for AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
-            ai_account_slug: None,
             ai_persona_path: None,
         }
     }
@@ -1358,7 +1334,6 @@ impl AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
-            ai_account_slug: None,
             ai_persona_path: None,
         }
     }
@@ -1643,9 +1618,6 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"zoom":1.25}"#).unwrap();
         assert_eq!(settings.ai, AiSettings::default());
         assert!(!settings.ai.enabled);
-        assert_eq!(settings.ai.base_url, "http://127.0.0.1:8787");
-        assert_eq!(settings.ai.account_slug, None);
-        assert_eq!(settings.ai.model, None);
         assert_eq!(settings.ai.context_limit, 40);
         assert_eq!(settings.ai.context_chars, AI_CONTEXT_CHARS_DEFAULT);
         assert_eq!(settings.ai.timeout_secs, 180);
@@ -1653,11 +1625,8 @@ mod tests {
 
         // A block written by an older or partial version keeps its values and
         // takes the defaults for the rest.
-        let partial: Settings =
-            serde_json::from_str(r#"{"ai":{"enabled":true,"account_slug":"casa"}}"#).unwrap();
+        let partial: Settings = serde_json::from_str(r#"{"ai":{"enabled":true}}"#).unwrap();
         assert!(partial.ai.enabled);
-        assert_eq!(partial.ai.account_slug.as_deref(), Some("casa"));
-        assert_eq!(partial.ai.base_url, "http://127.0.0.1:8787");
         assert_eq!(partial.ai.context_limit, 40);
         assert_eq!(partial.ai.context_chars, AI_CONTEXT_CHARS_DEFAULT);
         assert!(partial.ai.rules.is_empty());
@@ -1805,7 +1774,6 @@ mod tests {
             CHAT_AUTO_REPLY_DEFAULT_COOLDOWN_SECS
         );
         assert_eq!(defaults.auto_reply_max_per_hour, 12);
-        assert!(defaults.auto_reply_sync_mcp);
 
         // An `ai` block written before these fields existed keeps its own
         // values and takes the defaults for the rest.
@@ -2263,40 +2231,75 @@ mod tests {
         assert_eq!(roster, AccountRoster::default());
     }
 
+    /// A settings file written with the removed panel fields (the 0.25.0
+    /// shape) still loads through `Settings::load`: the unknown keys are
+    /// ignored whatever value they held, every kept choice survives, and
+    /// the rewrite on load stores the file scrubbed of the panel keys and
+    /// values. This fixture is the one place the old field names remain,
+    /// as data, to prove the upgrade.
     #[test]
-    fn an_ai_account_slug_is_optional_and_survives_a_save() {
-        let settings: AccountSettings = serde_json::from_str(r#"{"notifications":true}"#).unwrap();
-        assert_eq!(settings.ai_account_slug, None);
-        let saved = AccountSettings {
-            ai_account_slug: Some("casa".into()),
-            ..AccountSettings::default()
-        };
-        let again: AccountSettings =
-            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
-        assert_eq!(again, saved);
-    }
-
-    /// A file written before the direct mode existed keeps the panel mode and
-    /// leaves every direct choice at its default.
-    #[test]
-    fn an_older_ai_block_stays_on_the_panel_without_direct_choices() {
-        let settings: Settings = serde_json::from_str(
-            r#"{"ai":{"enabled":true,"base_url":"http://127.0.0.1:8787","account_slug":"casa"}}"#,
+    fn a_settings_file_with_the_removed_ai_fields_loads_as_direct_and_resaves_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"version":2,"theme":"system","zoom":1.25,"ai":{"enabled":true,"connection_mode":"mcp_panel","base_url":"http://127.0.0.1:8787","account_slug":"casa","model":"modelo-do-painel","auto_reply_sync_mcp":true,"direct_provider":"ollama","direct_model":"qwen3"}}"#,
         )
         .unwrap();
+        let settings = Settings::load(&path);
         assert!(settings.ai.enabled);
-        assert_eq!(settings.ai.account_slug.as_deref(), Some("casa"));
-        assert_eq!(settings.ai.connection_mode, AiConnectionMode::McpPanel);
-        assert_eq!(settings.ai.direct_provider, DirectProviderKind::OpenCodeCli);
-        assert_eq!(settings.ai.direct_base_url, None);
-        assert_eq!(settings.ai.direct_model, None);
-        assert_eq!(settings.ai.persona_path, None);
-        // The defaults match a file that has no AI block at all.
-        let bare: Settings = serde_json::from_str(r#"{"zoom":1.0}"#).unwrap();
-        assert_eq!(bare.ai, AiSettings::default());
+        assert_eq!(settings.ai.direct_provider, DirectProviderKind::Ollama);
+        assert_eq!(settings.ai.direct_model.as_deref(), Some("qwen3"));
+        assert_eq!(settings.ai.context_limit, 40);
+        assert_eq!(settings.zoom, 1.25);
+        assert_eq!(settings.version, SETTINGS_VERSION);
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let ai = stored["ai"].as_object().expect("the ai object");
+        // Bare keys, so `direct_base_url` (a kept choice) is not the removed
+        // panel `base_url`.
+        for removed in [
+            "connection_mode",
+            "base_url",
+            "account_slug",
+            "model",
+            "auto_reply_sync_mcp",
+        ] {
+            assert!(
+                !ai.contains_key(removed),
+                "the rewritten file drops {removed}: {stored}"
+            );
+        }
+        for removed_value in ["mcp_panel", "127.0.0.1:8787", "casa", "modelo-do-painel"] {
+            assert!(
+                !raw.contains(removed_value),
+                "the rewritten file drops the value {removed_value}: {raw}"
+            );
+        }
+
+        // Unknown keys are skipped whatever type they hold, so a value of
+        // the wrong shape cannot make the whole file unreadable.
+        let odd: Settings = serde_json::from_str(
+            r#"{"ai":{"enabled":true,"connection_mode":123,"account_slug":["x"],"base_url":false,"model":{"nome":"x"},"auto_reply_sync_mcp":"yes","direct_provider":"ollama"}}"#,
+        )
+        .unwrap();
+        assert!(odd.ai.enabled);
+        assert_eq!(odd.ai.direct_provider, DirectProviderKind::Ollama);
+
+        // The account file's own removed slug is ignored the same way, and
+        // a round trip through it writes no slug back.
+        let account: AccountSettings =
+            serde_json::from_str(r#"{"notifications":true,"ai_account_slug":"casa"}"#).unwrap();
+        assert!(account.notifications);
+        let again: AccountSettings =
+            serde_json::from_str(&serde_json::to_string(&account).unwrap()).unwrap();
+        assert_eq!(again, account);
+        let stored_account = serde_json::to_value(&account).unwrap();
+        assert!(stored_account.get("ai_account_slug").is_none());
     }
 
-    /// The mode and the provider are saved by name and come back unchanged.
+    /// The provider and its choices are saved by name and come back unchanged.
     #[test]
     fn the_direct_mode_and_its_choices_round_trip_through_the_settings_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -2304,7 +2307,6 @@ mod tests {
         let settings = Settings {
             ai: AiSettings {
                 enabled: true,
-                connection_mode: AiConnectionMode::Direct,
                 direct_provider: DirectProviderKind::Ollama,
                 direct_base_url: Some("http://127.0.0.1:11434".into()),
                 direct_model: Some("qwen3".into()),
@@ -2316,7 +2318,6 @@ mod tests {
         settings.save(&path).unwrap();
         let stored: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(stored["ai"]["connection_mode"], "direct");
         assert_eq!(stored["ai"]["direct_provider"], "ollama");
         assert_eq!(Settings::load(&path), settings);
     }

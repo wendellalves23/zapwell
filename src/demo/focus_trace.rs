@@ -1342,8 +1342,8 @@ fn the_ai_popup_stays_open_when_a_model_is_chosen() {
     let mut app = app();
     super::apply_flags(&mut app, Some("ai"));
     let mut trace = Trace::new(app);
-    let combo =
-        crate::ui::focus::named_button(&trace.ctx, "ai-popup-model").expect("the model control");
+    let combo = crate::ui::focus::named_button(&trace.ctx, "ai-popup-direct-model")
+        .expect("the model control");
     let combo_rect = trace
         .ctx
         .read_response(combo)

@@ -3,9 +3,7 @@
 //! Every read refuses a name or an address that points at this computer or its
 //! network, follows redirects only to public addresses, asks for no
 //! compression, caps what one page may bring, and accepts only a short list of
-//! content types. The panel's guarded reader answers the same questions when
-//! the assistant runs through the panel; this module is the direct mode's own
-//! path.
+//! content types. This module is the assistant's own guarded path.
 //!
 //! The search engine is read from its HTML pages, because the crate carries no
 //! search key and no JSON endpoint is used. A page's text is reduced to plain
@@ -33,7 +31,7 @@ pub const MAX_MAX_CHARS: usize = 12_000;
 
 /// The reader names itself; no page learns which chat asked for it.
 const USER_AGENT: &str = concat!("ZapWell/", env!("CARGO_PKG_VERSION"));
-/// The search engine the direct mode asks, as the panel names it.
+/// The search engine asked, by the name its pages answer with.
 const SEARCH_PROVIDER: &str = "duckduckgo";
 /// The search pages read, in the order they are tried.
 const SEARCH_ENDPOINTS: [&str; 2] = [
@@ -72,7 +70,7 @@ pub struct WebSearchResult {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WebSearchResponse {
     pub query: String,
-    /// The search engine that answered, as the panel names it.
+    /// The search engine that answered.
     pub provider: String,
     pub results: Vec<WebSearchResult>,
 }

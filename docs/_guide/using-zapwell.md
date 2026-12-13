@@ -739,34 +739,33 @@ made again once.
 
 ## AI assistant
 
-The assistant is off by default; turn it on in **Settings > Assistant**. With
-**Painel MCP (token)**, **Sugerir resposta** and a summary of the whole
-conversation (`/resumo` without text) send the chat id, and the panel reads
-that conversation to write the answer.
+The assistant is off by default; turn it on in **Settings > Assistant**, and
+choose a direct provider there: a command-line tool or a local server on this
+computer, or an API. ZapWell talks to that provider itself. **Sugerir resposta**
+and a summary of the whole conversation (`/resumo` without text) read the
+conversation here, on this computer, and send its recent messages to the
+provider you chose.
 
 **Revisar texto**, **Completar**, `/corrigir`, `/tom` and `/traduzir` send only
 the text they work on, not the chat id. `/pesquisa` and `/link` send the search
-query or the page they read, and do not ask the panel for the conversation.
+query or the page they read, and do not read the conversation.
 
 **Regras da IA** in **Settings > Assistant** holds up to 20 rules of 500
 characters each. Add a rule, edit it in place, switch it off to keep it without
 using it, or remove it. Rules apply to every account and go with every request
-to the provider or panel. In **IA Direta**, ZapWell always puts them after its
-own protections and the task and before the persona. A panel receives them as
-a separate `rules` array and applies them if it supports that field; an older
-panel ignores it. The rules are stored in plain text in `settings.json`. Use
-generic examples: do not paste real messages, names, phone numbers or keys.
+to the provider. ZapWell always puts them after its own protections and the
+task and before the persona. The rules are stored in plain text in
+`settings.json`. Use generic examples: do not paste real messages, names,
+phone numbers or keys.
 The list warns when a rule looks like it holds a phone number or a key.
 
-**Limite de texto da conversa** in **IA Direta** sets how much conversation
-text one request may read: from 500 to 40,000 characters, 8,000 by default.
+**Limite de texto da conversa** sets how much conversation text one request
+may read: from 500 to 40,000 characters, 8,000 by default.
 The newest messages are kept whole, and the newest one alone may be cut at the
 limit, with an ellipsis. Audio transcripts count against the limit. The limit
 is applied before a new transcription, so a message left out is not
 transcribed for that request. `/resumo 20` still reads 20 messages, and the
-text limit caps the total. In panel mode, the panel reads the conversation by
-its own message count; the app also sends `context_chars` as an optional field
-when the request names a conversation, for a panel that supports it.
+text limit caps the total.
 
 `/resumo` summarizes the open conversation, a direct chat or a group.
 `/resumo 20` reads the last 20 messages instead of the configured number.
@@ -778,16 +777,16 @@ AI.
 
 ### Writing a persona from a chat
 
-With **IA Direta**, **Gerar da conversa**, in the **Personalidade (.md)**
-block under **Settings > Assistant**, asks the provider to write a persona
+**Gerar da conversa**, in the **Personalidade (.md)** block under
+**Settings > Assistant**, asks the provider to write a persona
 from the open one-to-one chat. It reads only your own text messages from the
 last 90 days, within the message and character limits above. Groups, other
 people's messages, media captions, quotes, mentions, forwards, and messages
 carrying a phone-like number or a link with credentials are left out. The
 answer appears as an editable preview. Nothing is saved until you click
 **Salvar como .md** and choose a file; the saved document then becomes the
-persona for the chosen scope. A locked chat, the assistant turned off, panel
-mode, or a provider that is not ready leaves the button unavailable.
+persona for the chosen scope. A locked chat, the assistant turned off, or a
+provider that is not ready leaves the button unavailable.
 
 ### Command-line providers
 
@@ -797,7 +796,7 @@ the tool may keep its own session history. ZapWell runs it with its
 request cannot read files, run commands or browse. A command-line provider
 cannot answer automatically: ZapWell neither writes a draft in the background
 nor sends one. Use **Sugerir resposta** in the chat. For automatic replies,
-choose a panel or an API provider.
+choose an API provider or a local server instead.
 
 ## Calls
 

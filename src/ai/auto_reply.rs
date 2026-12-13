@@ -71,13 +71,11 @@ pub struct AutoReplyInput<'a> {
     pub is_group: bool,
     /// The most answers this chat may produce in an hour; zero produces none.
     pub max_per_hour: u32,
-    /// Whether the panel itself already answers this account's chats, so
-    /// answering here would double every message.
-    pub mcp_handles_autosend: bool,
 }
 
 impl AutoReplyInput<'_> {
-    /// The wait this message's chat enforces, kept inside the panel's bounds.
+    /// The wait this message's chat enforces, kept inside the bounds
+    /// Settings offers.
     fn cooldown(&self) -> Duration {
         let secs = self
             .rule
@@ -115,7 +113,7 @@ pub enum SkipReason {
     CannotSend,
     /// A group has no opt-in.
     GroupNotAllowed,
-    /// This message was already answered or reserved by the panel.
+    /// This message was already decided on.
     Duplicate,
     /// The chat answered too recently.
     Cooldown,
@@ -125,8 +123,6 @@ pub enum SkipReason {
     ChatBusy,
     /// The account already has as many answers in flight as it allows.
     AccountBusy,
-    /// The panel answers this account's chats itself.
-    McpHandlesAutosend,
 }
 
 /// What to do with one arriving message.
@@ -229,14 +225,6 @@ impl AutoReplyGuard {
         if self.in_flight >= MAX_IN_FLIGHT_PER_ACCOUNT {
             return AutoReplyDecision::Skip(SkipReason::AccountBusy);
         }
-        // The panel already owns this account's automatic answers. The
-        // message is still remembered, so turning the panel off later cannot
-        // make this side answer it a second time.
-        if input.mcp_handles_autosend {
-            self.remember_decided(key, now);
-            return AutoReplyDecision::Skip(SkipReason::McpHandlesAutosend);
-        }
-
         self.remember_decided(key, now);
         match input.rule.mode {
             ChatAutoReplyMode::Draft => AutoReplyDecision::Draft,
@@ -350,7 +338,6 @@ mod tests {
             can_send: true,
             is_group: false,
             max_per_hour: 12,
-            mcp_handles_autosend: false,
         }
     }
 
@@ -521,7 +508,7 @@ mod tests {
             AutoReplyDecision::Send
         );
 
-        // A rule asking for no wait still keeps the panel's shortest one.
+        // A rule asking for no wait still keeps the shortest one Settings offers.
         let mut clamped = AutoReplyGuard::new();
         let mut short = first(ChatAutoReplyMode::AutoSend);
         short.rule.cooldown_secs = Some(0);
@@ -768,21 +755,15 @@ mod tests {
         );
     }
 
+    /// With no other answerer configured, an active rule is evaluated
+    /// locally: the guard answers and still remembers the message, so a
+    /// replay cannot answer it twice.
     #[test]
-    fn a_panel_that_answers_itself_blocks_a_double_send() {
+    fn an_active_rule_answers_locally_and_remembers_the_message() {
         let now = Instant::now();
         let mut guard = AutoReplyGuard::new();
-        let mut handled = first(ChatAutoReplyMode::AutoSend);
-        handled.mcp_handles_autosend = true;
-        assert_eq!(
-            guard.decide(&handled, now),
-            AutoReplyDecision::Skip(SkipReason::McpHandlesAutosend)
-        );
-        assert_eq!(guard.in_flight_count(), 0);
-
-        // The panel owned this message: when the panel stops, this side still
-        // does not answer it a second time.
-        handled.mcp_handles_autosend = false;
+        let handled = first(ChatAutoReplyMode::AutoSend);
+        assert_eq!(guard.decide(&handled, now), AutoReplyDecision::Send);
         assert_eq!(
             guard.decide(&handled, now),
             AutoReplyDecision::Skip(SkipReason::Duplicate)
@@ -790,7 +771,10 @@ mod tests {
 
         let mut next = first(ChatAutoReplyMode::AutoSend);
         next.message_id = "m2";
-        assert_eq!(guard.decide(&next, now), AutoReplyDecision::Send);
+        assert_eq!(
+            guard.decide(&next, now + Duration::from_secs(15)),
+            AutoReplyDecision::Send
+        );
     }
 
     #[test]

@@ -3,19 +3,17 @@
 //! Everything here is manual. A draft is never sent: the reader copies it,
 //! edits it, or discards it.
 
-use std::sync::mpsc::{self, Receiver};
-
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::app::{AiPersonaScope, App};
 use crate::i18n::Locale;
 use crate::model::{AccountId, Action, Chat, ChatId};
-use crate::settings::{AiConnectionMode, AudioTranscriptionMode, DirectProviderKind};
+use crate::settings::{AudioTranscriptionMode, DirectProviderKind};
 use crate::theme::{self, Icon, Palette};
 
 use super::widgets;
 
-/// Which panel request the composer is waiting for.
+/// Which assistant request the composer is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiRequestKind {
     /// A revision or completion of the composer text.
@@ -32,72 +30,8 @@ pub struct AiPending {
     pub chat: ChatId,
     pub account: AccountId,
     /// The composer text the answer was based on, so an edit made while the
-    /// panel answered is never overwritten.
+    /// provider answered is never overwritten.
     pub text: String,
-}
-
-/// What a keyring job found or saved.
-pub enum TokenOutcome {
-    Loaded(Option<crate::ai::PanelToken>),
-    Saved(crate::ai::PanelToken),
-    Removed,
-    Failed(String),
-}
-
-/// Reads the panel token without blocking the window.
-pub fn spawn_token_load(waker: crate::backend::Waker) -> Receiver<TokenOutcome> {
-    spawn_keyring(
-        move || match crate::ai::read_panel_token() {
-            Ok(token) => TokenOutcome::Loaded(token),
-            Err(error) => TokenOutcome::Failed(format!("{error}")),
-        },
-        waker,
-    )
-}
-
-/// Saves the panel token without blocking the window.
-pub fn spawn_token_save(token: String, waker: crate::backend::Waker) -> Receiver<TokenOutcome> {
-    spawn_keyring(
-        move || match crate::ai::write_panel_token(&token) {
-            Ok(()) => TokenOutcome::Saved(crate::ai::PanelToken::new(token)),
-            Err(error) => TokenOutcome::Failed(format!("{error}")),
-        },
-        waker,
-    )
-}
-
-/// Forgets the panel token without blocking the window.
-pub fn spawn_token_remove(waker: crate::backend::Waker) -> Receiver<TokenOutcome> {
-    spawn_keyring(
-        move || match crate::ai::delete_panel_token() {
-            Ok(()) => TokenOutcome::Removed,
-            Err(error) => TokenOutcome::Failed(format!("{error}")),
-        },
-        waker,
-    )
-}
-
-fn spawn_keyring(
-    job: impl FnOnce() -> TokenOutcome + Send + 'static,
-    waker: crate::backend::Waker,
-) -> Receiver<TokenOutcome> {
-    let (sender, receiver) = mpsc::channel();
-    let fallback = sender.clone();
-    let failed_waker = waker.clone();
-    let spawned = std::thread::Builder::new()
-        .name("ai-keyring".into())
-        .spawn(move || {
-            let outcome = job();
-            let _ = sender.send(outcome);
-            waker.wake();
-        });
-    if spawned.is_err() {
-        let _ = fallback.send(TokenOutcome::Failed(
-            "Não foi possível iniciar a tarefa do chaveiro.".into(),
-        ));
-        failed_waker.wake();
-    }
-    receiver
 }
 
 /// The sparkles button's popup, above the composer.
@@ -119,39 +53,15 @@ pub fn composer_button(app: &mut App, chat: &Chat, button: &egui::Response) {
                 app.actions.push(Action::SetComposerTools(false));
             }
             app.ai_error = None;
-            match app.ai_connection_mode() {
-                AiConnectionMode::McpPanel => {
-                    app.ensure_ai_token();
-                    let can_bootstrap = app.ai_token.is_some()
-                        && app.ai_panel_accounts.is_empty()
-                        && !app.ai_bootstrap_loaded
-                        && app.ai_bootstrap_request.is_none()
-                        && app.ai_bootstrap_error.is_none();
-                    if can_bootstrap {
-                        app.request_ai_bootstrap();
-                    } else {
-                        let can_load = app.ai_config().is_some()
-                            && app.ai_models.is_empty()
-                            && !app.ai_models_loaded
-                            && app.ai_models_request.is_none()
-                            && app.ai_models_error.is_none();
-                        if can_load {
-                            app.request_ai_models();
-                        }
-                    }
-                }
-                AiConnectionMode::Direct => {
-                    app.ensure_ai_direct_key();
-                    app.ensure_ai_persona();
-                    let can_load = app.ai_ready()
-                        && app.ai_models.is_empty()
-                        && !app.ai_models_loaded
-                        && app.ai_models_request.is_none()
-                        && app.ai_models_error.is_none();
-                    if can_load {
-                        app.request_ai_models();
-                    }
-                }
+            app.ensure_ai_direct_key();
+            app.ensure_ai_persona();
+            let can_load = app.ai_ready()
+                && app.ai_models.is_empty()
+                && !app.ai_models_loaded
+                && app.ai_models_request.is_none()
+                && app.ai_models_error.is_none();
+            if can_load {
+                app.request_ai_models();
             }
         }
     }
@@ -226,7 +136,6 @@ fn popup_frame(palette: &Palette) -> Frame {
 fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
     let palette = app.palette;
     let locale = app.locale;
-    let direct = app.ai_connection_mode() == AiConnectionMode::Direct;
     let mut close = false;
     // The popup's own bound, so no row can widen it from one frame to the
     // next: `Area` keeps the largest size it has seen.
@@ -291,11 +200,7 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
             0.0
         };
         let combo_width = (ui.available_width() - reserved).min(width).max(0.0);
-        if direct {
-            direct_model_picker(ui, app, combo_width, "ai-popup-direct-model");
-        } else {
-            model_combo(ui, app, combo_width, "ai-popup-model");
-        }
+        direct_model_picker(ui, app, combo_width, "ai-popup-direct-model");
         if app.ai_models_request.is_some() {
             busy_spinner(
                 ui,
@@ -320,19 +225,6 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
     if let Some(error) = app.ai_models_error.as_deref() {
         status_line(ui, error, palette.danger);
     }
-    if !direct {
-        // The warning box below names the bootstrap error too when it is the
-        // reason the panel is not ready; show it once.
-        let bootstrap_error_below = !app.ai_token_loading
-            && app.ai_config().is_none()
-            && app.ai_token.is_some()
-            && app.ai_panel_accounts.is_empty()
-            && app.ai_token_status.as_ref().is_none_or(|(ok, _)| *ok);
-        if !bootstrap_error_below && let Some(error) = app.ai_bootstrap_error.as_deref() {
-            status_line(ui, error, palette.danger);
-        }
-    }
-
     ui.add_space(6.0);
     ui.separator();
     ui.add_space(4.0);
@@ -414,11 +306,7 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
             });
     }
 
-    let key_loading = if direct {
-        app.ai_direct_key_loading
-    } else {
-        app.ai_token_loading
-    };
+    let key_loading = app.ai_direct_key_loading;
     if key_loading {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -430,47 +318,11 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
             );
         });
     } else if !ready {
-        let keyring_failed = if direct {
-            app.ai_direct_key_status.as_ref().is_some_and(|(ok, _)| !ok)
-        } else {
-            app.ai_token_status.as_ref().is_some_and(|(ok, _)| !ok)
-        };
-        let missing = if direct {
-            if let Some((false, error)) = &app.ai_direct_key_status {
-                error.clone()
-            } else {
-                direct_missing_message(app)
-            }
-        } else if let Some((false, error)) = &app.ai_token_status {
+        let keyring_failed = app.ai_direct_key_status.as_ref().is_some_and(|(ok, _)| !ok);
+        let missing = if let Some((false, error)) = &app.ai_direct_key_status {
             error.clone()
-        } else if app.ai_token_loaded && app.ai_token.is_none() {
-            crate::i18n::gettext(locale, "Salve o token do painel para usar o assistente.")
-                .into_owned()
-        } else if app.ai_token.is_some() && app.ai_panel_accounts.is_empty() {
-            if let Some(error) = &app.ai_bootstrap_error {
-                error.clone()
-            } else if app.ai_bootstrap_loaded {
-                crate::i18n::gettext(
-                    locale,
-                    "O painel não tem contas vinculadas. Confira o WhatsApp no painel.",
-                )
-                .into_owned()
-            } else {
-                crate::i18n::gettext(
-                    locale,
-                    "Procurando as contas do painel. Use Sincronizar painel nas configurações.",
-                )
-                .into_owned()
-            }
-        } else if app.ai_account_slug().is_none() {
-            crate::i18n::gettext(locale, "Escolha a conta do painel em Configurações > IA.")
-                .into_owned()
         } else {
-            crate::i18n::gettext(
-                locale,
-                "Complete a conexão com o painel em Configurações > IA.",
-            )
-            .into_owned()
+            direct_missing_message(app)
         };
         ui.add_space(4.0);
         Frame::new()
@@ -493,26 +345,7 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
                         )
                         .clicked()
                     {
-                        if direct {
-                            app.retry_ai_direct_key();
-                        } else {
-                            app.retry_ai_token();
-                        }
-                    }
-                    if !direct
-                        && app.ai_token.is_some()
-                        && app.ai_panel_accounts.is_empty()
-                        && app.ai_bootstrap_request.is_none()
-                        && theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Refresh),
-                            crate::i18n::gettext(locale, "Sincronizar painel").as_ref(),
-                            false,
-                        )
-                        .clicked()
-                    {
-                        app.request_ai_bootstrap();
+                        app.retry_ai_direct_key();
                     }
                     if theme::soft_button(
                         ui,
@@ -575,27 +408,21 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
             theme::regular(11.5),
             palette.secondary,
         );
-        if !direct && let Some(slug) = app.ai_account_slug() {
-            ui.add_space(2.0);
-            theme::text(ui, slug, theme::regular(10.5), palette.dim);
-        }
     });
-    if direct {
-        let provider = app.settings.ai.direct_provider;
-        let base_url = app.settings.ai.direct_base_url.as_deref();
-        let privacy = effective_privacy(provider, base_url);
-        let color = privacy_color(privacy, &palette);
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            theme::icon(ui, privacy_icon(privacy), 11.0, color);
-            theme::text(
-                ui,
-                provider_label(locale, provider, base_url),
-                theme::regular(10.5),
-                color,
-            );
-        });
-    }
+    let provider = app.settings.ai.direct_provider;
+    let base_url = app.settings.ai.direct_base_url.as_deref();
+    let privacy = effective_privacy(provider, base_url);
+    let color = privacy_color(privacy, &palette);
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        theme::icon(ui, privacy_icon(privacy), 11.0, color);
+        theme::text(
+            ui,
+            provider_label(locale, provider, base_url),
+            theme::regular(10.5),
+            color,
+        );
+    });
 
     close
 }
@@ -733,23 +560,14 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
         app.settings.ai.enabled = enabled;
         app.mark_settings_dirty();
         if enabled {
-            app.ai_token_remove_after = false;
-            match app.ai_connection_mode() {
-                AiConnectionMode::McpPanel => {
-                    app.ensure_ai_token();
-                    app.request_ai_bootstrap();
-                }
-                AiConnectionMode::Direct => {
-                    app.ensure_ai_direct_key();
-                    app.reload_ai_persona();
-                }
-            }
+            app.ensure_ai_direct_key();
+            app.reload_ai_persona();
         } else {
             app.ai_popup_open = false;
             app.cancel_ai();
             app.dismiss_ai_reply();
             app.dismiss_ai_persona();
-            app.reset_ai_panel();
+            app.reset_ai_test();
             app.reset_ai_models();
         }
     }
@@ -757,146 +575,53 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, app: &mut App) {
         disabled_key_row(ui, app, &palette, locale);
         return;
     }
-    connection_mode_row(ui, app, &palette, locale);
     rules_block(ui, app);
     include_audio_transcripts_row(ui, app, &palette, locale);
     web_and_auto_reply_block(ui, app);
-    match app.ai_connection_mode() {
-        AiConnectionMode::McpPanel => mcp_section(ui, app),
-        AiConnectionMode::Direct => direct_section(ui, app),
-    }
+    direct_section(ui, app);
 }
 
 /// The credential already stored while the assistant is off: drawing this
 /// row never reads the keyring, only the explicit button removes it.
 fn disabled_key_row(ui: &mut egui::Ui, app: &mut App, palette: &Palette, locale: Locale) {
-    if app.ai_connection_mode() == AiConnectionMode::Direct {
-        widgets::setting_row(
-            ui,
-            palette,
-            crate::i18n::gettext(locale, "Chave API").as_ref(),
-            crate::i18n::gettext(
-                locale,
-                "O assistente está desligado. A chave salva no chaveiro pode ser removida.",
-            )
-            .as_ref(),
-            |ui| {
-                control_column(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if app.ai_direct_key_loading {
-                            busy_spinner(
-                                ui,
-                                palette,
-                                crate::i18n::gettext(locale, "Lendo o chaveiro…").as_ref(),
-                                true,
-                            );
-                        } else if theme::soft_button(
-                            ui,
-                            palette,
-                            None,
-                            crate::i18n::gettext(locale, "Remover chave").as_ref(),
-                            false,
-                        )
-                        .clicked()
-                        {
-                            app.remove_ai_direct_key();
-                        }
-                    });
-                    if let Some((ok, message)) = app.ai_direct_key_status.clone() {
-                        status_line(
-                            ui,
-                            &message,
-                            if ok { palette.accent } else { palette.danger },
-                        );
-                    }
-                });
-            },
-        );
-    } else {
-        widgets::setting_row(
-            ui,
-            palette,
-            crate::i18n::gettext(locale, "Token do painel").as_ref(),
-            crate::i18n::gettext(
-                locale,
-                "O assistente está desligado. O token salvo pode ser removido.",
-            )
-            .as_ref(),
-            |ui| {
-                control_column(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if app.ai_token_loading {
-                            busy_spinner(
-                                ui,
-                                palette,
-                                crate::i18n::gettext(locale, "Lendo o chaveiro…").as_ref(),
-                                true,
-                            );
-                        } else if theme::soft_button(
-                            ui,
-                            palette,
-                            None,
-                            crate::i18n::gettext(locale, "Remover token").as_ref(),
-                            false,
-                        )
-                        .clicked()
-                        {
-                            app.remove_ai_token();
-                        }
-                    });
-                    if let Some((ok, message)) = app.ai_token_status.clone() {
-                        status_line(
-                            ui,
-                            &message,
-                            if ok { palette.accent } else { palette.danger },
-                        );
-                    }
-                });
-            },
-        );
-    }
-}
-
-/// The segmented choice between the direct providers and the MCP panel.
-fn connection_mode_row(ui: &mut egui::Ui, app: &mut App, palette: &Palette, locale: Locale) {
     widgets::setting_row(
         ui,
         palette,
-        crate::i18n::gettext(locale, "Modo do assistente").as_ref(),
+        crate::i18n::gettext(locale, "Chave API").as_ref(),
         crate::i18n::gettext(
             locale,
-            "IA Direta fala com um provedor deste computador ou com uma API externa. O Painel MCP usa o painel local do OpenCode com um token.",
+            "O assistente está desligado. A chave salva no chaveiro pode ser removida.",
         )
         .as_ref(),
         |ui| {
             control_column(ui, |ui| {
-                let mode = app.ai_connection_mode();
-                ui.horizontal_wrapped(|ui| {
-                    if theme::soft_button(
+                ui.horizontal(|ui| {
+                    if app.ai_direct_key_loading {
+                        busy_spinner(
+                            ui,
+                            palette,
+                            crate::i18n::gettext(locale, "Lendo o chaveiro…").as_ref(),
+                            true,
+                        );
+                    } else if theme::soft_button(
                         ui,
                         palette,
                         None,
-                        crate::i18n::gettext(locale, "IA Direta").as_ref(),
-                        mode == AiConnectionMode::Direct,
+                        crate::i18n::gettext(locale, "Remover chave").as_ref(),
+                        false,
                     )
                     .clicked()
-                        && mode != AiConnectionMode::Direct
                     {
-                        app.set_ai_connection_mode(AiConnectionMode::Direct);
-                    }
-                    if theme::soft_button(
-                        ui,
-                        palette,
-                        None,
-                        crate::i18n::gettext(locale, "Painel MCP (token)").as_ref(),
-                        mode == AiConnectionMode::McpPanel,
-                    )
-                    .clicked()
-                        && mode != AiConnectionMode::McpPanel
-                    {
-                        app.set_ai_connection_mode(AiConnectionMode::McpPanel);
+                        app.remove_ai_direct_key();
                     }
                 });
+                if let Some((ok, message)) = app.ai_direct_key_status.clone() {
+                    status_line(
+                        ui,
+                        &message,
+                        if ok { palette.accent } else { palette.danger },
+                    );
+                }
             });
         },
     );
@@ -934,7 +659,7 @@ fn rules_block(ui: &mut egui::Ui, app: &mut App) {
         ui,
         crate::i18n::gettext(
             locale,
-            "Elas ficam em texto simples no settings.json, valem para todas as contas e são enviadas ao provedor ou painel em todo pedido. Não coloque mensagens reais, nomes, números nem chaves.",
+            "Elas ficam em texto simples no settings.json, valem para todas as contas e são enviadas ao provedor em todo pedido. Não coloque mensagens reais, nomes, números nem chaves.",
         )
         .into_owned(),
         theme::regular(12.0),
@@ -1124,8 +849,8 @@ fn add_rule(app: &mut App) {
     }
 }
 
-/// Whether a reply draft may read the conversation's voice messages, in
-/// either connection mode. Turning it on asks for the cached transcripts of
+/// Whether a reply draft may read the conversation's voice messages.
+/// Turning it on asks for the cached transcripts of
 /// the open chat at once, so the bubbles show them without reopening it.
 fn include_audio_transcripts_row(
     ui: &mut egui::Ui,
@@ -1289,40 +1014,6 @@ fn web_and_auto_reply_block(ui: &mut egui::Ui, app: &mut App) {
     ) {
         app.settings.ai.auto_reply_max_per_hour = per_hour;
         app.mark_settings_dirty();
-    }
-
-    if app.ai_connection_mode() == AiConnectionMode::McpPanel {
-        let label = crate::i18n::gettext(locale, "Sincronizar regras com o painel").into_owned();
-        let description = crate::i18n::gettext(
-            locale,
-            "Espelha as regras de auto-resposta de cada chat no painel MCP. Desligado, elas valem só neste computador.",
-        )
-        .into_owned();
-        if let Some(sync) = fluid_toggle_row(
-            ui,
-            &palette,
-            &label,
-            &description,
-            app.settings.ai.auto_reply_sync_mcp,
-        ) {
-            app.settings.ai.auto_reply_sync_mcp = sync;
-            app.mark_settings_dirty();
-            if sync {
-                // Rules stored while the sync was off reach the panel now.
-                app.sync_all_chat_auto_reply_rules();
-            }
-        }
-        if app.ai_bootstrap_loaded && !app.ai_capabilities.chat_auto_reply {
-            status_line(
-                ui,
-                crate::i18n::gettext(
-                    locale,
-                    "O painel conectado não informa suporte a regras de auto-resposta.",
-                )
-                .as_ref(),
-                palette.secondary,
-            );
-        }
     }
 }
 
@@ -1544,7 +1235,6 @@ fn direct_section(ui: &mut egui::Ui, app: &mut App) {
                         egui::Id::unique("ai-direct-base-url"),
                         &saved,
                         provider.default_base_url(),
-                        UrlFieldMode::Provider,
                         locale,
                         &palette,
                     ) {
@@ -2090,7 +1780,6 @@ fn whisper_endpoint_rows(ui: &mut egui::Ui, app: &mut App, palette: &Palette, lo
                     egui::Id::unique("ai-audio-whisper-base-url"),
                     &saved,
                     "https://api.openai.com/v1",
-                    UrlFieldMode::Provider,
                     locale,
                     palette,
                 ) {
@@ -2431,12 +2120,8 @@ fn persona_block(ui: &mut egui::Ui, app: &mut App) {
             chat.name
         }),
     };
-    let can_generate = app.settings.ai.enabled
-        && app.ai_connection_mode() == AiConnectionMode::Direct
-        && app.ai_ready()
-        && !busy
-        && !request_pending
-        && source.is_ok();
+    let can_generate =
+        app.settings.ai.enabled && app.ai_ready() && !busy && !request_pending && source.is_ok();
     ui.horizontal_wrapped(|ui| {
         let label = crate::i18n::gettext(locale, "Gerar da conversa");
         let response =
@@ -2704,454 +2389,6 @@ fn persona_block(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(10.0);
 }
 
-/// The MCP panel's settings: its token, account, models, and connection.
-fn mcp_section(ui: &mut egui::Ui, app: &mut App) {
-    let palette = app.palette;
-    let locale = app.locale;
-    app.ensure_ai_token();
-    // Opening the settings with a token is enough to discover the accounts.
-    if app.ai_token.is_some()
-        && app.ai_panel_accounts.is_empty()
-        && !app.ai_bootstrap_loaded
-        && app.ai_bootstrap_request.is_none()
-        && app.ai_bootstrap_error.is_none()
-    {
-        app.request_ai_bootstrap();
-    }
-
-    capability_badges(ui, app, &palette, locale);
-
-    widgets::setting_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Endereço do painel").as_ref(),
-        crate::i18n::gettext(
-            locale,
-            "O painel local do OpenCode. Só endereços HTTP deste computador são aceitos.",
-        )
-        .as_ref(),
-        |ui| {
-            control_column(ui, |ui| {
-                let saved = app.settings.ai.base_url.clone();
-                if let UrlCommit::Panel(value) = url_field(
-                    ui,
-                    egui::Id::unique("ai-panel-base-url"),
-                    &saved,
-                    crate::ai::DEFAULT_BASE_URL,
-                    UrlFieldMode::Panel,
-                    locale,
-                    &palette,
-                ) {
-                    app.settings.ai.base_url = value;
-                    app.mark_settings_dirty();
-                    app.reset_ai_models();
-                    app.reset_ai_panel();
-                }
-            });
-        },
-    );
-
-    widgets::setting_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Token do painel").as_ref(),
-        crate::i18n::gettext(
-            locale,
-            "Guardado no chaveiro do sistema e nunca mostrado de volta. Aceita o token ou o link zapwell-mcp:// de conexão.",
-        )
-        .as_ref(),
-        |ui| {
-            control_column(ui, |ui| {
-                let width = ui.available_width();
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.ai_token_draft)
-                        .id(egui::Id::unique("ai-panel-token"))
-                        .password(true)
-                        .hint_text(
-                            crate::i18n::gettext(
-                                locale,
-                                "Cole o token ou o link de conexão (zapwell-mcp://…)",
-                            )
-                            .into_owned(),
-                        )
-                        .font(theme::regular(13.0))
-                        .text_color(palette.text)
-                        .desired_width((width - 16.0).max(0.0)),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    let can_save = !app.ai_token_loading && !app.ai_token_draft.trim().is_empty();
-                    let label = crate::i18n::gettext(locale, "Salvar token");
-                    let response =
-                        theme::soft_button(ui, &palette, None, label.as_ref(), false);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, can_save, label.as_ref())
-                    });
-                    if can_save && response.clicked() {
-                        app.save_ai_token();
-                    }
-                    let can_remove = !app.ai_token_loading && app.ai_token.is_some();
-                    let label = crate::i18n::gettext(locale, "Remover token");
-                    let response =
-                        theme::soft_button(ui, &palette, None, label.as_ref(), false);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, can_remove, label.as_ref())
-                    });
-                    if can_remove && response.clicked() {
-                        app.remove_ai_token();
-                    }
-                });
-                if app.ai_token_loading {
-                    busy_spinner(
-                        ui,
-                        &palette,
-                        crate::i18n::gettext(locale, "Lendo o chaveiro…").as_ref(),
-                        true,
-                    );
-                } else if let Some((ok, message)) = app.ai_token_status.clone() {
-                    status_line(
-                        ui,
-                        &message,
-                        if ok { palette.accent } else { palette.danger },
-                    );
-                    if !ok
-                        && theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Refresh),
-                            crate::i18n::gettext(locale, "Tentar novamente").as_ref(),
-                            false,
-                        )
-                        .clicked()
-                    {
-                        app.retry_ai_token();
-                    }
-                } else if app.ai_token_loaded {
-                    let message = if app.ai_token.is_some() {
-                        crate::i18n::gettext(locale, "Token salvo.")
-                    } else {
-                        crate::i18n::gettext(locale, "Nenhum token salvo.")
-                    };
-                    status_line(ui, message.as_ref(), palette.secondary);
-                }
-            });
-        },
-    );
-
-    widgets::setting_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Conta no painel").as_ref(),
-        crate::i18n::gettext(
-            locale,
-            "A conta deste número no painel do OpenCode. Descoberta ao salvar o token.",
-        )
-        .as_ref(),
-        |ui| {
-            control_column(ui, |ui| {
-                let width = ui.available_width().clamp(140.0, 280.0);
-                if app.ai_panel_accounts.is_empty() {
-                    // Nothing discovered yet: the slug stays typeable as
-                    // a fallback, never as the main path.
-                    ui.horizontal_wrapped(|ui| {
-                        let mut slug = app.ai_account_slug().unwrap_or_default();
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut slug)
-                                .id(egui::Id::unique("ai-account-slug"))
-                                .hint_text(crate::i18n::gettext(locale, "ex.: casa").into_owned())
-                                .font(theme::regular(13.0))
-                                .text_color(palette.text)
-                                .desired_width((width - 150.0).max(60.0)),
-                        );
-                        if response.changed() {
-                            let trimmed = slug.trim().to_owned();
-                            app.account_mut().settings.ai_account_slug =
-                                (!trimmed.is_empty()).then_some(trimmed);
-                            app.account_mut().mark_settings_dirty();
-                            app.reset_ai_models();
-                        }
-                        if theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Search),
-                            crate::i18n::gettext(locale, "Como encontrar").as_ref(),
-                            false,
-                        )
-                        .clicked()
-                        {
-                            app.ai_slug_hint = !app.ai_slug_hint;
-                        }
-                    });
-                } else {
-                    let accounts = app.ai_panel_accounts.clone();
-                    let selected = app.ai_account_slug();
-                    let label = selected
-                        .as_deref()
-                        .and_then(|slug| accounts.iter().find(|account| account.slug == slug))
-                        .map(panel_account_label)
-                        .unwrap_or_else(|| {
-                            crate::i18n::gettext(locale, "Escolha a conta").into_owned()
-                        });
-                    let mut picked = None;
-                    egui::ComboBox::from_id_salt("ai-account-slug-combo")
-                        .selected_text(label)
-                        .width(width)
-                        .wrap_mode(egui::TextWrapMode::Truncate)
-                        .show_ui(ui, |ui| {
-                            for account in &accounts {
-                                let is = selected.as_deref() == Some(account.slug.as_str());
-                                if combo_row(ui, &palette, &panel_account_label(account), is, width)
-                                {
-                                    picked = Some(account.slug.clone());
-                                }
-                            }
-                        });
-                    if let Some(slug) = picked {
-                        app.account_mut().settings.ai_account_slug = Some(slug);
-                        app.account_mut().mark_settings_dirty();
-                        app.reset_ai_models();
-                        app.ai_test_status = None;
-                        app.request_ai_models();
-                    }
-                }
-                if app.ai_bootstrap_request.is_some() {
-                    busy_spinner(
-                        ui,
-                        &palette,
-                        crate::i18n::gettext(locale, "Procurando contas no painel…").as_ref(),
-                        true,
-                    );
-                } else if let Some(error) = app.ai_bootstrap_error.clone() {
-                    status_line(ui, &error, palette.danger);
-                } else if app.ai_bootstrap_loaded && app.ai_panel_accounts.is_empty() {
-                    status_line(
-                        ui,
-                        crate::i18n::gettext(
-                            locale,
-                            "O painel não tem contas vinculadas. Confira o WhatsApp no painel.",
-                        )
-                        .as_ref(),
-                        palette.secondary,
-                    );
-                }
-                if app.ai_slug_hint {
-                    status_line(
-                        ui,
-                        crate::i18n::gettext(
-                            locale,
-                            "As contas aparecem sozinhas depois que o token é salvo. Use Sincronizar painel para buscar de novo; sem lista, digite o identificador da conta.",
-                        )
-                        .as_ref(),
-                        palette.secondary,
-                    );
-                }
-            });
-        },
-    );
-
-    widgets::setting_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Limite de contexto").as_ref(),
-        crate::i18n::gettext(
-            locale,
-            "Quantas mensagens da conversa o painel pode ler ao sugerir uma resposta.",
-        )
-        .as_ref(),
-        |ui| {
-            let mut limit = i32::from(app.settings.ai.context_limit.clamp(5, 100));
-            let response = ui.add(egui::Slider::new(&mut limit, 5..=100).show_value(true));
-            if response.changed() {
-                app.settings.ai.context_limit = limit as u16;
-                app.mark_settings_dirty();
-            }
-        },
-    );
-    // The panel reads the conversation itself, so the character budget does
-    // not reach it; saying so keeps the Direct row from looking dead here.
-    status_line(
-        ui,
-        crate::i18n::gettext(
-            locale,
-            "O painel lê a conversa por conta própria; o limite de texto vale para a IA Direta.",
-        )
-        .as_ref(),
-        palette.secondary,
-    );
-
-    widgets::setting_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Modelo padrão").as_ref(),
-        crate::i18n::gettext(
-            locale,
-            "O modelo que o painel deve usar. O padrão segue o OpenCode.",
-        )
-        .as_ref(),
-        |ui| {
-            control_column(ui, |ui| {
-                let width = ui.available_width().clamp(140.0, 280.0);
-                model_combo(ui, app, width, "ai-default-model");
-                if app.ai_models_request.is_some() {
-                    busy_spinner(
-                        ui,
-                        &palette,
-                        crate::i18n::gettext(locale, "Carregando modelos…").as_ref(),
-                        true,
-                    );
-                } else if let Some(error) = app.ai_models_error.clone() {
-                    status_line(ui, &error, palette.danger);
-                } else if app.ai_models_loaded {
-                    if app.ai_models.is_empty() {
-                        status_line(
-                            ui,
-                            crate::i18n::gettext(locale, "Nenhum modelo disponível.").as_ref(),
-                            palette.secondary,
-                        );
-                    } else {
-                        let count: usize = app
-                            .ai_models
-                            .iter()
-                            .map(|provider| provider.models.len())
-                            .sum();
-                        let message = crate::i18n::gettext(locale, "{count} modelos disponíveis.")
-                            .replace("{count}", &count.to_string());
-                        status_line(ui, &message, palette.secondary);
-                    }
-                }
-            });
-        },
-    );
-
-    widgets::setting_row(
-        ui,
-        &palette,
-        crate::i18n::gettext(locale, "Conexão com o painel").as_ref(),
-        crate::i18n::gettext(
-            locale,
-            "Sincronizar relê as contas e os modelos; Testar modelo pede uma resposta curta ao modelo escolhido.",
-        )
-        .as_ref(),
-        |ui| {
-            control_column(ui, |ui| {
-                let syncing = app.ai_bootstrap_request.is_some();
-                let testing = app.ai_test_request.is_some();
-                ui.horizontal_wrapped(|ui| {
-                    let can_sync = !syncing && app.ai_token.is_some();
-                    let label = crate::i18n::gettext(locale, "Sincronizar painel");
-                    let response = theme::soft_button(
-                        ui,
-                        &palette,
-                        Some(Icon::Refresh),
-                        label.as_ref(),
-                        false,
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, can_sync, label.as_ref())
-                    });
-                    if can_sync && response.clicked() {
-                        app.reset_ai_panel();
-                        app.request_ai_bootstrap();
-                    }
-                    let can_test = !testing && !syncing && app.ai_ready();
-                    let label = crate::i18n::gettext(locale, "Testar modelo");
-                    let response = theme::soft_button(
-                        ui,
-                        &palette,
-                        Some(Icon::Sparkles),
-                        label.as_ref(),
-                        false,
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, can_test, label.as_ref())
-                    });
-                    if can_test && response.clicked() {
-                        app.request_ai_test();
-                    }
-                    if syncing || testing {
-                        let label = if syncing {
-                            crate::i18n::gettext(locale, "Sincronizando…")
-                        } else {
-                            crate::i18n::gettext(locale, "Testando o modelo…")
-                        };
-                        busy_spinner(ui, &palette, label.as_ref(), true);
-                    }
-                });
-                if let Some(error) = app.ai_bootstrap_error.clone() {
-                    status_line(ui, &error, palette.danger);
-                } else if let Some((ok, message)) = app.ai_test_status.clone() {
-                    status_line(
-                        ui,
-                        &message,
-                        if ok { palette.accent } else { palette.danger },
-                    );
-                }
-            });
-        },
-    );
-
-    ui.add_space(2.0);
-    theme::paragraph(
-        ui,
-        crate::i18n::gettext(
-            locale,
-            "O modelo é o configurado no OpenCode. Se for de nuvem, o conteúdo sai da máquina.",
-        )
-        .into_owned(),
-        theme::regular(12.0),
-        palette.secondary,
-    );
-    ui.add_space(8.0);
-}
-
-fn model_combo(ui: &mut egui::Ui, app: &mut App, width: f32, id_salt: &str) {
-    let palette = app.palette;
-    let locale = app.locale;
-    let selected = app
-        .settings
-        .ai
-        .model
-        .clone()
-        .filter(|model| !model.trim().is_empty());
-    let label = match selected.as_deref() {
-        Some(model) => model.to_owned(),
-        None => crate::i18n::gettext(locale, "Padrão do OpenCode").into_owned(),
-    };
-    let response = egui::ComboBox::from_id_salt(id_salt)
-        .selected_text(label)
-        .width(width)
-        .height(320.0)
-        .wrap_mode(egui::TextWrapMode::Truncate)
-        .show_ui(ui, |ui| {
-            let mut picked = None;
-            if combo_row(
-                ui,
-                &palette,
-                crate::i18n::gettext(locale, "Padrão do OpenCode").as_ref(),
-                selected.is_none(),
-                width,
-            ) {
-                picked = Some(None);
-            }
-            for provider in &app.ai_models {
-                ui.separator();
-                theme::text(ui, &provider.id, theme::semibold(11.5), palette.secondary);
-                for model in &provider.models {
-                    let is = selected.as_deref() == Some(model.as_str());
-                    if combo_row(ui, &palette, model, is, width) {
-                        picked = Some(Some(model.clone()));
-                    }
-                }
-            }
-            if let Some(picked) = picked {
-                app.settings.ai.model = picked;
-                app.mark_settings_dirty();
-            }
-        });
-    theme::reveal_focus(&response.response);
-    #[cfg(any(test, feature = "demo"))]
-    crate::ui::focus::name_button(ui.ctx(), id_salt, response.response.id);
-}
-
 /// A vertical control column in a settings row, as wide as the row leaves it.
 fn control_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width().max(0.0);
@@ -3173,66 +2410,6 @@ fn busy_spinner(ui: &mut egui::Ui, palette: &Palette, label: &str, with_text: bo
     if with_text {
         theme::text(ui, label, theme::regular(11.5), palette.secondary);
     }
-}
-
-/// The panel's extra capabilities as compact badges, shown only when known.
-fn capability_badges(ui: &mut egui::Ui, app: &App, palette: &Palette, locale: Locale) {
-    let capabilities = app.ai_capabilities;
-    let badges = [
-        (
-            capabilities.audio_transcription,
-            Icon::Mic,
-            crate::i18n::gettext(locale, "Áudio"),
-        ),
-        (
-            capabilities.web_search,
-            Icon::Search,
-            crate::i18n::gettext(locale, "Pesquisa"),
-        ),
-        (
-            capabilities.chat_auto_reply,
-            Icon::MessageCircle,
-            crate::i18n::gettext(locale, "Auto-resposta"),
-        ),
-        (
-            capabilities.ai_test,
-            Icon::Sparkles,
-            crate::i18n::gettext(locale, "Teste"),
-        ),
-    ];
-    if !badges.iter().any(|(shown, _, _)| *shown) {
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        theme::text(
-            ui,
-            crate::i18n::gettext(locale, "Recursos do painel").into_owned(),
-            theme::regular(11.5),
-            palette.secondary,
-        );
-        for (shown, icon, label) in badges {
-            if shown {
-                capability_badge(ui, palette, icon, label.as_ref());
-            }
-        }
-    });
-    ui.add_space(4.0);
-}
-
-/// One compact capability badge, announced as a label.
-fn capability_badge(ui: &mut egui::Ui, palette: &Palette, icon: Icon, label: &str) {
-    let response = Frame::new()
-        .fill(palette.surface)
-        .corner_radius(CornerRadius::same(theme::RADIUS))
-        .inner_margin(Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                theme::icon(ui, icon, 12.0, palette.secondary);
-                theme::selectable_text(ui, label, theme::regular(11.0), palette.secondary);
-            });
-        })
-        .response;
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
 }
 
 /// Where the context really goes for the chosen provider.
@@ -3257,7 +2434,6 @@ enum UrlProblem {
     Controls,
     Invalid,
     RemoteHttp,
-    PanelUrl,
 }
 
 /// Parses an address, refusing everything the client would refuse and never
@@ -3300,15 +2476,6 @@ fn parse_provider_url(value: &str) -> Result<Option<reqwest::Url>, UrlProblem> {
         return Err(UrlProblem::RemoteHttp);
     }
     Ok(Some(url))
-}
-
-/// The panel address: loopback HTTP only, exactly what the client accepts.
-fn parse_panel_url(value: &str) -> Result<reqwest::Url, UrlProblem> {
-    let url = parse_clean_url(value)?;
-    if url.scheme() != "http" || !crate::ai::is_loopback_host(url.host_str().unwrap_or_default()) {
-        return Err(UrlProblem::PanelUrl);
-    }
-    Ok(url)
 }
 
 /// Whether the context stays here, given the address that is really in use.
@@ -3415,23 +2582,13 @@ struct UrlFieldState {
     warning: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum UrlFieldMode {
-    Provider,
-    Panel,
-}
-
 enum UrlCommit {
     None,
     Provider(Option<String>),
-    Panel(String),
 }
 
-fn check_url(mode: UrlFieldMode, value: &str) -> Result<(), UrlProblem> {
-    match mode {
-        UrlFieldMode::Provider => parse_provider_url(value).map(|_| ()),
-        UrlFieldMode::Panel => parse_panel_url(value).map(|_| ()),
-    }
+fn check_url(value: &str) -> Result<(), UrlProblem> {
+    parse_provider_url(value).map(|_| ())
 }
 
 fn url_problem_line(locale: Locale, problem: UrlProblem) -> String {
@@ -3466,11 +2623,6 @@ fn url_problem_line(locale: Locale, problem: UrlProblem) -> String {
             "Endereço não guardado: fora deste computador, use HTTPS.",
         )
         .into_owned(),
-        UrlProblem::PanelUrl => crate::i18n::gettext(
-            locale,
-            "Endereço não guardado: o painel precisa de um endereço HTTP deste computador.",
-        )
-        .into_owned(),
     }
 }
 
@@ -3481,7 +2633,6 @@ fn url_field(
     id: egui::Id,
     saved: &str,
     hint: &str,
-    mode: UrlFieldMode,
     locale: Locale,
     palette: &Palette,
 ) -> UrlCommit {
@@ -3497,7 +2648,7 @@ fn url_field(
     }
     if state.warning.is_none()
         && state.text == saved
-        && let Err(problem) = check_url(mode, saved)
+        && let Err(problem) = check_url(saved)
     {
         state.warning = Some(url_problem_line(locale, problem));
     }
@@ -3513,21 +2664,13 @@ fn url_field(
     let mut commit = UrlCommit::None;
     if response.changed() {
         let trimmed = state.text.trim().to_owned();
-        match check_url(mode, &trimmed) {
+        match check_url(&trimmed) {
             Ok(()) => {
                 state.warning = None;
                 state.text = trimmed.clone();
-                match mode {
-                    UrlFieldMode::Provider => {
-                        let value = (!trimmed.is_empty()).then_some(trimmed);
-                        state.saved = value.clone().unwrap_or_default();
-                        commit = UrlCommit::Provider(value);
-                    }
-                    UrlFieldMode::Panel => {
-                        state.saved = trimmed.clone();
-                        commit = UrlCommit::Panel(trimmed);
-                    }
-                }
+                let value = (!trimmed.is_empty()).then_some(trimmed);
+                state.saved = value.clone().unwrap_or_default();
+                commit = UrlCommit::Provider(value);
             }
             Err(problem) => state.warning = Some(url_problem_line(locale, problem)),
         }
@@ -3672,25 +2815,8 @@ fn direct_model_combo(ui: &mut egui::Ui, app: &mut App, width: f32, id_salt: &st
             }
         });
     theme::reveal_focus(&response.response);
-}
-
-/// How a discovered panel account is named in the selector.
-fn panel_account_label(account: &crate::ai::AiPanelAccount) -> String {
-    let name = account.display_name.trim();
-    let name = if name.is_empty() {
-        account.slug.as_str()
-    } else {
-        name
-    };
-    match account
-        .phone_masked
-        .as_deref()
-        .map(str::trim)
-        .filter(|phone| !phone.is_empty())
-    {
-        Some(phone) => format!("{name} ({phone}) · {}", account.slug),
-        None => format!("{name} · {}", account.slug),
-    }
+    #[cfg(any(test, feature = "demo"))]
+    crate::ui::focus::name_button(ui.ctx(), id_salt, response.response.id);
 }
 
 fn combo_row(
@@ -4157,29 +3283,6 @@ mod tests {
             UrlProblem::RemoteHttp
         );
         assert!(parse_provider_url("https://ollama.example.com").is_ok());
-    }
-
-    #[test]
-    fn panel_url_requires_loopback_http() {
-        assert!(parse_panel_url("http://127.0.0.1:8787").is_ok());
-        assert!(parse_panel_url("http://localhost:8787").is_ok());
-        assert_eq!(
-            parse_panel_url("https://127.0.0.1:8787").unwrap_err(),
-            UrlProblem::PanelUrl
-        );
-        assert_eq!(
-            parse_panel_url("http://192.168.0.2:8787").unwrap_err(),
-            UrlProblem::PanelUrl
-        );
-        assert_eq!(parse_panel_url("").unwrap_err(), UrlProblem::Invalid);
-        assert_eq!(
-            parse_panel_url("http://user:pass@127.0.0.1:8787").unwrap_err(),
-            UrlProblem::Credentials
-        );
-        assert_eq!(
-            parse_panel_url("http://127.0.0.1:8787/?token=1").unwrap_err(),
-            UrlProblem::Query
-        );
     }
 
     #[test]

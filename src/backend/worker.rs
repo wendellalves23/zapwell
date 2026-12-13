@@ -85,10 +85,7 @@ use super::{
 use crate::ai::audio::{self, AiTranscriptState};
 use crate::ai::slash::Invocation;
 use crate::ai::web::{self, WebPageContent, WebSearchResponse, WebSource};
-use crate::ai::{
-    AiAudioSummary, AiBackendConfig, AiClient, AiContextMessage, AiError, AssistMode,
-    AssistRequest, ReplyDraft,
-};
+use crate::ai::{AiAudioSummary, AiContextMessage, AiError, AssistMode, AssistRequest, ReplyDraft};
 use crate::app::PAGE;
 use crate::archive::Archive;
 use crate::model::UploadGate;
@@ -98,7 +95,9 @@ use crate::model::{
 };
 use crate::paths::AccountDirs;
 use crate::privacy::{self, PrivacyChoice, PrivacyKind};
-use crate::settings::{ChatAutoReplyMode, ChatAutoReplyRule};
+use crate::settings::ChatAutoReplyMode;
+#[cfg(test)]
+use crate::settings::ChatAutoReplyRule;
 
 /// Delay after the last history chunk before sync is complete.
 const SYNC_QUIET: Duration = Duration::from_secs(20);
@@ -2533,43 +2532,6 @@ async fn ai_reply_audio(
     (messages, (read > 0).then_some(summary))
 }
 
-/// Transcribes one voice message through the panel, reading and writing this
-/// account's cache around it. A panel transcript is cached under `mcp`, so a
-/// bubble never asks twice for the same message unless the reader forces it.
-async fn transcribe_with_panel(
-    panel: crate::ai::AiConfig,
-    cache_dir: &Path,
-    chat: &str,
-    message: &str,
-    force: bool,
-) -> Result<audio::AudioTranscriptResult, crate::ai::AiError> {
-    if !force && let Some(entry) = audio::load_cached_transcript(cache_dir, chat, message) {
-        log::debug!("ai audio: a cached transcript is ready");
-        return Ok(audio::AudioTranscriptResult {
-            state: AiTranscriptState::Ready {
-                text: entry.text,
-                source: entry.source,
-            },
-            cached: true,
-        });
-    }
-    let client = crate::ai::AiClient::new(panel)?;
-    let result = client.transcribe_audio(chat, message, true, force).await?;
-    if let AiTranscriptState::Ready { text, .. } = &result.state {
-        let entry = audio::TranscriptCacheEntry {
-            version: audio::CACHE_VERSION,
-            sha256: String::new(),
-            text: text.clone(),
-            source: audio::SOURCE_MCP.to_owned(),
-            created_at: 0,
-        };
-        if let Err(error) = audio::save_cached_transcript(cache_dir, chat, message, &entry) {
-            log::debug!("ai audio: the panel transcript could not be cached: {error}");
-        }
-    }
-    Ok(result)
-}
-
 /// Whether a live row is a message someone wrote, which an answer may follow.
 /// A call entry, a deletion notice and a disappearing-timer row are local
 /// system rows, never something to answer.
@@ -2586,7 +2548,7 @@ fn optional_text(value: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
 }
 
-/// A short, person-readable size for a draft, as the panel reports one.
+/// A short, person-readable size for a draft.
 fn draft_size(draft: &str) -> String {
     match draft.split_whitespace().count() {
         0..=12 => "curta",
@@ -2614,8 +2576,8 @@ fn draft_from_assist(
     }
 }
 
-/// How many messages a `/resumo` reads: the typed number kept inside the
-/// panel's own bounds, else the account's configured limit.
+/// How many messages a `/resumo` reads: the typed number kept inside five
+/// to a hundred, else the account's configured limit.
 fn summary_message_limit(invocation: &Invocation, fallback: u16) -> u16 {
     optional_text(&invocation.argument)
         .and_then(|value| value.parse::<u16>().ok())
@@ -2659,63 +2621,24 @@ fn transcript_text(messages: &[AiContextMessage]) -> String {
         .join("\n")
 }
 
-/// One assistant request through whichever backend is configured.
+/// One assistant request through the configured provider.
 async fn ai_assist(
-    config: &AiBackendConfig,
+    config: &crate::ai::DirectAiConfig,
     request: &AssistRequest,
 ) -> Result<crate::ai::AssistReply, AiError> {
-    match config {
-        AiBackendConfig::McpPanel(panel) => {
-            AiClient::new(panel.clone())?.assist_request(request).await
-        }
-        AiBackendConfig::Direct(direct) => {
-            crate::ai::direct::DirectClient::new(direct.clone())?
-                .assist_request(request)
-                .await
-        }
-    }
+    crate::ai::direct::DirectClient::new(config.clone())?
+        .assist_request(request)
+        .await
 }
 
-/// A web search through the panel, falling back to the guarded local reader
-/// when the panel predates the endpoint (404/405).
-async fn search_web_with(
-    config: &AiBackendConfig,
-    query: &str,
-) -> Result<WebSearchResponse, AiError> {
-    match config {
-        AiBackendConfig::Direct(_) => web::search_web(query, 5).await,
-        AiBackendConfig::McpPanel(panel) => {
-            match AiClient::new(panel.clone())?
-                .web_search(query, Some(5))
-                .await
-            {
-                Ok(response) => Ok(response),
-                Err(AiError::AccountNotFound) | Err(AiError::UnexpectedStatus(405)) => {
-                    web::search_web(query, 5).await
-                }
-                Err(error) => Err(error),
-            }
-        }
-    }
+/// A web search through the guarded local reader.
+async fn search_web_with(query: &str) -> Result<WebSearchResponse, AiError> {
+    web::search_web(query, 5).await
 }
 
-/// A page read through the panel, with the same local fallback.
-async fn fetch_link_with(config: &AiBackendConfig, url: &str) -> Result<WebPageContent, AiError> {
-    match config {
-        AiBackendConfig::Direct(_) => web::fetch_link(url, web::DEFAULT_MAX_CHARS).await,
-        AiBackendConfig::McpPanel(panel) => {
-            match AiClient::new(panel.clone())?
-                .web_fetch(url, Some(web::DEFAULT_MAX_CHARS))
-                .await
-            {
-                Ok(page) => Ok(page),
-                Err(AiError::AccountNotFound) | Err(AiError::UnexpectedStatus(405)) => {
-                    web::fetch_link(url, web::DEFAULT_MAX_CHARS).await
-                }
-                Err(error) => Err(error),
-            }
-        }
-    }
+/// A page read through the guarded local reader.
+async fn fetch_link_with(url: &str) -> Result<WebPageContent, AiError> {
+    web::fetch_link(url, web::DEFAULT_MAX_CHARS).await
 }
 
 /// Everything one `/` command run needs. One bundle keeps the worker's
@@ -2724,7 +2647,7 @@ struct SlashRun<'a> {
     chat: &'a str,
     invocation: &'a Invocation,
     text: &'a str,
-    config: AiBackendConfig,
+    config: crate::ai::DirectAiConfig,
     direct_context: Option<AiReplyContext>,
     web_enabled: bool,
     request_id: u64,
@@ -2766,7 +2689,7 @@ async fn slash_research(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
     let query = optional_text(&invocation.argument)
         .or_else(|| optional_text(text))
         .ok_or(AiError::Validation)?;
-    let response = search_web_with(&config, query).await?;
+    let response = search_web_with(query).await?;
     if response.results.is_empty() {
         return Err(AiError::WebFailed(
             "a busca não encontrou resultados".into(),
@@ -2819,7 +2742,7 @@ async fn slash_link(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
     let url = crate::safety::first_link(&invocation.argument)
         .or_else(|| crate::safety::first_link(text))
         .ok_or(AiError::WebBlocked(String::new()))?;
-    let page = fetch_link_with(&config, &url).await?;
+    let page = fetch_link_with(&url).await?;
     let web_context = web::format_untrusted_web_block("link", &page.url, &page.title, &page.text);
     let mut request = AssistRequest::new(AssistMode::Link, page.url.clone());
     request.web_context = Some(web_context);
@@ -2850,41 +2773,31 @@ async fn slash_summary(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
         ..
     } = run;
     let typed = optional_text(&invocation.argument).filter(|value| value.parse::<u16>().is_err());
-    let limit = match &config {
-        AiBackendConfig::Direct(direct) => summary_message_limit(invocation, direct.context_limit),
-        AiBackendConfig::McpPanel(panel) => summary_message_limit(invocation, panel.context_limit),
-    };
-    let text = match &config {
-        AiBackendConfig::McpPanel(_) => typed
-            .map(str::to_owned)
-            .unwrap_or_else(|| "Resuma a conversa deste chat.".to_owned()),
-        AiBackendConfig::Direct(direct) => {
-            if let Some(typed) = typed {
-                typed.to_owned()
-            } else {
-                let context = direct_context.unwrap_or_default();
-                let (messages, _summary) = ai_reply_audio(
-                    context,
-                    crate::ai::context::budget(direct.context_chars),
-                    direct.audio.as_deref(),
-                    AiAudioRun {
-                        request_id,
-                        chat,
-                        events,
-                        waker,
-                        cancel,
-                    },
-                )
-                .await;
-                transcript_text(&messages)
-            }
-        }
+    let limit = summary_message_limit(invocation, config.context_limit);
+    let text = if let Some(typed) = typed {
+        typed.to_owned()
+    } else {
+        let context = direct_context.unwrap_or_default();
+        let (messages, _summary) = ai_reply_audio(
+            context,
+            crate::ai::context::budget(config.context_chars),
+            config.audio.as_deref(),
+            AiAudioRun {
+                request_id,
+                chat,
+                events,
+                waker,
+                cancel,
+            },
+        )
+        .await;
+        transcript_text(&messages)
     };
     if text.trim().is_empty() {
         return Err(AiError::MissingChat);
     }
     // A typed text is summarized as it is. Only a summary of the conversation
-    // names the chat and asks the panel to read it.
+    // names the chat.
     let request = summary_request(text, chat, limit, typed.is_some());
     let reply = ai_assist(&config, &request).await?;
     Ok(draft_from_assist(reply, Vec::new(), None))
@@ -2932,40 +2845,35 @@ async fn slash_reply(run: SlashRun<'_>) -> Result<ReplyDraft, AiError> {
         cancel,
         ..
     } = run;
-    match &config {
-        AiBackendConfig::McpPanel(panel) => AiClient::new(panel.clone())?.reply(chat).await,
-        AiBackendConfig::Direct(direct) => {
-            let mut context = direct_context.unwrap_or_default();
-            let chat_name = context.chat_name.take();
-            let (messages, summary) = ai_reply_audio(
-                context,
-                crate::ai::context::budget(direct.context_chars),
-                direct.audio.as_deref(),
-                AiAudioRun {
-                    request_id,
-                    chat,
-                    events,
-                    waker,
-                    cancel,
-                },
-            )
-            .await;
-            let client = crate::ai::direct::DirectClient::new(direct.clone())?;
-            let instruction = optional_text(&invocation.argument);
-            let mut draft = client
-                .reply_with_instruction(chat_name.as_deref(), &messages, instruction)
-                .await?;
-            draft.audio_summary = summary;
-            Ok(draft)
-        }
-    }
+    let mut context = direct_context.unwrap_or_default();
+    let chat_name = context.chat_name.take();
+    let (messages, summary) = ai_reply_audio(
+        context,
+        crate::ai::context::budget(config.context_chars),
+        config.audio.as_deref(),
+        AiAudioRun {
+            request_id,
+            chat,
+            events,
+            waker,
+            cancel,
+        },
+    )
+    .await;
+    let client = crate::ai::direct::DirectClient::new(config.clone())?;
+    let instruction = optional_text(&invocation.argument);
+    let mut draft = client
+        .reply_with_instruction(chat_name.as_deref(), &messages, instruction)
+        .await?;
+    draft.audio_summary = summary;
+    Ok(draft)
 }
 
 /// Drafts one automatic answer, exactly as `/responder` does but with no
 /// keyboard involved. Nothing is stored or sent here; the worker does that
 /// on its own archive connection once the answer exists.
 async fn auto_reply_draft(
-    config: AiBackendConfig,
+    config: crate::ai::DirectAiConfig,
     chat: &str,
     direct_context: Option<AiReplyContext>,
     request_id: u64,
@@ -2973,30 +2881,25 @@ async fn auto_reply_draft(
     waker: &Waker,
     cancel: &crate::ai::local_whisper::Cancel,
 ) -> Result<ReplyDraft, AiError> {
-    match config {
-        AiBackendConfig::McpPanel(panel) => AiClient::new(panel)?.reply(chat).await,
-        AiBackendConfig::Direct(direct) => {
-            let client = crate::ai::direct::DirectClient::new(direct.clone())?;
-            let mut context = direct_context.unwrap_or_default();
-            let chat_name = context.chat_name.take();
-            let (messages, summary) = ai_reply_audio(
-                context,
-                crate::ai::context::budget(direct.context_chars),
-                direct.audio.as_deref(),
-                AiAudioRun {
-                    request_id,
-                    chat,
-                    events,
-                    waker,
-                    cancel,
-                },
-            )
-            .await;
-            let mut draft = client.reply(chat_name.as_deref(), &messages).await?;
-            draft.audio_summary = summary;
-            Ok(draft)
-        }
-    }
+    let client = crate::ai::direct::DirectClient::new(config.clone())?;
+    let mut context = direct_context.unwrap_or_default();
+    let chat_name = context.chat_name.take();
+    let (messages, summary) = ai_reply_audio(
+        context,
+        crate::ai::context::budget(config.context_chars),
+        config.audio.as_deref(),
+        AiAudioRun {
+            request_id,
+            chat,
+            events,
+            waker,
+            cancel,
+        },
+    )
+    .await;
+    let mut draft = client.reply(chat_name.as_deref(), &messages).await?;
+    draft.audio_summary = summary;
+    Ok(draft)
 }
 
 /// A shutdown report reduced to fixed labels and counts.
@@ -4064,39 +3967,6 @@ impl Worker {
             Ok(Some(row)) => row.is_group(),
             _ => ChatKind::from_id(chat) == ChatKind::Group,
         }
-    }
-
-    /// Mirrors one chat's rule to the panel without holding the worker. No
-    /// chat id, mode or failure detail is logged.
-    fn sync_chat_auto_reply(
-        &self,
-        config: crate::ai::AiConfig,
-        chat: String,
-        rule: ChatAutoReplyRule,
-    ) {
-        tokio::spawn(async move {
-            match AiClient::new(config) {
-                Ok(client) => match client.set_chat_auto_reply(&chat, &rule).await {
-                    Ok(()) => log::debug!("ai auto-reply: the panel accepted a chat rule"),
-                    Err(_) => log::warn!("ai auto-reply: the panel refused a chat rule"),
-                },
-                Err(_) => log::warn!("ai auto-reply: the panel is not configured"),
-            }
-        });
-    }
-
-    /// Mirrors the account-wide pause to the panel, with the same silence
-    /// about the account and its chats.
-    fn sync_auto_reply_paused(&self, config: crate::ai::AiConfig, paused: bool) {
-        tokio::spawn(async move {
-            match AiClient::new(config) {
-                Ok(client) => match client.set_auto_reply_paused(paused).await {
-                    Ok(()) => log::debug!("ai auto-reply: the panel accepted the pause"),
-                    Err(_) => log::warn!("ai auto-reply: the panel refused the pause"),
-                },
-                Err(_) => log::warn!("ai auto-reply: the panel is not configured"),
-            }
-        });
     }
 
     /// A name the AI may read. A chat or sender whose name is a phone number,
@@ -10146,17 +10016,9 @@ impl Worker {
             Command::AiModels { request_id, config } => {
                 log::debug!("ai models request {request_id}");
                 self.spawn_ai(request_id, async move {
-                    let result = match config {
-                        AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
-                            Ok(client) => client.models().await,
-                            Err(error) => Err(error),
-                        },
-                        AiBackendConfig::Direct(direct) => {
-                            match crate::ai::direct::DirectClient::new(direct) {
-                                Ok(client) => client.models().await,
-                                Err(error) => Err(error),
-                            }
-                        }
+                    let result = match crate::ai::direct::DirectClient::new(config) {
+                        Ok(client) => client.models().await,
+                        Err(error) => Err(error),
                     };
                     Event::AiModels { request_id, result }
                 });
@@ -10169,20 +10031,11 @@ impl Worker {
             } => {
                 log::debug!("ai assist request {request_id} ({mode})");
                 self.spawn_ai(request_id, async move {
-                    let result = match config {
-                        AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
-                            // A rewrite or completion reads only the text the
-                            // person typed. The panel must not receive a chat
-                            // id here, or it could read the conversation.
-                            Ok(client) => client.assist(mode, &text, None).await,
-                            Err(error) => Err(error),
-                        },
-                        AiBackendConfig::Direct(direct) => {
-                            match crate::ai::direct::DirectClient::new(direct) {
-                                Ok(client) => client.assist(mode, &text).await,
-                                Err(error) => Err(error),
-                            }
-                        }
+                    // A rewrite or completion reads only the text the person
+                    // typed; no chat id is sent here.
+                    let result = match crate::ai::direct::DirectClient::new(config) {
+                        Ok(client) => client.assist(mode, &text).await,
+                        Err(error) => Err(error),
                     };
                     Event::AiAssistResult { request_id, result }
                 });
@@ -10193,55 +10046,44 @@ impl Worker {
                 config,
             } => {
                 log::debug!("ai reply request {request_id}");
-                // A direct draft reads the conversation here, on the worker's
-                // own archive, before the request leaves this computer. The
-                // panel mode names the chat id alone.
-                let direct_context = match &config {
-                    AiBackendConfig::McpPanel(_) => None,
-                    AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
-                        chat.as_str(),
-                        usize::from(direct.context_limit.clamp(5, 100)),
-                        crate::ai::context::budget(direct.context_chars),
-                        direct.audio.is_some(),
-                    )),
-                };
+                // The draft reads the conversation here, on the worker's own
+                // archive, before the request leaves this computer.
+                let direct_context = self.ai_reply_context(
+                    chat.as_str(),
+                    usize::from(config.context_limit.clamp(5, 100)),
+                    crate::ai::context::budget(config.context_chars),
+                    config.audio.is_some(),
+                );
                 // A transcript made on the way reaches its bubble under this
                 // request, so the chat fills in while the draft is written.
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 let cancel = self.ai_cancel_token(request_id);
                 self.spawn_ai(request_id, async move {
-                    let result = match config {
-                        AiBackendConfig::McpPanel(panel) => match crate::ai::AiClient::new(panel) {
-                            Ok(client) => client.reply(chat.as_str()).await,
-                            Err(error) => Err(error),
-                        },
-                        AiBackendConfig::Direct(direct) => {
-                            let mut context = direct_context.unwrap_or_default();
-                            let chat_name = context.chat_name.take();
-                            let (messages, summary) = ai_reply_audio(
-                                context,
-                                crate::ai::context::budget(direct.context_chars),
-                                direct.audio.as_deref(),
-                                AiAudioRun {
-                                    request_id,
-                                    chat: chat.as_str(),
-                                    events: &events,
-                                    waker: &waker,
-                                    cancel: &cancel,
+                    let result = {
+                        let mut context = direct_context;
+                        let chat_name = context.chat_name.take();
+                        let (messages, summary) = ai_reply_audio(
+                            context,
+                            crate::ai::context::budget(config.context_chars),
+                            config.audio.as_deref(),
+                            AiAudioRun {
+                                request_id,
+                                chat: chat.as_str(),
+                                events: &events,
+                                waker: &waker,
+                                cancel: &cancel,
+                            },
+                        )
+                        .await;
+                        match crate::ai::direct::DirectClient::new(config) {
+                            Ok(client) => client.reply(chat_name.as_deref(), &messages).await.map(
+                                |mut draft| {
+                                    draft.audio_summary = summary;
+                                    draft
                                 },
-                            )
-                            .await;
-                            match crate::ai::direct::DirectClient::new(direct) {
-                                Ok(client) => client
-                                    .reply(chat_name.as_deref(), &messages)
-                                    .await
-                                    .map(|mut draft| {
-                                        draft.audio_summary = summary;
-                                        draft
-                                    }),
-                                Err(error) => Err(error),
-                            }
+                            ),
+                            Err(error) => Err(error),
                         }
                     };
                     Event::AiReplyDraft { request_id, result }
@@ -10253,20 +10095,9 @@ impl Worker {
                 config,
             } => {
                 log::debug!("ai persona request {request_id}");
-                // Only the direct mode can build the context from this
-                // account's archive, and it reads the author's own text
-                // messages alone.
-                let direct = match config {
-                    AiBackendConfig::Direct(direct) => direct,
-                    AiBackendConfig::McpPanel(_) => {
-                        self.emit(Event::AiPersonaDraft {
-                            request_id,
-                            chat,
-                            result: Err(AiError::Validation),
-                        });
-                        return;
-                    }
-                };
+                // The context is built here from this account's archive,
+                // and it reads the author's own text messages alone.
+                let direct = config;
                 // A locked chat's contents are never read, even if it was
                 // unlocked when the request left the interface.
                 if self.chat_locked(&chat) {
@@ -10329,23 +10160,21 @@ impl Worker {
                 let typed_summary = invocation.command.name == "resumo"
                     && optional_text(&invocation.argument)
                         .is_some_and(|value| value.parse::<u16>().is_err());
-                let direct_context = match &config {
-                    AiBackendConfig::Direct(direct)
-                        if matches!(invocation.command.name, "resumo" | "responder")
-                            && !typed_summary =>
-                    {
-                        let limit = match invocation.command.name {
-                            "resumo" => summary_message_limit(&invocation, direct.context_limit),
-                            _ => direct.context_limit,
-                        };
-                        Some(self.ai_reply_context(
-                            chat.as_str(),
-                            usize::from(limit.clamp(5, 100)),
-                            crate::ai::context::budget(direct.context_chars),
-                            include_audio_transcripts && direct.audio.is_some(),
-                        ))
-                    }
-                    _ => None,
+                let direct_context = if matches!(invocation.command.name, "resumo" | "responder")
+                    && !typed_summary
+                {
+                    let limit = match invocation.command.name {
+                        "resumo" => summary_message_limit(&invocation, config.context_limit),
+                        _ => config.context_limit,
+                    };
+                    Some(self.ai_reply_context(
+                        chat.as_str(),
+                        usize::from(limit.clamp(5, 100)),
+                        crate::ai::context::budget(config.context_chars),
+                        include_audio_transcripts && config.audio.is_some(),
+                    ))
+                } else {
+                    None
                 };
                 let events = self.events.clone();
                 let waker = self.waker.clone();
@@ -10367,39 +10196,22 @@ impl Worker {
                     Event::AiReplyDraft { request_id, result }
                 });
             }
-            Command::SetChatAutoReply { chat, rule, sync } => {
+            Command::SetChatAutoReply { chat, rule } => {
                 let stored = self
                     .archive
                     .set_auto_reply_rule(&chat, &rule, crate::util::now())
                     .is_ok();
                 if !stored {
                     log::warn!("could not store a chat's auto-reply rule");
-                } else if let Some(config) = sync {
-                    self.sync_chat_auto_reply(config, chat.clone(), rule);
                 }
                 self.emit(Event::ChatAutoReplySaved { chat, rule, stored });
             }
-            Command::SyncAllChatAutoReplyRules { sync } => {
-                if let Some(config) = sync {
-                    match self.archive.auto_reply_rules() {
-                        Ok(rules) => {
-                            for (chat, rule) in rules {
-                                self.sync_chat_auto_reply(config.clone(), chat, rule);
-                            }
-                        }
-                        Err(_) => log::warn!("could not read a chat's auto-reply rules"),
-                    }
-                }
-            }
-            Command::SyncAutoReplyPaused { paused, sync } => {
+            Command::SyncAutoReplyPaused { paused } => {
                 self.auto_reply_paused = paused;
                 if paused {
                     for (_, handle) in self.ai_auto_tasks.drain() {
                         handle.abort();
                     }
-                }
-                if let Some(config) = sync {
-                    self.sync_auto_reply_paused(config, paused);
                 }
             }
             Command::AiAutoReplyRun {
@@ -10441,15 +10253,12 @@ impl Worker {
                         result: Err(AiError::CliAutoReplyUnavailable),
                     });
                 } else {
-                    let direct_context = match &config {
-                        AiBackendConfig::McpPanel(_) => None,
-                        AiBackendConfig::Direct(direct) => Some(self.ai_reply_context(
-                            chat.as_str(),
-                            usize::from(direct.context_limit.clamp(5, 100)),
-                            crate::ai::context::budget(direct.context_chars),
-                            include_audio_transcripts && direct.audio.is_some(),
-                        )),
-                    };
+                    let direct_context = Some(self.ai_reply_context(
+                        chat.as_str(),
+                        usize::from(config.context_limit.clamp(5, 100)),
+                        crate::ai::context::budget(config.context_chars),
+                        include_audio_transcripts && config.audio.is_some(),
+                    ));
                     // A budget that cut the newest message makes a safe draft
                     // for the reader, but never an automatic send.
                     if rule.is_some_and(|rule| rule.mode == ChatAutoReplyMode::AutoSend)
@@ -10501,14 +10310,19 @@ impl Worker {
                 force,
             } => {
                 log::debug!("ai transcribe request {request_id}");
-                let cache_dir = self.dirs.ai_transcript_cache_dir();
                 let cancel = self.ai_cancel_token(request_id);
-                match config {
-                    AiBackendConfig::McpPanel(panel) => {
+                let file = config
+                    .audio
+                    .is_some()
+                    .then(|| self.ai_archived_audio_file(&chat, &message))
+                    .flatten();
+                match (config.audio, file) {
+                    (Some(audio), Some(path)) => {
                         self.spawn_ai(request_id, async move {
-                            let result =
-                                transcribe_with_panel(panel, &cache_dir, &chat, &message, force)
-                                    .await;
+                            let result = audio::transcribe_direct_file_with_cancel(
+                                &audio, &chat, &message, &path, force, &cancel,
+                            )
+                            .await;
                             Event::AiAudioTranscript {
                                 request_id,
                                 chat,
@@ -10517,45 +10331,22 @@ impl Worker {
                             }
                         });
                     }
-                    AiBackendConfig::Direct(direct) => {
-                        let file = direct
-                            .audio
-                            .is_some()
-                            .then(|| self.ai_archived_audio_file(&chat, &message))
-                            .flatten();
-                        match (direct.audio, file) {
-                            (Some(audio), Some(path)) => {
-                                self.spawn_ai(request_id, async move {
-                                    let result = audio::transcribe_direct_file_with_cancel(
-                                        &audio, &chat, &message, &path, force, &cancel,
-                                    )
-                                    .await;
-                                    Event::AiAudioTranscript {
-                                        request_id,
-                                        chat,
-                                        message,
-                                        result,
-                                    }
-                                });
-                            }
-                            (Some(_), None) => self.emit(Event::AiAudioTranscript {
-                                request_id,
-                                chat,
-                                message,
-                                result: Err(crate::ai::AiError::AudioUnavailable(
-                                    "o áudio ainda não foi baixado neste computador".into(),
-                                )),
-                            }),
-                            (None, _) => self.emit(Event::AiAudioTranscript {
-                                request_id,
-                                chat,
-                                message,
-                                result: Err(crate::ai::AiError::AudioUnavailable(
-                                    "a transcrição de áudio não está configurada".into(),
-                                )),
-                            }),
-                        }
-                    }
+                    (Some(_), None) => self.emit(Event::AiAudioTranscript {
+                        request_id,
+                        chat,
+                        message,
+                        result: Err(crate::ai::AiError::AudioUnavailable(
+                            "o áudio ainda não foi baixado neste computador".into(),
+                        )),
+                    }),
+                    (None, _) => self.emit(Event::AiAudioTranscript {
+                        request_id,
+                        chat,
+                        message,
+                        result: Err(crate::ai::AiError::AudioUnavailable(
+                            "a transcrição de áudio não está configurada".into(),
+                        )),
+                    }),
                 }
             }
             Command::AiLoadTranscripts { chat, message_ids } => {
@@ -10590,16 +10381,6 @@ impl Worker {
                     });
                 }
             }
-            Command::AiBootstrap { request_id, config } => {
-                log::debug!("ai bootstrap request {request_id}");
-                self.spawn_ai(request_id, async move {
-                    let result = match crate::ai::AiClient::new(config) {
-                        Ok(client) => client.bootstrap().await,
-                        Err(error) => Err(error),
-                    };
-                    Event::AiBootstrapResult { request_id, result }
-                });
-            }
             Command::AiDetectLocal { request_id } => {
                 log::debug!("ai detect request {request_id}");
                 self.spawn_ai(request_id, async move {
@@ -10617,20 +10398,9 @@ impl Worker {
             } => {
                 log::debug!("ai test request {request_id}");
                 self.spawn_ai(request_id, async move {
-                    let result = match config {
-                        AiBackendConfig::McpPanel(panel) => {
-                            let slug = panel.account_slug.clone();
-                            match crate::ai::AiClient::new(panel) {
-                                Ok(client) => client.test_connection(&slug, model.as_deref()).await,
-                                Err(error) => Err(error),
-                            }
-                        }
-                        AiBackendConfig::Direct(direct) => {
-                            match crate::ai::direct::DirectClient::new(direct) {
-                                Ok(client) => client.test_connection(model.as_deref()).await,
-                                Err(error) => Err(error),
-                            }
-                        }
+                    let result = match crate::ai::direct::DirectClient::new(config) {
+                        Ok(client) => client.test_connection(model.as_deref()).await,
+                        Err(error) => Err(error),
                     };
                     Event::AiTestResult { request_id, result }
                 });
@@ -31383,7 +31153,7 @@ mod ai_audio_tests {
     }
 
     #[test]
-    fn a_summary_count_is_bounded_to_what_the_panel_reads() {
+    fn a_summary_count_is_bounded_to_what_a_reply_reads() {
         let count = |line: &str| {
             let invocation = crate::ai::slash::parse_invocation(line).unwrap();
             summary_message_limit(&invocation, 40)
@@ -31630,7 +31400,7 @@ mod ai_audio_tests {
             .handle_command(Command::AiAutoReplyRun {
                 request_id: 7,
                 chat: CHAT.to_owned(),
-                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                config: crate::ai::DirectAiConfig::default(),
                 include_audio_transcripts: false,
             })
             .await;
@@ -31675,7 +31445,7 @@ mod ai_audio_tests {
             .handle_command(Command::AiAutoReplyRun {
                 request_id: 8,
                 chat: CHAT.to_owned(),
-                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                config: crate::ai::DirectAiConfig::default(),
                 include_audio_transcripts: false,
             })
             .await;
@@ -31802,13 +31572,11 @@ mod ai_audio_tests {
         }
     }
 
-    /// Mirroring every stored rule reads them all from the archive and
-    /// changes none of them; the per-rule panel call is the single-rule
-    /// sync the rule write already uses. The fixture panel address refuses
-    /// every connection, as other AI tests' loopback fixtures do.
+    /// Storing a rule writes the archive and nothing else: there is no sync
+    /// payload on the command and no other command is spawned for it.
     #[tokio::test]
-    async fn syncing_every_stored_rule_leaves_the_archive_unchanged() {
-        let (mut worker, _events, _commands, _wa) = receipt_tests::worker();
+    async fn storing_a_rule_keeps_it_in_the_archive_with_no_sync() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
         let other = "4917663430456@s.whatsapp.net";
         for (chat, mode) in [
             (CHAT, ChatAutoReplyMode::Draft),
@@ -31828,22 +31596,37 @@ mod ai_audio_tests {
                 )
                 .unwrap();
         }
-        let before = worker.archive.auto_reply_rules().unwrap();
+        let rule = ChatAutoReplyRule {
+            mode: ChatAutoReplyMode::AutoSend,
+            allow_group: true,
+            cooldown_secs: Some(45),
+        };
         worker
-            .handle_command(Command::SyncAllChatAutoReplyRules {
-                sync: Some(crate::ai::AiConfig {
-                    base_url: "http://127.0.0.1:9".into(),
-                    panel_token: crate::ai::PanelToken::new("token"),
-                    account_slug: "pessoal".into(),
-                    model: None,
-                    context_limit: 40,
-                    context_chars: 8_000,
-                    rules: Vec::new(),
-                    timeout_secs: 30,
-                }),
+            .handle_command(Command::SetChatAutoReply {
+                chat: CHAT.to_owned(),
+                rule,
             })
             .await;
-        assert_eq!(worker.archive.auto_reply_rules().unwrap(), before);
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::ChatAutoReplySaved {
+                chat,
+                rule: stored,
+                stored: true,
+            }) if chat == CHAT && stored == rule
+        ));
+        let rules = worker.archive.auto_reply_rules().unwrap();
+        let stored = |chat: &str| {
+            rules
+                .iter()
+                .find(|(id, _)| id == chat)
+                .map(|(_, rule)| *rule)
+        };
+        assert_eq!(stored(CHAT), Some(rule));
+        assert_eq!(
+            stored(other).map(|stored| stored.mode),
+            Some(ChatAutoReplyMode::AutoSend)
+        );
     }
 
     #[tokio::test]
@@ -32141,7 +31924,7 @@ mod ai_persona_tests {
             .handle_command(Command::AiPersonaDraft {
                 request_id: 1,
                 chat: CHAT.to_owned(),
-                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                config: crate::ai::DirectAiConfig::default(),
             })
             .await;
         assert!(matches!(
@@ -32160,7 +31943,7 @@ mod ai_persona_tests {
             .handle_command(Command::AiPersonaDraft {
                 request_id: 2,
                 chat: GROUP.into(),
-                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                config: crate::ai::DirectAiConfig::default(),
             })
             .await;
         assert!(matches!(
@@ -32174,34 +31957,9 @@ mod ai_persona_tests {
 
         worker
             .handle_command(Command::AiPersonaDraft {
-                request_id: 3,
-                chat: CHAT.into(),
-                config: AiBackendConfig::McpPanel(crate::ai::AiConfig {
-                    base_url: crate::ai::DEFAULT_BASE_URL.into(),
-                    panel_token: crate::ai::PanelToken::new("token"),
-                    account_slug: "conta".into(),
-                    model: None,
-                    context_limit: 40,
-                    context_chars: 8_000,
-                    rules: Vec::new(),
-                    timeout_secs: 5,
-                }),
-            })
-            .await;
-        assert!(matches!(
-            events.try_recv(),
-            Ok(Event::AiPersonaDraft {
-                request_id: 3,
-                chat: _,
-                result: Err(AiError::Validation),
-            })
-        ));
-
-        worker
-            .handle_command(Command::AiPersonaDraft {
                 request_id: 4,
                 chat: CHAT.into(),
-                config: AiBackendConfig::Direct(crate::ai::DirectAiConfig::default()),
+                config: crate::ai::DirectAiConfig::default(),
             })
             .await;
         assert!(matches!(

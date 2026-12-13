@@ -57,7 +57,7 @@ impl Archive {
     }
 
     /// Stores a chat's rule. `Off` is kept too, so an explicit "never here"
-    /// still overrides the panel's own default for that chat.
+    /// stays stored.
     pub fn set_auto_reply_rule(&self, chat: &str, rule: &ChatAutoReplyRule, at: i64) -> Result<()> {
         self.connection.execute(
             "INSERT INTO ai_auto_reply (chat, mode, allow_group, cooldown_secs, updated_at)
@@ -298,7 +298,6 @@ mod tests {
             can_send: true,
             is_group: true,
             max_per_hour: 12,
-            mcp_handles_autosend: false,
         };
 
         let now = Instant::now();

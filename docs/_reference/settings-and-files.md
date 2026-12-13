@@ -379,35 +379,30 @@ digit run, out of the context it sends to the AI.
 - **Ler áudios transcritos**: off by default. When on, a reply draft may read
   the text of the conversation's voice messages, and a voice message shows
   **Transcrever**. See [AI assistant](/using-zapwell/#ai-assistant).
-- **Modo do assistente**: **Painel MCP (token)** or **IA Direta**. The panel
-  mode sends the chat id for **Sugerir resposta** and a conversation summary,
-  so the panel reads that chat. **IA Direta** reads the conversation here and
-  sends its messages to the provider you chose.
+- **Provedor de IA**: a command-line tool, a local server, or an API. ZapWell
+  reads the conversation here and sends its messages only to the provider you
+  chose. API keys live in the OS keyring, never in this file.
 - **Regras da IA**: up to 20 free-text rules of 500 characters each, added,
   edited, switched off or removed here. They apply to every account and go
-  with every request to the provider or panel. In **IA Direta** they come
-  after ZapWell's own protections and the task and before the persona; the
-  panel receives them as a separate `rules` array and applies them if it
-  supports that field. They are stored as plain text in `settings.json`, so
+  with every request to the provider, after ZapWell's own protections and the
+  task and before the persona. They are stored as plain text in
+  `settings.json`, so
   use generic examples and never paste real messages, names, phone numbers or
   keys. See [AI assistant](/using-zapwell/#ai-assistant).
-- **Provedor de IA** (**IA Direta**): a command-line tool, a local server, or
-  an API. A command-line tool or a server on this computer keeps the
-  conversation here unless its model runs in the cloud. A command-line
-  provider may keep its own session history, and automatic replies are not
-  available with it; choose a panel or an API provider for those. See
+- **Provedor de IA**: a command-line tool, a local server, or an API. A
+  command-line tool or a server on this computer keeps the conversation here
+  unless its model runs in the cloud. A command-line provider may keep its
+  own session history, and automatic replies are not available with it;
+  choose an API provider or a local server for those. See
   [Command-line providers](/using-zapwell/#command-line-providers).
 - **Limite de contexto**: how many messages of the conversation a request may
-  read, from 5 to 100. In panel mode the panel reads this many; in **IA
-  Direta** the text limit below also caps the total.
-- **Limite de texto da conversa** (**IA Direta**): from 500 to 40,000
-  characters, 8,000 by default. The newest messages are kept whole, and the
-  newest one alone may be cut at the limit, with an ellipsis. Audio
-  transcripts count, and `/resumo N` still reads N messages while this limit
-  caps the total. A panel request that names a conversation also carries
-  `context_chars`, which a panel that supports it applies to its own read.
+  read, from 5 to 100; the text limit below also caps the total.
+- **Limite de texto da conversa**: from 500 to 40,000 characters, 8,000 by
+  default. The newest messages are kept whole, and the newest one alone may
+  be cut at the limit, with an ellipsis. Audio transcripts count, and
+  `/resumo N` still reads N messages while this limit caps the total.
 - **Personalidade (.md)**: a Markdown document with how you write, read for
-  assistant requests in **IA Direta**. It can be global or for one account.
+  assistant requests. It can be global or for one account.
   **Gerar da conversa** writes one from the open one-to-one chat. See
   [Writing a persona from a chat](/using-zapwell/#writing-a-persona-from-a-chat).
 
