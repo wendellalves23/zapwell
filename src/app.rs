@@ -1249,6 +1249,8 @@ pub struct App {
     control_commands: Option<std::sync::Arc<std::sync::Mutex<Vec<ControlCommand>>>>,
     /// Chats and messages from clicked notifications.
     notification_opens: std::sync::Arc<std::sync::Mutex<Vec<crate::notify::NotificationTarget>>>,
+    /// Messages whose notification's Reply action was clicked.
+    notification_replies: std::sync::Arc<std::sync::Mutex<Vec<crate::notify::NotificationReply>>>,
     notifications: crate::notify::Notifications,
     /// Unread count on the taskbar icon, where the desktop reads it. `None`
     /// for demo and test runs, which must not touch the real taskbar.
@@ -2532,6 +2534,7 @@ impl App {
             reopen: false,
             control_commands: None,
             notification_opens: Default::default(),
+            notification_replies: Default::default(),
             notifications: Default::default(),
             badge: None,
             app_lock,
@@ -3595,6 +3598,80 @@ impl App {
         }
     }
 
+    /// Opens the messages whose notification offered Reply, creating a window
+    /// when needed. The announced message loads, then its quote and the
+    /// composer are ready; nothing is marked read here.
+    fn handle_notification_replies(&mut self) {
+        let replies: Vec<crate::notify::NotificationReply> = std::mem::take(
+            &mut *self
+                .notification_replies
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()),
+        );
+        for reply in replies {
+            self.open_notification_reply(reply);
+        }
+    }
+
+    /// Opens one Reply click at its announced message with the quote ready.
+    /// A locked chat waits behind its folder, and no quote is armed there.
+    fn open_notification_reply(&mut self, reply: crate::notify::NotificationReply) {
+        // Behind the app lock the message, with its account, opens once
+        // unlocked, as a clicked notification does.
+        if self.app_lock.is_locked() {
+            self.app_lock.defer(crate::app_lock::Deferred::Reply(reply));
+            self.actions.push(Action::ShowWindow);
+            return;
+        }
+        // A running Add members round owns the window and would drop the open
+        // anyway, so no quote is left waiting behind it.
+        if self.add_members_busy() {
+            self.actions.push(Action::ShowWindow);
+            return;
+        }
+        let target = reply.target;
+        let Some(index) = self
+            .accounts
+            .iter()
+            .position(|account| account.id == target.account)
+        else {
+            return;
+        };
+        let Some(chat) = self.accounts[index]
+            .chats
+            .iter()
+            .find(|chat| chat.id == target.chat)
+        else {
+            return;
+        };
+        // A locked chat opens only inside its authenticated folder, and its
+        // quote is never armed from the notification.
+        let locked = chat.locked && !(index == self.active && self.locked_folder_open());
+        let writable = chat.can_send();
+        self.switch_account(&target.account);
+        if self.account().id != target.account {
+            return;
+        }
+        if locked {
+            self.actions.push(Action::OpenLockedFolder);
+            self.actions.push(Action::ShowWindow);
+            return;
+        }
+        match target.message {
+            Some(message) => {
+                self.actions.push(Action::OpenMessage {
+                    chat: target.chat.clone(),
+                    message: message.clone(),
+                });
+                if writable {
+                    self.reply_when_loaded = Some((target.chat, message));
+                }
+            }
+            None => self.actions.push(Action::OpenChat(target.chat)),
+        }
+        self.actions.push(Action::ShowWindow);
+    }
+
     fn clear_chat_notifications(&mut self, chat: &str) {
         let account = self.account().id.clone();
         self.notifications.clear(&account, chat);
@@ -3683,7 +3760,9 @@ impl App {
                 chat: chat_id.to_owned(),
                 message: Some(message.id.clone()),
             },
+            Some(crate::i18n::gettext(self.locale, "Reply").into_owned()),
             std::sync::Arc::clone(&self.notification_opens),
+            std::sync::Arc::clone(&self.notification_replies),
             move || waker.wake(),
             limited,
         );
@@ -3718,7 +3797,9 @@ impl App {
                 chat: chat_id.to_owned(),
                 message: Some(message.to_owned()),
             },
+            Some(crate::i18n::gettext(self.locale, "Reply").into_owned()),
             std::sync::Arc::clone(&self.notification_opens),
+            std::sync::Arc::clone(&self.notification_replies),
             move || waker.wake(),
             limited,
         );
@@ -3792,7 +3873,9 @@ impl App {
                 None,
                 notification_sound(&self.settings, None, false, false),
                 target,
+                None,
                 opened,
+                std::sync::Arc::clone(&self.notification_replies),
                 move || waker.wake(),
                 false,
             );
@@ -3828,7 +3911,9 @@ impl App {
                 picture,
                 sound,
                 target,
+                None,
                 opened,
+                std::sync::Arc::clone(&self.notification_replies),
                 move || waker.wake(),
                 false,
             );
@@ -3840,7 +3925,9 @@ impl App {
                 None,
                 self.settings.message_sound.clone(),
                 target,
+                None,
                 opened,
+                std::sync::Arc::clone(&self.notification_replies),
                 move || waker.wake(),
                 false,
             );
@@ -12986,6 +13073,7 @@ impl App {
         let wallpaper = self.account().settings.wallpaper_image.clone();
         self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
         self.handle_notification_opens();
+        self.handle_notification_replies();
         // Before this frame's pages: a reader who moved on ends the wait.
         self.end_pending_follow(ctx);
         self.handle_events();
@@ -13225,6 +13313,7 @@ impl App {
         use crate::app_lock::Deferred;
         let account = match &request {
             Deferred::Message(target) => target.account.clone(),
+            Deferred::Reply(reply) => reply.target.account.clone(),
             Deferred::Chat(_) | Deferred::Invite(_) => here.clone(),
         };
         self.actions.push(Action::SwitchAccount(account));
@@ -13239,6 +13328,7 @@ impl App {
                     });
                 }
             }
+            Deferred::Reply(reply) => self.open_notification_reply(reply),
             Deferred::Chat(request) => {
                 self.actions.push(Action::ShowWindow);
                 self.actions.push(Action::StartChat {
@@ -23890,6 +23980,8 @@ mod tests {
                 chat: chat.into(),
                 message: Some("m1".into()),
             },
+            None,
+            Default::default(),
             Default::default(),
             || {},
             false,
@@ -30954,6 +31046,201 @@ mod tests {
             Some("second"),
             "and brings the announced message into view"
         );
+    }
+
+    fn reply_to(
+        account: crate::model::AccountId,
+        chat: &str,
+        message: Option<&str>,
+    ) -> crate::notify::NotificationReply {
+        crate::notify::NotificationReply {
+            target: crate::notify::NotificationTarget {
+                account,
+                chat: chat.into(),
+                message: message.map(Into::into),
+            },
+        }
+    }
+
+    fn queued_reply(app: &mut App, reply: crate::notify::NotificationReply) {
+        app.notification_replies
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(reply);
+    }
+
+    /// The Reply action opens the announced message with the quote waiting
+    /// for it, brings the window up, and marks nothing read by itself.
+    #[test]
+    fn a_notification_reply_opens_the_message_with_its_quote_ready() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "1@s.whatsapp.net";
+        app.chats = vec![Chat::new(chat.into(), "Ada".into())];
+        app.conversations.entry(chat.into()).or_default().merge(
+            vec![message(chat, "first", 1), message(chat, "second", 2)],
+            false,
+        );
+        queued_reply(
+            &mut app,
+            reply_to(crate::model::AccountId::first(), chat, Some("second")),
+        );
+
+        app.handle_notification_replies();
+        assert!(app.actions.contains(&Action::ShowWindow));
+        assert!(app.actions.contains(&Action::OpenMessage {
+            chat: chat.into(),
+            message: "second".into(),
+        }));
+        app.apply_actions(&ctx);
+
+        assert_eq!(app.open_chat.as_deref(), Some(chat));
+        assert_eq!(app.scroll_anchor.as_deref(), Some("second"));
+        assert_eq!(
+            app.reply_when_loaded,
+            Some((chat.into(), "second".into())),
+            "the quote starts once the message has loaded"
+        );
+        let commands: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, Command::MarkRead { .. })),
+            "opening a notification reply does not read the chat: {commands:?}"
+        );
+    }
+
+    /// A notification without a message id (a call, or a return with no
+    /// message) opens the chat and arms no quote.
+    #[test]
+    fn a_notification_reply_without_a_message_arms_no_quote() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let chat = "1@s.whatsapp.net";
+        app.chats = vec![Chat::new(chat.into(), "Ada".into())];
+        queued_reply(
+            &mut app,
+            reply_to(crate::model::AccountId::first(), chat, None),
+        );
+
+        app.handle_notification_replies();
+        assert!(app.actions.contains(&Action::OpenChat(chat.into())));
+        assert!(app.actions.contains(&Action::ShowWindow));
+        app.apply_actions(&ctx);
+
+        assert_eq!(app.open_chat.as_deref(), Some(chat));
+        assert_eq!(app.reply_when_loaded, None);
+        assert_eq!(app.reply_to, None);
+    }
+
+    /// A reply click for a chat the account no longer lists changes nothing.
+    #[test]
+    fn a_notification_reply_for_a_missing_chat_is_dropped() {
+        let mut app = app();
+        queued_reply(
+            &mut app,
+            reply_to(
+                crate::model::AccountId::first(),
+                "missing@s.whatsapp.net",
+                Some("m1"),
+            ),
+        );
+
+        app.handle_notification_replies();
+
+        assert!(app.actions.is_empty());
+        assert!(app.app_lock.deferred.is_empty());
+        assert_eq!(app.reply_when_loaded, None);
+    }
+
+    /// A read-only chat opens at the message, but its composer cannot quote.
+    #[test]
+    fn a_notification_reply_in_a_read_only_chat_arms_no_quote() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let chat = "1@g.us";
+        let mut read_only = Chat::new(chat.into(), "Announcements".into());
+        read_only.read_only = true;
+        app.chats = vec![read_only];
+        app.conversations
+            .entry(chat.into())
+            .or_default()
+            .merge(vec![message(chat, "m1", 1)], false);
+        queued_reply(
+            &mut app,
+            reply_to(crate::model::AccountId::first(), chat, Some("m1")),
+        );
+
+        app.handle_notification_replies();
+        app.apply_actions(&ctx);
+
+        assert_eq!(app.open_chat.as_deref(), Some(chat));
+        assert_eq!(app.reply_when_loaded, None);
+        assert_eq!(app.reply_to, None);
+    }
+
+    /// A locked chat enters its folder instead of opening, and arms no quote.
+    #[test]
+    fn a_notification_reply_in_a_locked_chat_opens_the_locked_folder() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.settings.set_chat_lock_code(Some("123456"));
+        let chat = "1@s.whatsapp.net";
+        let mut locked = Chat::new(chat.into(), "Ada".into());
+        locked.locked = true;
+        app.chats = vec![locked];
+        queued_reply(
+            &mut app,
+            reply_to(crate::model::AccountId::first(), chat, Some("m1")),
+        );
+
+        app.handle_notification_replies();
+        assert!(app.actions.contains(&Action::OpenLockedFolder));
+        assert!(app.actions.contains(&Action::ShowWindow));
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::OpenMessage { .. })),
+            "the locked chat is not opened from the notification"
+        );
+        app.apply_actions(&ctx);
+
+        assert_eq!(app.dialog, Some(Dialog::UnlockLockedChats));
+        assert_eq!(app.open_chat, None);
+        assert_eq!(app.reply_when_loaded, None);
+        assert_eq!(app.reply_to, None);
+    }
+
+    /// A reply click for another number switches to it and opens the message
+    /// there, leaving the account on screen untouched.
+    #[test]
+    fn a_notification_reply_for_a_hidden_account_switches_to_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        let chat = "15550003333@s.whatsapp.net";
+        let second = AccountId::parse("2").unwrap();
+        app.accounts[1].chats = vec![Chat::new(chat.into(), "Grace".into())];
+        app.accounts[1]
+            .conversations
+            .entry(chat.into())
+            .or_default()
+            .merge(vec![message(chat, "m1", 1)], false);
+        queued_reply(&mut app, reply_to(second.clone(), chat, Some("m1")));
+
+        app.handle_notification_replies();
+        assert_eq!(
+            app.account().id,
+            second,
+            "the click switches to its account"
+        );
+        assert_eq!(app.reply_when_loaded, Some((chat.into(), "m1".into())));
+        app.apply_actions(&ctx);
+
+        assert_eq!(app.open_chat.as_deref(), Some(chat));
+        assert_eq!(app.accounts[0].reply_when_loaded, None);
     }
 
     /// Builds a synthetic voice message fixture without reading the user archive.
@@ -38555,6 +38842,49 @@ mod app_lock_tests {
         assert_eq!(app.open_chat.as_deref(), Some(CHAT), "opened once unlocked");
     }
 
+    /// A Reply click behind the lock waits with its account and message, then
+    /// opens that message with its quote ready after the unlock.
+    #[test]
+    fn a_notification_reply_waits_for_the_unlock_then_arms_the_quote() {
+        let ctx = egui::Context::default();
+        let mut app = app_with(settings(Some(PASSWORD)));
+        let message = incoming(&mut app);
+        app.conversations
+            .entry(CHAT.into())
+            .or_default()
+            .merge(vec![message.clone()], false);
+        app.notification_replies
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(crate::notify::NotificationReply {
+                target: crate::notify::NotificationTarget {
+                    account: crate::model::AccountId::first(),
+                    chat: CHAT.into(),
+                    message: Some(message.id.clone()),
+                },
+            });
+
+        app.handle_notification_replies();
+        assert_eq!(app.open_chat, None, "the lock hides the chat");
+        assert!(app.actions.contains(&Action::ShowWindow));
+        assert!(matches!(
+            app.app_lock.deferred.as_slice(),
+            [crate::app_lock::Deferred::Reply(reply)]
+                if reply.target.chat == CHAT
+                    && reply.target.message.as_deref() == Some(message.id.as_str())
+        ));
+
+        try_password(&mut app, &ctx, PASSWORD);
+
+        assert_eq!(app.open_chat.as_deref(), Some(CHAT), "opened once unlocked");
+        assert_eq!(
+            app.reply_when_loaded,
+            Some((CHAT.into(), message.id)),
+            "the quote waits for the message to load"
+        );
+        assert_eq!(app.reply_to, None, "and has not started yet");
+    }
+
     /// Scheduling is private content changing the queue, so the lock drops
     /// both the submission and a cancellation.
     #[test]
@@ -38844,6 +39174,7 @@ mod app_lock_tests {
             Some(std::path::Path::new("/fixture/ada.jpg"))
         );
         assert_eq!(shown.sound, crate::settings::NotificationSound::Alert);
+        assert!(!shown.reply, "a snooze return offers no Reply");
         assert!(
             app.toasts
                 .iter()
@@ -39174,6 +39505,7 @@ mod app_lock_tests {
         let shown = app.notifications.shown.last().unwrap().clone();
         assert_eq!(shown.title, "Ada Lovelace");
         assert_eq!(shown.body, "the engine is ready");
+        assert!(shown.reply, "an incoming message offers Reply");
 
         app.lock_app();
         app.maybe_notify(CHAT, &message);
@@ -39181,6 +39513,7 @@ mod app_lock_tests {
         assert_eq!(shown.title, "ZapWell");
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
+        assert!(shown.reply, "Reply stays offered behind the lock");
         assert_eq!(
             shown.sound, app.settings.message_sound,
             "the chat's own sound would name it"
@@ -39217,6 +39550,7 @@ mod app_lock_tests {
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
         assert_eq!(shown.sound, app.settings.message_sound);
+        assert!(shown.reply, "the reader may still reply privately");
 
         app.settings.notification_content = true;
         app.maybe_notify(CHAT, &message);

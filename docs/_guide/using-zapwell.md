@@ -1318,7 +1318,12 @@ badge stay with the app when its window is closed and reopened. A macOS
 source build run through Cargo uses ZapWell's icon too. Starting hidden
 lets you open the first window from the menu-bar menu. On Linux and
 Windows, notifications show the chat picture. On Linux, Windows, and macOS, a
-click on a notification opens the chat at the message it announced. This holds for the 32 most recent tracked notifications on all three platforms;
+click on a notification opens the chat at the message it announced. New-message
+notifications also offer **Reply**, which opens the chat at that message with
+the quote ready and the composer focused. This version has no inline typing in
+the notification itself: use the **Reply** button. The action respects the app
+lock, asking you to unlock first, and is not offered on calls or snooze returns.
+This holds for the 32 most recent tracked notifications on all three platforms;
 older notifications remain in system history without a message click listener.
 Reading a chat removes its tracked notifications, including Windows toasts.
 On Windows, while every display is off, ZapWell leaves new-message notifications

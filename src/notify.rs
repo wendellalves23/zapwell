@@ -31,6 +31,14 @@ pub struct NotificationTarget {
     pub message: Option<String>,
 }
 
+/// A notification's Reply action was clicked. The target is the announced
+/// chat and message, which the window opens with its reply quote ready. A
+/// later inline phase may carry the typed text here, beside the target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationReply {
+    pub target: NotificationTarget,
+}
+
 /// The key a call's notification waits under, apart from the chat's message
 /// notifications: answering a call takes back its own notification and leaves
 /// a message that arrived meanwhile on the desktop.
@@ -102,6 +110,8 @@ pub struct Shown {
     pub body: String,
     pub picture: Option<PathBuf>,
     pub sound: NotificationSound,
+    /// Whether the notification offered the Reply action.
+    pub reply: bool,
 }
 
 impl Notifications {
@@ -258,6 +268,8 @@ impl Notifications {
     }
 
     /// Shows a notification; platform delivery runs outside the interface thread.
+    /// An offered `reply` label adds the Reply action, which hands the same
+    /// target back through `replies` instead of opening it.
     #[expect(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -266,7 +278,9 @@ impl Notifications {
         picture: Option<PathBuf>,
         sound: NotificationSound,
         target: NotificationTarget,
+        reply: Option<String>,
         opened: Arc<Mutex<Vec<NotificationTarget>>>,
+        replies: Arc<Mutex<Vec<NotificationReply>>>,
         wake: impl Fn() + Send + 'static,
         limited: bool,
     ) {
@@ -287,6 +301,7 @@ impl Notifications {
                 body,
                 picture,
                 sound,
+                reply: reply.is_some(),
             });
             #[cfg(test)]
             self.test_cancelled.push(cancelled);
@@ -312,7 +327,9 @@ impl Notifications {
                     picture.as_deref(),
                     &sound,
                     target,
+                    reply,
                     opened,
+                    replies,
                     wake,
                     cancelled,
                     failed,
@@ -458,6 +475,25 @@ fn notification_app_id() -> &'static str {
     }
 }
 
+/// Which action a notification event names, if it is one ZapWell offered.
+/// `Activated` is the ordinary click; Linux and FreeBSD also report `default`
+/// as an action, and other desktops use only the body click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Click {
+    Open,
+    Reply,
+}
+
+fn click(event: &fastframe_notifications::Event) -> Option<Click> {
+    use fastframe_notifications::Event;
+    match event {
+        Event::Activated => Some(Click::Open),
+        Event::Action(id) if id == "default" => Some(Click::Open),
+        Event::Action(id) if id == "reply" => Some(Click::Reply),
+        _ => None,
+    }
+}
+
 /// Fastframe owns the platform adapters and one bounded native worker. This
 /// thread only keeps ZapWell's account-scoped cancellation and click routing.
 #[expect(clippy::too_many_arguments)]
@@ -467,7 +503,9 @@ fn deliver(
     picture: Option<&std::path::Path>,
     sound: &NotificationSound,
     target: NotificationTarget,
+    reply: Option<String>,
     opened: Arc<Mutex<Vec<NotificationTarget>>>,
+    replies: Arc<Mutex<Vec<NotificationReply>>>,
     wake: impl Fn() + Send + 'static,
     mut cancelled: tokio::sync::oneshot::Receiver<Stop>,
     failed: impl FnOnce(),
@@ -521,6 +559,7 @@ fn deliver(
             wait
         } else { false };
         let mut notification = Notification::new(title).body(body).category("im.received").sound(native_sound(sound)).action("default", "Open");
+        if let Some(reply) = reply { notification = notification.action("reply", reply); }
         if let Some(picture) = picture { notification = notification.image(picture); }
         let (events, mut responses) = tokio::sync::mpsc::unbounded_channel();
         let handle = match client.show_with(notification, move |event| { let _ = events.send(event); }) {
@@ -537,13 +576,24 @@ fn deliver(
                 response = responses.recv() => match response {
                     Some(Event::Shown) if may_wait => {},
                     Some(Event::Shown) => return,
-                    Some(Event::Activated) => {
-                        opened.lock().unwrap_or_else(|p| p.into_inner()).push(target);
+                    Some(Event::Failed(error)) => { log::debug!("native notification unavailable: {error}"); failed(); return; }
+                    Some(event) => {
+                        match click(&event) {
+                            Some(Click::Open) => {
+                                opened.lock().unwrap_or_else(|p| p.into_inner()).push(target);
+                            }
+                            Some(Click::Reply) => {
+                                replies
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .push(NotificationReply { target });
+                            }
+                            None => return,
+                        }
                         wake();
                         return;
                     }
-                    Some(Event::Failed(error)) => { log::debug!("native notification unavailable: {error}"); failed(); return; }
-                    _ => return,
+                    None => return,
                 }
             }
         }
@@ -598,6 +648,57 @@ mod tests {
             native_sound(&NotificationSound::None),
             fastframe_notifications::Sound::Silent
         );
+    }
+
+    /// A click on the body opens the chat; a click on the Reply action routes
+    /// the same target to the reply queue; an action ZapWell never offered
+    /// does nothing. The desktop side of delivery is not reached here.
+    #[test]
+    fn a_reply_action_goes_to_the_reply_queue_and_an_unknown_one_nowhere() {
+        use fastframe_notifications::Event;
+        assert_eq!(click(&Event::Activated), Some(Click::Open));
+        assert_eq!(click(&Event::Action("default".into())), Some(Click::Open));
+        assert_eq!(click(&Event::Action("reply".into())), Some(Click::Reply));
+        assert_eq!(click(&Event::Action("elsewhere".into())), None);
+        assert_eq!(click(&Event::Dismissed), None);
+    }
+
+    /// The reply offer reaches the native notification, and the recorded
+    /// test form says whether it was offered.
+    #[test]
+    fn an_offered_reply_is_recorded_on_the_notification() {
+        let mut notifications = Notifications::default();
+        let target = NotificationTarget {
+            account: account("1"),
+            chat: "a".into(),
+            message: Some("m1".into()),
+        };
+        notifications.show(
+            "Ada".into(),
+            "Hello".into(),
+            None,
+            NotificationSound::None,
+            target.clone(),
+            Some("Reply".into()),
+            Default::default(),
+            Default::default(),
+            || {},
+            false,
+        );
+        notifications.show(
+            "Ada".into(),
+            "Hello".into(),
+            None,
+            NotificationSound::None,
+            target,
+            None,
+            Default::default(),
+            Default::default(),
+            || {},
+            false,
+        );
+        assert!(notifications.shown[0].reply);
+        assert!(!notifications.shown[1].reply);
     }
 
     #[test]
@@ -830,6 +931,8 @@ mod tests {
                 chat: "test".into(),
                 message: Some("test-message".into()),
             },
+            Some("Reply".into()),
+            Default::default(),
             Default::default(),
             || {},
             false,
@@ -853,6 +956,8 @@ mod tests {
                     chat: chat.into(),
                     message: Some("m1".into()),
                 },
+                None,
+                Default::default(),
                 Default::default(),
                 || {},
                 false,

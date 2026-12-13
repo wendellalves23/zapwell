@@ -225,6 +225,8 @@ fn run(work: Work) -> Outcome {
 pub enum Deferred {
     /// A clicked notification's message, with its account.
     Message(crate::notify::NotificationTarget),
+    /// A clicked notification's Reply action, with its account and message.
+    Reply(crate::notify::NotificationReply),
     /// A chat a link named, with the text it carried.
     Chat(crate::target::Request),
     /// The code of a group invite a link named.
