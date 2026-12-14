@@ -1,6 +1,9 @@
 //! The Ctrl+K quick switcher: one field over chats and contacts, message
 //! hits split into words and phrases and media (labelled by kind), then
 //! labels and accounts, plus the rail's destinations and a few actions.
+//! Tabs under the field (All by default on every open) filter those
+//! groups, and the dialog takes a window-sized share of the window with
+//! its results area always at full height.
 //! It is a dialog of its own: the field keeps keyboard focus, the
 //! arrows move a cursor over the rows (exposed to a screen reader through
 //! `list_nav`, never by moving focus), Enter or a click activates the row
@@ -29,6 +32,21 @@ use super::widgets;
 pub struct SwitcherState {
     pub query: String,
     pub cursor: usize,
+    /// The tab under the field filtering the sections. Session state of
+    /// this opening only: `SwitcherState::new` makes it `All` again every
+    /// time the switcher opens, so the tab never persists across a close.
+    pub tab: SwitcherTab,
+    /// Set by the keyboard handler when an arrow step moved the cursor,
+    /// so the next drawn frame scrolls it into view, once. Hover moves
+    /// the cursor too but never sets this: scrolling to a hovered row
+    /// slides a new row under a stationary pointer, which then selects
+    /// itself and scrolls again, until the list runs to its end. `show`
+    /// consumes and clears it.
+    pub scroll_to_cursor: bool,
+    /// Set on opening and whenever the query or tab changes, so the
+    /// next drawn frame starts the list at its top instead of keeping
+    /// the previous query's offset. `show` consumes and clears it.
+    pub reset_scroll: bool,
     pub focus_before: Option<egui::Id>,
     /// The field takes focus on the next frame drawn, then this clears.
     pub focus_field: bool,
@@ -47,12 +65,95 @@ impl SwitcherState {
         Self {
             query: String::new(),
             cursor: 0,
+            tab: SwitcherTab::All,
+            scroll_to_cursor: false,
+            reset_scroll: true,
             focus_before,
             focus_field: true,
             message_hits: Vec::new(),
             hits_query: None,
             search_due: None,
         }
+    }
+}
+
+/// One tab under the search field. `All` keeps every section in its drawn
+/// order (including Labels, Accounts, Go to and Actions); each other tab
+/// shows only its own section. The order here is the tab row's order and
+/// the Ctrl+1 to Ctrl+5 jump order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwitcherTab {
+    #[default]
+    All,
+    Chats,
+    Contacts,
+    Words,
+    Media,
+}
+
+impl SwitcherTab {
+    pub const EVERY: [Self; 5] = [
+        Self::All,
+        Self::Chats,
+        Self::Contacts,
+        Self::Words,
+        Self::Media,
+    ];
+
+    /// The tab's place in `EVERY`, for its stable chip id and jumps.
+    fn index(self) -> usize {
+        match self {
+            Self::All => 0,
+            Self::Chats => 1,
+            Self::Contacts => 2,
+            Self::Words => 3,
+            Self::Media => 4,
+        }
+    }
+
+    /// The tab Ctrl+`number` (1-based in `EVERY`) jumps to, if any.
+    pub(crate) fn from_jump(number: usize) -> Option<Self> {
+        number
+            .checked_sub(1)
+            .and_then(|index| Self::EVERY.get(index).copied())
+    }
+
+    /// The next tab, wrapping after Media back to All.
+    pub(crate) fn next(self) -> Self {
+        Self::EVERY[(self.index() + 1) % Self::EVERY.len()]
+    }
+
+    /// The previous tab, wrapping before All back to Media.
+    pub(crate) fn previous(self) -> Self {
+        Self::EVERY[(self.index() + Self::EVERY.len() - 1) % Self::EVERY.len()]
+    }
+
+    /// The one section this tab shows, or `None` for `All`, which shows
+    /// every section.
+    fn section(self) -> Option<Section> {
+        match self {
+            Self::All => None,
+            Self::Chats => Some(Section::Chats),
+            Self::Contacts => Some(Section::Contacts),
+            Self::Words => Some(Section::Words),
+            Self::Media => Some(Section::Media),
+        }
+    }
+
+    fn title(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            // An existing msgid (the chat list filter's), reused as is.
+            Self::All => gettext(locale, "All"),
+            Self::Chats => Section::Chats.title(locale),
+            Self::Contacts => Section::Contacts.title(locale),
+            Self::Words => Section::Words.title(locale),
+            Self::Media => Section::Media.title(locale),
+        }
+    }
+
+    /// Stable id of this tab's chip, for tests and the demo.
+    pub fn chip_id(self) -> egui::Id {
+        egui::Id::unique(("switcher-tab", self.index()))
     }
 }
 
@@ -189,6 +290,57 @@ fn sections(app: &App, query: &str) -> Vec<(Section, Vec<Entry>)> {
         (Section::GoTo, go_entries(app, &needle)),
         (Section::Actions, act_entries(app, &needle)),
     ]
+}
+
+/// The sections one tab shows: `All` keeps every section in order, any
+/// other tab only its own. Sections keep their (possibly empty) place, so
+/// the Words searching placeholder still has its section to hang from
+/// when the Words tab (or All) is showing.
+fn sections_for_tab(
+    listed: Vec<(Section, Vec<Entry>)>,
+    tab: SwitcherTab,
+) -> Vec<(Section, Vec<Entry>)> {
+    match tab.section() {
+        None => listed,
+        Some(wanted) => listed
+            .into_iter()
+            .filter(|(section, _)| *section == wanted)
+            .collect(),
+    }
+}
+
+/// Every row the given tab offers for `query`: the sections filtered to
+/// the tab, flattened. The keyboard walks exactly this list.
+pub(crate) fn entries_for_tab(app: &App, query: &str, tab: SwitcherTab) -> Vec<Entry> {
+    sections_for_tab(sections(app, query), tab)
+        .into_iter()
+        .flat_map(|(_, list)| list)
+        .collect()
+}
+
+/// How many rows one tab carries, from the already capped sections:
+/// `All` counts every section's rows, any other tab its own. While a
+/// message scan is pending the message-derived tabs (All, Words and
+/// Media) carry no count (`None`), as a pending Words heading carries
+/// none: the hits have not landed, so any number would be a false final
+/// answer. The chats and contacts tabs are answered from memory at once
+/// and always carry their count.
+fn tab_count(listed: &[(Section, Vec<Entry>)], tab: SwitcherTab, pending: bool) -> Option<usize> {
+    if pending
+        && matches!(
+            tab,
+            SwitcherTab::All | SwitcherTab::Words | SwitcherTab::Media
+        )
+    {
+        return None;
+    }
+    Some(match tab.section() {
+        None => listed.iter().map(|(_, list)| list.len()).sum(),
+        Some(wanted) => listed
+            .iter()
+            .find(|(section, _)| *section == wanted)
+            .map_or(0, |(_, list)| list.len()),
+    })
 }
 
 /// How well `key` (a search key) matches `needle`: a name prefix beats a
@@ -811,21 +963,91 @@ pub(super) fn short_name_for(account: &Account, id: &str, name: &str) -> String 
 }
 
 /// The results list takes at most this fraction of the window height…
-const RESULTS_MAX_FRACTION: f32 = 0.70;
-/// …less the room the heading and the search field need above it, so the
-/// field is never clipped out of the dialog on a short window.
-const RESULTS_CHROME: f32 = 112.0;
-/// The list never shrinks below this, whatever the window…
-const RESULTS_MIN: f32 = 120.0;
+const RESULTS_MAX_FRACTION: f32 = 0.80;
+/// …less the room the heading, the search field and the tab row need
+/// above it, so neither is ever clipped out of the dialog on a short
+/// window: the dialog margins (44) plus the heading (about 22) plus the
+/// gaps and the field (about 46) plus the tab row and its gaps (about
+/// 40) come to 152.
+const RESULTS_CHROME: f32 = 152.0;
+/// The room the whole dialog chrome actually takes around the list,
+/// measured at the minimum window (margins and stroke, heading, field,
+/// tab row and every gap between them: 176 points, taken here as 180
+/// for a little slack across fonts). The room cap in `results_height`
+/// uses this, not the fraction budget above, so the clamped dialog
+/// fits inside even the smallest reachable window instead of spilling
+/// past its top and bottom edges.
+const RESULTS_ROOM: f32 = 180.0;
+/// The list never shrinks below this where the window has room for it…
+const RESULTS_MIN: f32 = 240.0;
 /// …and never grows past this on a tall one.
-const RESULTS_MAX: f32 = 600.0;
+const RESULTS_MAX: f32 = 780.0;
 
 /// How tall the results list is in a window `window_h` points high: up to
-/// 70 percent of it, less the heading and field above the list, clamped
-/// so the field still fits on a short window and the list stops growing
-/// on a tall one. At 800 points that is 448 points of rows.
+/// 80 percent of it, less the heading, field and tab row above the list,
+/// clamped so they still fit on a short window and the list stops growing
+/// on a tall one. At 800 points that is 488 points of rows. The clamp is
+/// then capped by the room the window actually leaves above the chrome
+/// (`RESULTS_ROOM`, never below 120), so at the smallest reachable
+/// window (300 points, where the 240 floor alone plus the chrome would
+/// overflow it) the dialog still fits whole: below reachable heights
+/// the room cap, not the floor, owns the answer. The list always
+/// reserves exactly this height (see `show`): a query with one result
+/// gets the same dialog as one with many.
 pub(crate) fn results_height(window_h: f32) -> f32 {
-    (window_h * RESULTS_MAX_FRACTION - RESULTS_CHROME).clamp(RESULTS_MIN, RESULTS_MAX)
+    (window_h * RESULTS_MAX_FRACTION - RESULTS_CHROME)
+        .clamp(RESULTS_MIN, RESULTS_MAX)
+        .min((window_h - RESULTS_ROOM).max(120.0))
+}
+
+/// How wide the dialog is in a window `window_w` points wide: three
+/// quarters of it, capped at 920, and never more than the window less
+/// the margins beside the dialog (with a 180 floor for a tiny window).
+/// There is deliberately no 420 floor in the clamp: at a 480-wide
+/// window three quarters is 360 and the margin guard owns the result,
+/// where a 420 floor would fight it; three quarters reaches 420 on its
+/// own at 560 wide, where the guard (512) no longer binds. At 1180
+/// points this is 885, at 1600 the 920 cap.
+pub(crate) fn results_width(window_w: f32) -> f32 {
+    (window_w * 0.75)
+        .clamp(180.0, 920.0)
+        .min((window_w - 48.0).max(180.0))
+}
+
+/// Where the switcher dialog anchors from the window's top when ZapWell
+/// draws its own caption buttons and a centered dialog would sit under
+/// them: the caption row's height plus a small margin, or 0 for the
+/// centered default (no drawn title bar, or a window tall enough that
+/// the centered dialog already clears the captions). The dialogs layer
+/// anchors the modal there; `list_height` shrinks the list to fit below
+/// it, so neither end spills out of a short window.
+pub(crate) fn caption_anchor_offset(ctx: &egui::Context) -> f32 {
+    if !theme::drawn_titlebar(ctx) {
+        return 0.0;
+    }
+    let window_h = ctx.content_rect().height();
+    let caption = theme::caption_footprint(ctx).height;
+    let dialog_h = results_height(window_h) + RESULTS_ROOM;
+    if (window_h - dialog_h) / 2.0 >= caption {
+        0.0
+    } else {
+        caption + 6.0
+    }
+}
+
+/// How tall the results list is in this window: `results_height`, and
+/// when the dialog anchors below the caption row, no taller than the
+/// room that leaves below it (floored, so a minimum window still shows
+/// a row or two under the captions rather than nothing).
+pub(crate) fn list_height(ctx: &egui::Context) -> f32 {
+    let window_h = ctx.content_rect().height();
+    let base = results_height(window_h);
+    let offset = caption_anchor_offset(ctx);
+    if offset <= 0.0 {
+        base
+    } else {
+        base.min((window_h - offset - RESULTS_ROOM).max(48.0))
+    }
 }
 
 /// The dialog body: the heading, the field, and the rows. The field's
@@ -877,6 +1099,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if query != state.query {
             state.query.clone_from(&query);
             state.cursor = 0;
+            state.scroll_to_cursor = false;
+            state.reset_scroll = true;
             if state.query.trim().is_empty() {
                 state.message_hits.clear();
                 state.hits_query = None;
@@ -886,7 +1110,58 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    let listed = sections(app, &query);
+    let listed_all = sections(app, &query);
+    let loading = search_pending(app);
+    let locale = app.locale;
+    let selected_tab = app
+        .switcher
+        .as_ref()
+        .map(|state| state.tab)
+        .unwrap_or_default();
+    // The tab row under the field, in a horizontally scrolling strip so
+    // a narrow dialog clips no tab and never pushes the field out. The
+    // count is baked into the chip's label ("Chats (1)", as the section
+    // headings write it) with a zero count argument, so the chip's own
+    // accessible label is that text and not its "{label}, {count}
+    // unread" filter wording; the chip still reports itself selected
+    // or not through `WidgetInfo::selected`.
+    ui.add_space(4.0);
+    let mut clicked_tab: Option<SwitcherTab> = None;
+    widgets::chip_scroll_row(ui, "switcher-tabs", |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            for tab in SwitcherTab::EVERY {
+                let label = heading_text(&tab.title(locale), tab_count(&listed_all, tab, loading));
+                let chip = widgets::filter_chip(ui, &palette, &label, 0, tab == selected_tab);
+                #[cfg(any(test, feature = "demo"))]
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(tab.chip_id(), chip.rect));
+                if chip.clicked() {
+                    clicked_tab = Some(tab);
+                }
+            }
+        });
+    });
+    if let Some(clicked) = clicked_tab
+        && let Some(state) = app.switcher.as_mut()
+    {
+        state.tab = clicked;
+        state.cursor = 0;
+        state.scroll_to_cursor = false;
+        state.reset_scroll = true;
+        // Clicking a chip must not take typing away from the field:
+        // it retakes focus next frame, as it does on opening.
+        state.focus_field = true;
+    }
+    let tab = app
+        .switcher
+        .as_ref()
+        .map(|state| state.tab)
+        .unwrap_or_default();
+    // Filter before anything counts rows, so the cursor clamp, the flat
+    // list the arrows walk and every heading below speak for the tab on
+    // screen only.
+    let listed = sections_for_tab(listed_all, tab);
     let total: usize = listed.iter().map(|(_, list)| list.len()).sum();
     if let Some(state) = app.switcher.as_mut()
         && state.cursor >= total
@@ -894,26 +1169,45 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         state.cursor = total.saturating_sub(1);
     }
     let cursor = app.switcher.as_ref().map(|state| state.cursor).unwrap_or(0);
-    let loading = search_pending(app);
-    ui.add_space(8.0);
-    if total == 0 && !loading {
-        theme::text(
-            ui,
-            gettext(app.locale, "No results"),
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        return;
+    // The keyboard's scroll signal and the query/tab reset are spent
+    // on this frame: only a keyboard step scrolls (hover, the wheel
+    // and scrollbar drags move the viewport freely, and nothing here
+    // pulls it back), and a reset starts the list at its top once.
+    let scroll_to_cursor = app
+        .switcher
+        .as_ref()
+        .map(|state| state.scroll_to_cursor)
+        .unwrap_or(false);
+    let reset_scroll = app
+        .switcher
+        .as_ref()
+        .map(|state| state.reset_scroll)
+        .unwrap_or(false);
+    if let Some(state) = app.switcher.as_mut() {
+        state.scroll_to_cursor = false;
+        state.reset_scroll = false;
     }
+    ui.add_space(8.0);
     let list_id = egui::Id::unique("switcher-list");
-    let height = results_height(ui.ctx().content_rect().height());
+    let height = list_height(ui.ctx());
+    let width = ui.available_width();
     let mut index = 0usize;
     let mut active_row: Option<egui::Id> = None;
-    egui::ScrollArea::vertical()
-        .id_salt("switcher-results")
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
+    let mut list_rect = Rect::ZERO;
+    // Reserve the full height whatever the results: the allocate gives
+    // the scroll area exactly this much room and it does not shrink to
+    // its content, so one result shows the same dialog as many.
+    ui.allocate_ui_with_layout(vec2(width, height), Layout::top_down(Align::Min), |ui| {
+        ui.set_width(width);
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("switcher-results")
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, false]);
+        if reset_scroll {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        let output = scroll.show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             super::list_nav::container(
                 ui,
@@ -922,73 +1216,96 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 || gettext(app.locale, "Quick switcher results").into_owned(),
                 total,
             );
-            for (section, list) in &listed {
-                let group_title = section.title(app.locale);
-                if list.is_empty() {
-                    // While the scan runs, say so under the first message
-                    // group, where the hits will land; only an answer that
-                    // arrived may be empty, and there is exactly one such
-                    // placeholder while the scan runs.
-                    if *section == Section::Words && loading {
-                        // No count yet: the scan has not landed, so a
-                        // "(0)" would read as a final answer.
-                        section_heading(ui, &palette, &group_title, None);
-                        ui.horizontal(|ui| {
-                            ui.add_space(14.0);
-                            crate::motion::egui_spinner(ui);
-                            theme::text(
-                                ui,
-                                gettext(app.locale, "Searching…"),
-                                theme::regular(13.0),
-                                palette.secondary,
-                            );
-                        });
-                        ui.add_space(6.0);
-                    }
-                    continue;
-                }
-                section_heading(ui, &palette, &group_title, Some(list.len()));
-                for entry in list {
-                    let row_index = index;
-                    index += 1;
-                    let selected = row_index == cursor;
-                    let salt = entry_salt(entry);
-                    let builder = super::list_nav::row_builder(ui, salt.as_str(), list_id);
-                    let mut row_id: Option<egui::Id> = None;
-                    let mut rect = Rect::ZERO;
-                    ui.scope_builder(builder, |ui| {
-                        row_id = Some(ui.scope_id());
-                        rect = row(app, ui, entry, selected, row_index, &group_title);
-                        if selected {
-                            active_row = Some(ui.scope_id());
+            if total == 0 && !loading {
+                theme::text(
+                    ui,
+                    gettext(app.locale, "No results"),
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+            } else {
+                for (section, list) in &listed {
+                    let group_title = section.title(app.locale);
+                    if list.is_empty() {
+                        // While the scan runs, say so under the first message
+                        // group, where the hits will land; only an answer that
+                        // arrived may be empty, and there is exactly one such
+                        // placeholder while the scan runs.
+                        if *section == Section::Words && loading {
+                            // No count yet: the scan has not landed, so a
+                            // "(0)" would read as a final answer.
+                            section_heading(ui, &palette, &group_title, None);
+                            ui.horizontal(|ui| {
+                                ui.add_space(14.0);
+                                crate::motion::egui_spinner(ui);
+                                theme::text(
+                                    ui,
+                                    gettext(app.locale, "Searching…"),
+                                    theme::regular(13.0),
+                                    palette.secondary,
+                                );
+                            });
+                            ui.add_space(6.0);
                         }
-                    });
-                    if let Some(id) = row_id {
-                        super::list_nav::mark_row(
-                            ui.ctx(),
-                            id,
-                            entry_label(app, entry, &group_title),
-                            row_index,
-                            total,
-                            rect,
-                            Some(selected),
-                        );
+                        continue;
                     }
-                    // The row under the pointer takes the cursor, so the
-                    // arrows continue from there.
-                    if ui.ctx().data(|data| {
-                        data.get_temp::<bool>(row_hover_id(row_index))
-                            .unwrap_or(false)
-                    }) && let Some(state) = app.switcher.as_mut()
-                    {
-                        state.cursor = row_index;
-                        ui.ctx()
-                            .data_mut(|data| data.remove::<bool>(row_hover_id(row_index)));
+                    section_heading(ui, &palette, &group_title, Some(list.len()));
+                    for entry in list {
+                        let row_index = index;
+                        index += 1;
+                        let selected = row_index == cursor;
+                        let salt = entry_salt(entry);
+                        let builder = super::list_nav::row_builder(ui, salt.as_str(), list_id);
+                        let mut row_id: Option<egui::Id> = None;
+                        let mut rect = Rect::ZERO;
+                        ui.scope_builder(builder, |ui| {
+                            row_id = Some(ui.scope_id());
+                            rect = row(
+                                app,
+                                ui,
+                                entry,
+                                selected,
+                                row_index,
+                                &group_title,
+                                scroll_to_cursor,
+                            );
+                            if selected {
+                                active_row = Some(ui.scope_id());
+                            }
+                        });
+                        if let Some(id) = row_id {
+                            super::list_nav::mark_row(
+                                ui.ctx(),
+                                id,
+                                entry_label(app, entry, &group_title),
+                                row_index,
+                                total,
+                                rect,
+                                Some(selected),
+                            );
+                        }
+                        // The row under the pointer takes the cursor, so the
+                        // arrows continue from there.
+                        if ui.ctx().data(|data| {
+                            data.get_temp::<bool>(row_hover_id(row_index))
+                                .unwrap_or(false)
+                        }) && let Some(state) = app.switcher.as_mut()
+                        {
+                            state.cursor = row_index;
+                            ui.ctx()
+                                .data_mut(|data| data.remove::<bool>(row_hover_id(row_index)));
+                        }
                     }
                 }
             }
             super::list_nav::set_active(ui.ctx(), list_id, active_row);
         });
+        list_rect = output.inner_rect;
+    });
+    #[cfg(any(test, feature = "demo"))]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::unique(("switcher-layout", "list")), list_rect);
+    });
 }
 
 /// Where a row reported its hover for this frame, so the loop above can
@@ -1116,6 +1433,7 @@ fn row(
     selected: bool,
     row_index: usize,
     group_title: &str,
+    scroll_into_view: bool,
 ) -> Rect {
     let palette = app.palette;
     let width = ui.available_width().max(1.0);
@@ -1126,7 +1444,11 @@ fn row(
     response.widget_info(move || {
         egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &spoken)
     });
-    if selected {
+    // Only a keyboard step scrolls the list to the cursor. Hover also
+    // selects, but scrolling for it would slide each next row under a
+    // stationary pointer in turn and run the list to its end by itself,
+    // and it would fight wheel scrolling and scrollbar drags.
+    if selected && scroll_into_view {
         response.scroll_to_me(Some(Align::Center));
     }
     let hovered = response.hovered();
@@ -2309,14 +2631,252 @@ mod tests {
 
     #[test]
     fn the_results_height_grows_with_the_window_but_leaves_room_for_the_field() {
-        assert!(results_height(800.0) >= 426.0, "{}", results_height(800.0));
-        assert!((results_height(800.0) - 448.0).abs() < 0.01);
-        assert!(results_height(600.0) >= 300.0, "{}", results_height(600.0));
-        // The floor holds on a short window, and growth is monotonic to the cap.
-        assert_eq!(results_height(240.0), RESULTS_MIN);
+        // 80 percent of the window less 152 of heading, field and tab
+        // chrome, clamped between 240 and 780, then capped by the room
+        // the window leaves above that chrome.
+        assert!((results_height(800.0) - 488.0).abs() < 0.01);
+        assert!((results_height(600.0) - 328.0).abs() < 0.01);
+        // Below reachable heights the room cap's own 120 floor owns the
+        // answer: at 240 the room above the measured chrome would be
+        // only 60, floored to 120. No fit guarantee is claimed there
+        // (120 + 152 of fraction chrome is already 272 > 240); it starts
+        // at the app's reachable 300-point minimum window.
+        assert!(
+            (results_height(240.0) - 120.0).abs() < 0.01,
+            "{}",
+            results_height(240.0)
+        );
+        assert_eq!(RESULTS_MIN, 240.0, "the stated results floor");
+        // At every reachable height, list plus the full measured room
+        // fits inside the window (300: 120 + 180, exactly).
+        for window_h in [300.0, 400.0, 600.0, 800.0] {
+            assert!(
+                results_height(window_h) + RESULTS_ROOM <= window_h,
+                "{window_h}: {} + {RESULTS_ROOM} overflows",
+                results_height(window_h)
+            );
+        }
         assert!(results_height(400.0) < results_height(600.0));
         assert!(results_height(600.0) < results_height(800.0));
         assert_eq!(results_height(2_000.0), RESULTS_MAX);
+        assert_eq!(RESULTS_MAX, 780.0, "the stated results cap");
+    }
+
+    #[test]
+    fn the_results_width_grows_with_the_window_to_its_cap() {
+        let width = |window_w: f32| results_width(window_w);
+        assert!((width(1_600.0) - 920.0).abs() < 0.01, "the 920 cap");
+        assert!((width(1_180.0) - 885.0).abs() < 0.01, "three quarters");
+        assert!((width(800.0) - 600.0).abs() < 0.01, "three quarters");
+        // At 480 the margin guard owns the answer: three quarters is
+        // 360, inside the window less 48 (432), so no 420 floor may
+        // fight it up.
+        assert!(
+            (width(480.0) - 360.0).abs() < 0.01,
+            "narrow: {width}",
+            width = width(480.0)
+        );
+        assert!(
+            (width(560.0) - 420.0).abs() < 0.01,
+            "three quarters from here"
+        );
+        // A tiny window keeps the 180 floor and never spills past it.
+        assert!((width(200.0) - 180.0).abs() < 0.01, "{}", width(200.0));
+        assert!((width(100.0) - 180.0).abs() < 0.01, "{}", width(100.0));
+        // Monotonic to the cap.
+        assert!(width(480.0) < width(800.0));
+        assert!(width(800.0) < width(1_180.0));
+        assert!(width(1_180.0) < width(1_600.0));
+        for window_w in [200.0, 480.0, 800.0, 1_180.0, 1_600.0] {
+            assert!(
+                width(window_w) <= (window_w - 48.0).max(180.0) + 0.01,
+                "{window_w}: {} wider than its room",
+                width(window_w)
+            );
+        }
+    }
+
+    #[test]
+    fn sections_for_tab_keeps_all_and_filters_each_tab_to_its_section() {
+        let go = |label: &str| Entry::Go {
+            label: label.into(),
+            kind: Destination::Chats,
+        };
+        let listed: Vec<(Section, Vec<Entry>)> = vec![
+            (Section::Chats, vec![go("chat")]),
+            (Section::Contacts, Vec::new()),
+            (Section::Words, vec![go("word"), go("word two")]),
+            (Section::Media, vec![go("media")]),
+            (Section::Labels, vec![go("label")]),
+            (Section::Accounts, vec![go("account")]),
+            (Section::GoTo, vec![go("go to")]),
+            (Section::Actions, vec![go("action")]),
+        ];
+        assert_eq!(
+            sections_for_tab(listed.clone(), SwitcherTab::All),
+            listed,
+            "All is the identity, Labels and the rest included"
+        );
+        let only = |tab| {
+            sections_for_tab(listed.clone(), tab)
+                .into_iter()
+                .map(|(section, list)| (section, list.len()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(only(SwitcherTab::Chats), [(Section::Chats, 1)]);
+        assert_eq!(only(SwitcherTab::Words), [(Section::Words, 2)]);
+        assert_eq!(only(SwitcherTab::Media), [(Section::Media, 1)]);
+        // An empty group keeps its (rowless) place for the tabs, but no
+        // flat row walks from it and no heading is drawn for it.
+        assert_eq!(only(SwitcherTab::Contacts), [(Section::Contacts, 0)]);
+        assert!(
+            sections_for_tab(listed.clone(), SwitcherTab::Contacts)
+                .iter()
+                .flat_map(|(_, list)| list)
+                .next()
+                .is_none(),
+            "no contacts, no rows"
+        );
+        // Labels, Accounts, Go to and Actions live in All only: no
+        // single-group tab carries them.
+        for tab in SwitcherTab::EVERY.into_iter().skip(1) {
+            assert!(
+                sections_for_tab(listed.clone(), tab)
+                    .iter()
+                    .all(|(section, _)| {
+                        !matches!(
+                            section,
+                            Section::Labels | Section::Accounts | Section::GoTo | Section::Actions
+                        )
+                    }),
+                "{tab:?} stays out of the All-only sections"
+            );
+        }
+    }
+
+    #[test]
+    fn tab_counts_are_the_capped_section_totals() {
+        let go = |count: usize| {
+            (0..count)
+                .map(|index| Entry::Go {
+                    label: format!("row {index}"),
+                    kind: Destination::Chats,
+                })
+                .collect::<Vec<_>>()
+        };
+        let listed: Vec<(Section, Vec<Entry>)> = vec![
+            (Section::Chats, go(MAX_CHATS)),
+            (Section::Contacts, go(MAX_CONTACTS)),
+            (Section::Words, go(MAX_WORDS)),
+            (Section::Media, go(MAX_MEDIA)),
+            (Section::Labels, go(2)),
+            (Section::Accounts, Vec::new()),
+            (Section::GoTo, go(3)),
+            (Section::Actions, go(1)),
+        ];
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::Chats, false),
+            Some(MAX_CHATS)
+        );
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::Contacts, false),
+            Some(MAX_CONTACTS)
+        );
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::Words, false),
+            Some(MAX_WORDS)
+        );
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::Media, false),
+            Some(MAX_MEDIA)
+        );
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::All, false),
+            Some(MAX_CHATS + MAX_CONTACTS + MAX_WORDS + MAX_MEDIA + 2 + 3 + 1),
+            "All counts every section's capped rows"
+        );
+        // While the scan is pending the message-derived tabs carry no
+        // count; the memory-answered ones still do.
+        for tab in [SwitcherTab::All, SwitcherTab::Words, SwitcherTab::Media] {
+            assert_eq!(tab_count(&listed, tab, true), None, "{tab:?} while pending");
+        }
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::Chats, true),
+            Some(MAX_CHATS)
+        );
+        assert_eq!(
+            tab_count(&listed, SwitcherTab::Contacts, true),
+            Some(MAX_CONTACTS)
+        );
+    }
+
+    #[test]
+    fn entries_for_tab_walk_only_that_tab() {
+        let (_root, mut app) = headless();
+        app.chats
+            .push(chat("1@s.whatsapp.net", "Ada Lovelace", 100));
+        app.contacts.insert(
+            "12025550137@s.whatsapp.net".into(),
+            Contact {
+                id: "12025550137@s.whatsapp.net".into(),
+                full_name: Some("Dorothy Vaughan".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        answer_with_hits(
+            &mut app,
+            "a",
+            vec![
+                hit("word", 20, crate::model::Content::text("the engine")),
+                hit(
+                    "photo",
+                    10,
+                    crate::model::Content::Image {
+                        caption: Some("sunset".into()),
+                        media: attachment(),
+                        motion: None,
+                    },
+                ),
+            ],
+        );
+        assert_eq!(
+            entries_for_tab(&app, "a", SwitcherTab::All),
+            entries(&app, "a"),
+            "All walks the whole flat list, as before tabs"
+        );
+        let chats = entries_for_tab(&app, "a", SwitcherTab::Chats);
+        assert!(
+            !chats.is_empty()
+                && chats
+                    .iter()
+                    .all(|entry| matches!(entry, Entry::Chat { .. })),
+            "{chats:?}"
+        );
+        let contacts = entries_for_tab(&app, "a", SwitcherTab::Contacts);
+        assert!(
+            contacts
+                .iter()
+                .any(|entry| matches!(entry, Entry::Contact { .. })),
+            "{contacts:?}"
+        );
+        let words = entries_for_tab(&app, "a", SwitcherTab::Words);
+        assert_eq!(message_ids(&words), ["word"], "{words:?}");
+        let media = entries_for_tab(&app, "a", SwitcherTab::Media);
+        assert_eq!(message_ids(&media), ["photo"], "{media:?}");
+        assert!(
+            matches!(&media[0], Entry::Message { kind: Some(kind), .. } if kind == "Photo"),
+            "{media:?}"
+        );
+        // A fresh state opens on All: the tab does not persist across
+        // openings because a new state is made each time (app.rs).
+        let fresh = SwitcherState::new(None);
+        assert_eq!(fresh.tab, SwitcherTab::All);
+        assert_eq!(SwitcherTab::default(), SwitcherTab::All);
+        assert!(
+            !fresh.scroll_to_cursor && fresh.reset_scroll,
+            "a fresh opening presents from the top and scrolls for no row"
+        );
     }
 
     #[test]

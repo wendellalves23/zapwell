@@ -1480,17 +1480,32 @@ here or on another device. In a group, a mention of you or a reply to you always
 Press `Ctrl+/` or click the keyboard button under the composer to list all
 shortcuts.
 
-`Ctrl+K` opens the quick switcher, a taller dialog that takes up to
-about 70 percent of the window height. Type to find chats (archived
-ones included, locked ones never listed), contacts, words and phrases
-from messages, and media hits labelled by kind (Photo, Video, Voice
-message, Document and the rest), then labels and, with more than one
-number linked, accounts, followed by the rail's destinations and a few
-actions. Each group has its own heading with a count, and empty groups
-stay hidden. The arrow keys walk the whole list across the groups and
-Enter opens the row under the cursor, or click it; a screen reader
-announces each row with its group name. Escape or `Ctrl+K` again closes
-it and returns focus to where it was.
+`Ctrl+K` opens the quick switcher, a large dialog sized to the window:
+in a tall window its results take about 80 percent of the window
+height, and at the smallest heights it fills the window (below the
+caption row when the custom title bar is drawn), its results area
+always at the full reserved height even for one result, and its width
+follows the window up to a cap. Type to find chats (archived ones included,
+locked ones never listed), contacts, words and phrases from messages,
+and media hits labelled by kind (Photo, Video, Voice message, Document
+and the rest), then labels and, with more than one number linked,
+accounts, followed by the rail's destinations and a few actions. Each
+group has its own heading with a count, and empty groups stay hidden.
+Tabs under the search field filter the groups, each labelled with its
+result count once the scan lands (while a scan is pending, the tabs it
+feeds, All, Words and phrases and Media, show no count yet): All (the
+default every time the switcher opens, keeping the grouped list
+above), Chats, Contacts, Words and phrases and Media.
+Click a tab, cycle with `Ctrl+Tab` and `Ctrl+Shift+Tab`, or jump with
+`Ctrl+1` to `Ctrl+5` (All, Chats, Contacts, Words and phrases, Media).
+Switching tabs puts the cursor back on the first row, and the arrow
+keys then walk only the tab on screen; in All they walk the whole
+list across the groups as before. Enter opens the row under the
+cursor, or click it; a screen reader announces each row with its
+group name, and each tab with its count (Chats and Contacts always
+carry theirs; the scan-backed tabs carry theirs once the scan lands)
+and whether it is selected.
+Escape or `Ctrl+K` again closes it and returns focus to where it was.
 `Ctrl+Shift+F` focuses the chat list search, and `Ctrl+F` still searches
 the open chat or the settings. Note that `Ctrl+K` searched the chat list
 before: use `Ctrl+Shift+F` for that now.

@@ -1287,25 +1287,31 @@ pub struct JumpHighlight {
     /// When the message came into view, in egui's input time; `None` until
     /// then.
     pub since: Option<f64>,
+    /// When the message was first laid out while waiting to come into
+    /// view; a flash that never starts expires this long after sighting
+    /// instead of repainting for it forever.
+    pub pending_since: Option<f64>,
 }
 
 impl JumpHighlight {
-    /// How long the flash lasts, in seconds.
-    pub const DURATION: f64 = 2.0;
+    /// How long the flash lasts, in seconds: long enough to find the
+    /// message in a long transcript, not just to glimpse a tint.
+    pub const DURATION: f64 = 4.0;
 
     pub fn new(chat: ChatId, message: String) -> Self {
         Self {
             chat,
             message,
             since: None,
+            pending_since: None,
         }
     }
 
     /// The flash's strength `elapsed` seconds after the message came into
     /// view: a quick rise, a hold, then a fade to nothing.
     pub fn strength(elapsed: f64) -> f32 {
-        const RISE: f64 = 0.15;
-        const HOLD: f64 = 0.9;
+        const RISE: f64 = 0.2;
+        const HOLD: f64 = 2.2;
         let strength = if elapsed < 0.0 {
             0.0
         } else if elapsed < RISE {
@@ -2819,6 +2825,10 @@ impl App {
         self.receipts_watch = None;
         self.unread_divider = None;
         self.scroll_anchor = None;
+        // A pending jump flash belongs to the account being left: the
+        // switch-then-open chain sets a fresh one after the switch, in
+        // the account on screen, where the view will paint it.
+        self.jump_highlight = None;
         // The Add members dialog cannot survive an account switch; its
         // worker should not keep a recovery nobody can reach.
         if let Some((chat, round)) = self
@@ -34871,10 +34881,17 @@ mod tests {
 
     #[test]
     fn a_jump_flash_rises_holds_and_fades_out() {
+        assert_eq!(JumpHighlight::DURATION, 4.0, "the stated flash duration");
         assert_eq!(JumpHighlight::strength(-1.0), 0.0);
         assert_eq!(JumpHighlight::strength(0.0), 0.0);
+        // Mid-rise (0.1s into the 0.2s rise), then full strength through
+        // the hold (to 2.2s), mid-fade, and out by the duration.
+        assert!((JumpHighlight::strength(0.1) - 0.5).abs() < 0.01);
+        assert_eq!(JumpHighlight::strength(0.2), 1.0);
         assert_eq!(JumpHighlight::strength(0.5), 1.0);
-        let fading = JumpHighlight::strength(1.5);
+        assert_eq!(JumpHighlight::strength(2.2), 1.0);
+        let fading = JumpHighlight::strength(3.1);
+        assert!((fading - 0.5).abs() < 0.01, "{fading}");
         assert!(fading > 0.0 && fading < 1.0, "{fading}");
         assert_eq!(JumpHighlight::strength(JumpHighlight::DURATION), 0.0);
         assert_eq!(JumpHighlight::strength(10.0), 0.0);
@@ -35138,6 +35155,66 @@ mod tests {
         );
         app.open_chat(bob.into());
         assert_eq!(app.jump_highlight, None);
+        // The plain OpenChat action takes the same clear: a flash left
+        // pending for the chat being left does not fire much later when
+        // the reader returns to it.
+        app.apply(Action::OpenChat(ada.into()), &ctx);
+        app.jump_highlight = Some(JumpHighlight::new(ada.into(), "old".into()));
+        app.apply(Action::OpenChat(bob.into()), &ctx);
+        assert_eq!(
+            app.jump_highlight, None,
+            "opening another chat leaves no stale flash"
+        );
+        app.apply(Action::OpenChat(ada.into()), &ctx);
+        assert_eq!(app.jump_highlight, None, "returning later flashes nothing");
+    }
+
+    /// A quick-switcher row from another account activates as
+    /// SwitchAccount, then OpenMessage: the switch runs first (dropping
+    /// any pending flash of the account being left), and the jump lands
+    /// in the account now on screen.
+    #[test]
+    fn a_switcher_jump_flashes_in_the_account_it_switches_to() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        let chat = "15550003333@s.whatsapp.net";
+        let other = AccountId::parse("2").unwrap();
+        app.accounts[1]
+            .chats
+            .push(Chat::new(chat.into(), "Ada".into()));
+        app.accounts[1].conversations.insert(
+            chat.into(),
+            Conversation {
+                requested: true,
+                complete: true,
+                messages: vec![message(chat, "old", 10)],
+                ..Default::default()
+            },
+        );
+        let entry = crate::ui::switcher::Entry::Message {
+            account: other.clone(),
+            chat: chat.into(),
+            message: "old".into(),
+            title: "Ada".into(),
+            snippet: "old".into(),
+            kind: None,
+        };
+        for action in crate::ui::switcher::activate(&app, &entry) {
+            app.apply(action, &ctx);
+        }
+        assert_eq!(app.active, 1, "the switch landed first");
+        assert_eq!(app.open_chat.as_deref(), Some(chat));
+        assert_eq!(
+            app.jump_highlight,
+            Some(JumpHighlight::new(chat.into(), "old".into())),
+            "the flash belongs to the account now on screen"
+        );
+        app.apply(Action::SwitchAccount(AccountId::parse("1").unwrap()), &ctx);
+        assert_eq!(
+            app.jump_highlight, None,
+            "switching away drops a pending flash instead of painting it elsewhere"
+        );
     }
 
     #[test]

@@ -1091,8 +1091,71 @@ fn video_keys(app: &mut App, ctx: &egui::Context) {
     app.actions.extend(actions);
 }
 
+/// What a switcher tab chord asks for: the next or previous tab, or one
+/// jumped to by number.
+enum SwitcherTabKey {
+    Next,
+    Previous,
+    Jump(super::switcher::SwitcherTab),
+}
+
+/// Takes this frame's switcher tab chord, if any, removing it so egui's
+/// focus traversal never sees it: Ctrl+Tab cycles forward and
+/// Ctrl+Shift+Tab back, and Ctrl+1 to Ctrl+5 jump straight to All,
+/// Chats, Contacts, Words and Media. Both the Control key and the
+/// platform command modifier count, as `COMMAND` is Ctrl off macOS and
+/// Command on it (where the operating system keeps Cmd+Tab for itself
+/// and delivering it does no harm). A plain Tab is left alone.
+fn take_switcher_tab(input: &mut egui::InputState) -> Option<SwitcherTabKey> {
+    let mut taken = None;
+    input.events.retain(|event| {
+        if taken.is_some() {
+            return true;
+        }
+        let egui::Event::Key {
+            key,
+            physical_key,
+            pressed: true,
+            modifiers,
+            ..
+        } = event
+        else {
+            return true;
+        };
+        let plain =
+            modifiers.matches_exact(Modifiers::CTRL) || modifiers.matches_exact(Modifiers::COMMAND);
+        let shifted = modifiers.matches_exact(Modifiers::CTRL | Modifiers::SHIFT)
+            || modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT);
+        let chord = if *key == Key::Tab && shifted {
+            Some(SwitcherTabKey::Previous)
+        } else if *key == Key::Tab && plain {
+            Some(SwitcherTabKey::Next)
+        } else if plain {
+            match physical_key.unwrap_or(*key) {
+                Key::Num1 => super::switcher::SwitcherTab::from_jump(1),
+                Key::Num2 => super::switcher::SwitcherTab::from_jump(2),
+                Key::Num3 => super::switcher::SwitcherTab::from_jump(3),
+                Key::Num4 => super::switcher::SwitcherTab::from_jump(4),
+                Key::Num5 => super::switcher::SwitcherTab::from_jump(5),
+                _ => None,
+            }
+            .map(SwitcherTabKey::Jump)
+        } else {
+            None
+        };
+        taken = chord;
+        taken.is_none()
+    });
+    taken
+}
+
 /// Handles keys while the quick switcher is open. Escape closes it,
-/// Ctrl+K toggles it off, Up and Down walk the rows (wrapping), and Enter
+/// Ctrl+K toggles it off, Ctrl+Tab and Ctrl+Shift+Tab cycle the tabs
+/// under the field and Ctrl+1 to Ctrl+5 jump to one (every tab change
+/// puts the cursor back on the first row, and the arrows then walk only
+/// the tab on screen), Up and Down walk those rows (wrapping, and only
+/// they scroll the list to the cursor: hover selects without scrolling,
+/// so a resting pointer cannot run the list to its end), and Enter
 /// activates the row under the cursor: all taken before the field reads
 /// keys, so Enter does not surrender the field's focus first. Typing is
 /// left for the field, and no other chord reaches the chats behind the
@@ -1103,14 +1166,23 @@ fn switcher_keys(app: &mut App, ctx: &egui::Context) {
         .as_ref()
         .map(|state| state.query.clone())
         .unwrap_or_default();
-    let entries = super::switcher::entries(app, &query);
-    let len = entries.len();
-    let cursor = app.switcher.as_ref().map(|state| state.cursor).unwrap_or(0);
+    let tab = app
+        .switcher
+        .as_ref()
+        .map(|state| state.tab)
+        .unwrap_or_default();
     let mut actions = Vec::new();
     let mut activate = false;
     let mut step: i32 = 0;
+    let mut new_tab: Option<super::switcher::SwitcherTab> = None;
     ctx.input_mut(|input| {
-        if input.consume_key(Modifiers::NONE, Key::Escape) {
+        if let Some(chord) = take_switcher_tab(input) {
+            new_tab = Some(match chord {
+                SwitcherTabKey::Next => tab.next(),
+                SwitcherTabKey::Previous => tab.previous(),
+                SwitcherTabKey::Jump(jumped) => jumped,
+            });
+        } else if input.consume_key(Modifiers::NONE, Key::Escape) {
             actions.push(Action::CloseDialog);
         } else if input.consume_key(Modifiers::COMMAND, Key::K) {
             actions.push(Action::ToggleSwitcher);
@@ -1122,16 +1194,34 @@ fn switcher_keys(app: &mut App, ctx: &egui::Context) {
             step = -1;
         }
     });
+    if let Some(tab) = new_tab {
+        if let Some(state) = app.switcher.as_mut() {
+            state.tab = tab;
+            state.cursor = 0;
+            state.scroll_to_cursor = false;
+            state.reset_scroll = true;
+        }
+        ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
+        app.actions.extend(actions);
+        return;
+    }
+    let entries = super::switcher::entries_for_tab(app, &query, tab);
+    let len = entries.len();
+    let cursor = app.switcher.as_ref().map(|state| state.cursor).unwrap_or(0);
     if activate && let Some(entry) = entries.get(cursor) {
         actions.extend(super::switcher::activate(app, entry));
     }
     if step != 0 && len > 0 {
         if let Some(state) = app.switcher.as_mut() {
+            let before = state.cursor;
             state.cursor = if step > 0 {
                 (state.cursor + 1) % len
             } else {
                 (state.cursor + len - 1) % len
             };
+            // A keyboard step is the only thing allowed to scroll the
+            // list to the cursor (see SwitcherState::scroll_to_cursor).
+            state.scroll_to_cursor = state.cursor != before;
         }
         ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
     }
@@ -1251,7 +1341,14 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+L", "Focus the message input"),
     ("Alt+↑ / Alt+↓", "Previous / next chat"),
     ("Ctrl+Shift+[ / ]", "Previous / next chat, as in WhatsApp"),
-    ("Ctrl+1..9", "Open a chat by its position in the chat list"),
+    (
+        "Ctrl+1..9",
+        "Open a chat by its position in the chat list (outside the quick switcher)",
+    ),
+    (
+        "Ctrl+Tab / Ctrl+Shift+Tab",
+        "Switch tabs in the quick switcher (Ctrl+1 to Ctrl+5 jump to one)",
+    ),
     ("Ctrl+Shift+1", "Chats"),
     ("Ctrl+Shift+2", "Calls"),
     ("↑", "Edit the previous message (when the input is empty)"),
@@ -1615,6 +1712,191 @@ mod tests {
             assert!(app.actions.is_empty(), "{key:?}: {:?}", app.actions);
         }
         assert_eq!(app.open_chat.as_deref(), Some(ids[1].as_str()));
+    }
+
+    /// The switcher's tabs: Ctrl+Tab cycles All, Chats, Contacts, Words
+    /// and Media (wrapping both ways), Ctrl+Shift+Tab goes back, and
+    /// Ctrl+1 to Ctrl+5 jump in that order. Every change resets the
+    /// cursor, the arrows then walk only the tab on screen, and Enter
+    /// activates that tab's row under the cursor. The chords are taken,
+    /// so focus traversal never sees them; a plain Tab is left alone.
+    #[test]
+    fn the_switcher_tabs_cycle_jump_and_walk_only_their_tab() {
+        use crate::ui::switcher::SwitcherTab;
+        let (_root, mut app, ids) = app_with_chats(3);
+        let ctx = egui::Context::default();
+        app.dialog = Some(Dialog::Switcher);
+        let hit_media = |mime: &str| crate::model::Media {
+            mime: mime.into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: crate::model::MediaState::Idle,
+        };
+        let hit =
+            |id: &str, timestamp: i64, content: crate::model::Content| crate::model::Message {
+                id: id.into(),
+                chat: ids[0].clone(),
+                sender: ids[0].clone(),
+                sender_name: None,
+                from_me: false,
+                timestamp,
+                history_order: None,
+                content,
+                status: crate::model::Delivery::None,
+                delivered_at: None,
+                read_at: None,
+                quoted: None,
+                reactions: Vec::new(),
+                channel_reactions: None,
+                edited: false,
+                mentions: Vec::new(),
+                forwarded: false,
+                thumbnail: None,
+            };
+        let account = app.account().id.clone();
+        let mut state = crate::ui::switcher::SwitcherState::new(None);
+        state.query = "chat".into();
+        state.hits_query = Some("chat".into());
+        state.message_hits = vec![
+            (
+                account.clone(),
+                hit("word-hit", 30, crate::model::Content::text("chat notes")),
+            ),
+            (
+                account.clone(),
+                hit(
+                    "photo-hit",
+                    20,
+                    crate::model::Content::Image {
+                        caption: Some("sunset".into()),
+                        media: hit_media("image/jpeg"),
+                        motion: None,
+                    },
+                ),
+            ),
+            (
+                account,
+                hit(
+                    "doc-hit",
+                    10,
+                    crate::model::Content::Document {
+                        media: hit_media("application/pdf"),
+                        file_name: "chat.pdf".into(),
+                        caption: None,
+                        pages: None,
+                    },
+                ),
+            ),
+        ];
+        app.switcher = Some(state);
+        let tab = |app: &App| app.switcher.as_ref().unwrap().tab;
+        let cursor = |app: &App| app.switcher.as_ref().unwrap().cursor;
+        assert_eq!(tab(&app), SwitcherTab::All, "a fresh switcher opens on All");
+
+        // Ctrl+Tab walks the tabs in order and resets the cursor.
+        app.switcher.as_mut().unwrap().cursor = 2;
+        for expected in [
+            SwitcherTab::Chats,
+            SwitcherTab::Contacts,
+            SwitcherTab::Words,
+            SwitcherTab::Media,
+            SwitcherTab::All,
+        ] {
+            app.switcher.as_mut().unwrap().cursor = 2;
+            assert!(
+                !press(&mut app, &ctx, Key::Tab, Modifiers::CTRL),
+                "Ctrl+Tab is taken, never left for focus traversal"
+            );
+            assert_eq!(tab(&app), expected);
+            assert_eq!(cursor(&app), 0, "a tab change resets the cursor");
+        }
+        // Ctrl+Shift+Tab wraps back the other way.
+        assert!(!press(
+            &mut app,
+            &ctx,
+            Key::Tab,
+            Modifiers::CTRL | Modifiers::SHIFT
+        ));
+        assert_eq!(tab(&app), SwitcherTab::Media);
+        assert!(!press(
+            &mut app,
+            &ctx,
+            Key::Tab,
+            Modifiers::COMMAND | Modifiers::SHIFT
+        ));
+        assert_eq!(tab(&app), SwitcherTab::Words);
+        // The platform command modifier counts too, as Ctrl+K's does.
+        assert!(!press(&mut app, &ctx, Key::Tab, Modifiers::COMMAND));
+        assert_eq!(tab(&app), SwitcherTab::Media);
+
+        // Ctrl+1 to Ctrl+5 jump to All, Chats, Contacts, Words, Media.
+        for (key, expected) in [
+            (Key::Num1, SwitcherTab::All),
+            (Key::Num2, SwitcherTab::Chats),
+            (Key::Num3, SwitcherTab::Contacts),
+            (Key::Num4, SwitcherTab::Words),
+            (Key::Num5, SwitcherTab::Media),
+        ] {
+            app.switcher.as_mut().unwrap().cursor = 1;
+            assert!(!press(&mut app, &ctx, key, Modifiers::COMMAND), "{key:?}");
+            assert_eq!(tab(&app), expected, "{key:?}");
+            assert_eq!(cursor(&app), 0, "{key:?} resets the cursor");
+        }
+        // A plain Tab keeps its usual meaning and changes no tab.
+        assert!(press(&mut app, &ctx, Key::Tab, Modifiers::NONE));
+        assert_eq!(tab(&app), SwitcherTab::Media, "plain Tab stays out of it");
+        assert!(
+            !app.switcher.as_ref().unwrap().scroll_to_cursor,
+            "a tab jump asks for a reset to the top, not a scroll to the cursor"
+        );
+        assert!(
+            app.switcher.as_ref().unwrap().reset_scroll,
+            "a tab jump resets the list offset"
+        );
+
+        // In the Media tab the arrows walk only the two media rows and
+        // wrap inside them; Enter opens the row under the cursor.
+        assert_eq!(cursor(&app), 0);
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(cursor(&app), 1, "down to the document hit");
+        assert!(
+            app.switcher.as_ref().unwrap().scroll_to_cursor,
+            "an arrow step is what makes the next frame scroll to the cursor"
+        );
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(cursor(&app), 0, "down wraps inside Media");
+        press(&mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(cursor(&app), 1, "up wraps inside Media");
+        app.actions.clear();
+        press(&mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            app.actions,
+            [
+                Action::OpenMessage {
+                    chat: ids[0].clone(),
+                    message: "doc-hit".into(),
+                },
+                Action::CloseDialog,
+            ],
+            "Enter opens the Media row under the cursor"
+        );
+        // And the first media row, from the top of the tab.
+        app.switcher.as_mut().unwrap().cursor = 0;
+        app.actions.clear();
+        press(&mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            app.actions,
+            [
+                Action::OpenMessage {
+                    chat: ids[0].clone(),
+                    message: "photo-hit".into(),
+                },
+                Action::CloseDialog,
+            ]
+        );
     }
 
     /// An app with three texts in its open chat, the message list focused.

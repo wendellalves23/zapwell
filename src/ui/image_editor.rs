@@ -55,6 +55,16 @@ pub(crate) fn keep_note_id() -> egui::Id {
     egui::Id::unique("picture-editor-keep")
 }
 
+/// Where the cropper notes its "Cancel (Esc)" button rect, for tests.
+pub fn cancel_rect_id() -> egui::Id {
+    egui::Id::unique("picture-editor-cancel-rect")
+}
+
+/// Where the cropper notes its "Keep this crop" button rect, for tests.
+pub fn keep_rect_id() -> egui::Id {
+    egui::Id::unique("picture-editor-keep-rect")
+}
+
 /// Draws the cropper over the whole window and records whatever its controls
 /// asked for. The staged picture is left alone until the crop is kept.
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -90,6 +100,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             );
             let room = rect.shrink(MARGIN);
             let top = Rect::from_min_size(room.min, vec2(room.width(), BAR));
+            // The bar's top drags the window where ZapWell draws its own
+            // title bar, and its buttons stay clear of the caption
+            // buttons drawn over the window's corners, as the image
+            // viewer's header does: beside them where they fit, under
+            // them where the bar is too narrow for both.
+            super::caption_drag(ui, top);
+            let caption = super::caption_room(ui.ctx(), top, 120.0);
+            let top = Rect::from_min_max(
+                pos2(top.left() + caption.left, top.top() + caption.top),
+                pos2(top.right() - caption.right, top.bottom() + caption.top),
+            );
             let bottom =
                 Rect::from_min_size(pos2(room.min.x, room.max.y - BAR), vec2(room.width(), BAR));
             let (wide, tall) = edit.displayed_size();
@@ -187,16 +208,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
                     let close = crate::i18n::gettext(locale, "Cancel (Esc)");
-                    if theme::icon_button(
+                    let cancel = theme::icon_button(
                         ui,
                         Icon::X,
                         18.0,
                         palette.secondary,
                         palette.text,
                         &close,
-                    )
-                    .clicked()
-                    {
+                    );
+                    #[cfg(any(test, feature = "demo"))]
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(cancel_rect_id(), cancel.rect));
+                    if cancel.clicked() {
                         actions.push(Action::CancelPictureEdit);
                     }
                     let keep = crate::i18n::gettext(locale, "Keep this crop");
@@ -209,6 +232,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         palette.on_accent,
                         &keep,
                     );
+                    #[cfg(any(test, feature = "demo"))]
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(keep_rect_id(), kept.rect));
                     ui.ctx()
                         .data_mut(|data| data.insert_temp(keep_note_id(), kept.id));
                     if kept.clicked() {

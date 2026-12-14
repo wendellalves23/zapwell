@@ -11923,6 +11923,10 @@ mod tests {
             ("offline,empty", wide),
             ("offline,settings", wide),
             ("preview", wide),
+            // The picture editor covers the window: its top bar keeps
+            // its buttons clear of the caption buttons too.
+            ("crop", wide),
+            ("crop", narrow),
         ];
         for footprint in footprints {
             for (page, size) in pages {
@@ -11946,6 +11950,58 @@ mod tests {
         app.attach(&ctx);
         render_sized(&mut app, &ctx, wide);
         assert!(!widgets_under(&ctx, &caption_rects(footprints[0], wide.x)).is_empty());
+    }
+
+    /// The picture editor covers the whole window, top-right corner
+    /// included: with drawn caption buttons previewed, its Keep and
+    /// Cancel buttons lie fully inside the window and clear of the
+    /// reserved caption rect, at a narrow window and a wide one.
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has the traffic lights, never the drawn caption buttons"
+    )]
+    fn the_picture_editor_keeps_its_buttons_clear_of_the_caption_buttons() {
+        let footprint = fastframe_titlebar::Footprint {
+            left: 0.0,
+            right: 122.0,
+            height: 41.0,
+        };
+        for size in [
+            egui::vec2(400.0, 300.0),
+            egui::vec2(480.0, 720.0),
+            egui::vec2(1180.0, 780.0),
+        ] {
+            let mut app = self::app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("crop"));
+            crate::theme::preview_titlebar(&ctx, footprint);
+            render_sized(&mut app, &ctx, size);
+            let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let caption = egui::Rect::from_min_max(
+                egui::pos2(size.x - footprint.right, 0.0),
+                egui::pos2(size.x, footprint.height),
+            );
+            for (name, id) in [
+                ("cancel", crate::ui::image_editor::cancel_rect_id()),
+                ("keep", crate::ui::image_editor::keep_rect_id()),
+            ] {
+                let rect = ctx
+                    .data(|data| data.get_temp::<egui::Rect>(id))
+                    .unwrap_or_else(|| panic!("{size:?}: no {name} button laid out"));
+                assert!(
+                    viewport.contains_rect(rect),
+                    "{size:?}: {name} button {rect:?} outside {viewport:?}"
+                );
+                // Beside the caption buttons is fine (edge-adjacent, as
+                // `widgets_under` measures it); under them is not.
+                assert!(
+                    !rect.shrink(0.5).intersects(caption),
+                    "{size:?}: {name} button {rect:?} under the caption buttons {caption:?}"
+                );
+            }
+        }
     }
 
     /// Closing the chat while a clip plays must leave its controls clear of
@@ -13250,6 +13306,48 @@ mod tests {
                 field.rect,
                 field.interact_rect
             );
+            // The dialog width follows the window (the modal rect less
+            // its 22-point margins and 1-point frame stroke each side)
+            // and the list reserves exactly results_height, never
+            // shrinking to its content.
+            let modal = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "modal")))
+                })
+                .expect("the switcher modal is laid out");
+            let list = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "list")))
+                })
+                .expect("the switcher list is laid out");
+            assert!(
+                (modal.width() - 46.0 - crate::ui::switcher::results_width(size.x)).abs() < 1.0,
+                "{size:?}: modal {modal:?} is not results_width {}",
+                crate::ui::switcher::results_width(size.x)
+            );
+            assert!(
+                (list.height() - crate::ui::switcher::results_height(size.y)).abs() < 1.0,
+                "{size:?}: list {list:?} is not results_height {}",
+                crate::ui::switcher::results_height(size.y)
+            );
+            assert!(
+                viewport.contains_rect(modal) && list.top() > field.rect.bottom(),
+                "{size:?}: modal {modal:?} or list {list:?} under the field {:?}",
+                field.rect
+            );
+            // The tabs sit between the field and the list, with the
+            // counts of the capped sections.
+            for tab in crate::ui::switcher::SwitcherTab::EVERY {
+                let chip = ctx
+                    .data(|data| data.get_temp::<egui::Rect>(tab.chip_id()))
+                    .unwrap_or_else(|| panic!("{size:?}: no {tab:?} chip"));
+                assert!(
+                    chip.top() >= field.rect.bottom() && chip.bottom() <= list.top() + 1.0,
+                    "{size:?}: {tab:?} chip {chip:?} outside the tab row \
+                     (field {:?}, list {list:?})",
+                    field.rect
+                );
+            }
             // The list is inside the viewport too: its row centres are.
             let nodes = accessible_nodes_in(&mut app, &ctx, viewport, Vec::new());
             let rows: Vec<_> = nodes
@@ -13283,6 +13381,20 @@ mod tests {
                     "{size:?}: no {heading:?} heading: {texts:?}"
                 );
             }
+            // The tab row carries the same counts above the headings:
+            // All counts the twelve Gabriel rows, and the Media tab is
+            // painted at the wide size (at the narrow one it sits in
+            // the horizontally scrolled strip, asserted by chip rect).
+            assert!(
+                texts.iter().any(|text| text == "All (12)"),
+                "{size:?}: no All tab: {texts:?}"
+            );
+            if size == wide {
+                assert!(
+                    texts.iter().any(|text| text == "Media (5)"),
+                    "{size:?}: no Media tab: {texts:?}"
+                );
+            }
         }
 
         // A selected late row is scrolled into view.
@@ -13307,9 +13419,16 @@ mod tests {
             })
             .expect("a media row");
         render_sized(&mut app, &ctx, wide);
-        // Selecting the first media row scrolls its heading into view;
-        // let the scroll-to animation run its frames.
-        app.switcher.as_mut().unwrap().cursor = media_at;
+        // Walking down to the first media row by keyboard scrolls its
+        // heading into view; let the scroll-to animation run its frames.
+        for _ in 0..media_at {
+            frame_with(
+                &mut app,
+                &ctx,
+                vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, media_at);
         for index in 0..60 {
             frame_at(&mut app, &ctx, Vec::new(), 10.0 + f64::from(index) * 0.016);
         }
@@ -13318,8 +13437,15 @@ mod tests {
             texts.iter().any(|text| text == "Media (5)"),
             "the Media heading comes into view with its rows: {texts:?}"
         );
-        // And the last row, selected, is scrolled into view.
-        app.switcher.as_mut().unwrap().cursor = found.len() - 1;
+        // And the last row, walked to by keyboard, is scrolled into view.
+        for _ in 0..(found.len() - 1 - media_at) {
+            frame_with(
+                &mut app,
+                &ctx,
+                vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, found.len() - 1);
         for index in 0..60 {
             frame_at(&mut app, &ctx, Vec::new(), 12.0 + f64::from(index) * 0.016);
         }
@@ -13341,6 +13467,496 @@ mod tests {
         );
     }
 
+    /// The reopened #22 screenshot case: a query matching a single
+    /// document (`cnh`) keeps the full-size dialog. At a wide window
+    /// and a narrow one the modal takes `results_width`, the list
+    /// reserves `results_height` in All and in the Media tab alike,
+    /// the field and every tab chip stay between them, the Media tab
+    /// carries its one hit, and the Media chip is the selected one.
+    #[test]
+    fn switcher_one_media_hit_keeps_the_full_dialog() {
+        let wide = egui::vec2(1180.0, 780.0);
+        for size in [wide, egui::vec2(480.0, 720.0)] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("switcher"));
+            {
+                let account = app.account().id.clone();
+                let state = app.switcher.as_mut().unwrap();
+                state.query = "cnh".into();
+                state.hits_query = Some("cnh".into());
+                state.search_due = None;
+                state.cursor = 0;
+                state.tab = crate::ui::switcher::SwitcherTab::All;
+                state.message_hits = vec![(
+                    account,
+                    message(
+                        SAMPLES[0].id,
+                        "cnh-doc",
+                        false,
+                        1_700_000_700,
+                        Content::Document {
+                            media: media("application/pdf", 482_113, None, None),
+                            file_name: "CNH-e.pdf".into(),
+                            caption: None,
+                            pages: None,
+                        },
+                    ),
+                )];
+            }
+            render_sized(&mut app, &ctx, size);
+            let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let field = ctx
+                .read_response(egui::Id::unique("switcher-search"))
+                .expect("the switcher field is laid out");
+            assert!(
+                viewport.contains_rect(field.rect),
+                "{size:?}: field {:?} in {viewport:?}",
+                field.rect
+            );
+            let modal = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "modal")))
+                })
+                .expect("the switcher modal is laid out");
+            let list = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "list")))
+                })
+                .expect("the switcher list is laid out");
+            assert!(
+                (modal.width() - 46.0 - crate::ui::switcher::results_width(size.x)).abs() < 1.0,
+                "{size:?}: modal {modal:?} is not results_width {}",
+                crate::ui::switcher::results_width(size.x)
+            );
+            assert!(
+                (list.height() - crate::ui::switcher::results_height(size.y)).abs() < 1.0,
+                "{size:?}: one hit shrank the list to {list:?}, want height {}",
+                crate::ui::switcher::results_height(size.y)
+            );
+            assert!(
+                (list.width() - crate::ui::switcher::results_width(size.x)).abs() < 1.0,
+                "{size:?}: list {list:?} is not results_width {}",
+                crate::ui::switcher::results_width(size.x)
+            );
+            assert!(
+                list.top() > field.rect.bottom(),
+                "{size:?}: list {list:?} over the field {:?}",
+                field.rect
+            );
+            for tab in crate::ui::switcher::SwitcherTab::EVERY {
+                let chip = ctx
+                    .data(|data| data.get_temp::<egui::Rect>(tab.chip_id()))
+                    .unwrap_or_else(|| panic!("{size:?}: no {tab:?} chip"));
+                assert!(
+                    chip.top() >= field.rect.bottom() && chip.bottom() <= list.top() + 1.0,
+                    "{size:?}: {tab:?} chip {chip:?} outside the tab row"
+                );
+            }
+            let texts = texts_at_size(&mut app, &ctx, size);
+            for tab_text in ["All (1)", "Chats (0)"] {
+                assert!(
+                    texts.iter().any(|text| text == tab_text),
+                    "{size:?}: no {tab_text:?} tab: {texts:?}"
+                );
+            }
+            if size == wide {
+                for tab_text in ["Contacts (0)", "Words and phrases (0)", "Media (1)"] {
+                    assert!(
+                        texts.iter().any(|text| text == tab_text),
+                        "{size:?}: no {tab_text:?} tab: {texts:?}"
+                    );
+                }
+                assert_eq!(
+                    texts
+                        .iter()
+                        .filter(|text| text.as_str() == "Media (1)")
+                        .count(),
+                    2,
+                    "{size:?}: the Media tab and its heading: {texts:?}"
+                );
+            } else {
+                assert!(
+                    texts.iter().any(|text| text == "Media (1)"),
+                    "{size:?}: no Media heading: {texts:?}"
+                );
+            }
+
+            // In the Media tab the same one row shows at the same full
+            // size, and its chip is the selected one for a reader.
+            app.switcher.as_mut().unwrap().tab = crate::ui::switcher::SwitcherTab::Media;
+            app.switcher.as_mut().unwrap().cursor = 0;
+            render_sized(&mut app, &ctx, size);
+            let modal = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "modal")))
+                })
+                .expect("the switcher modal is laid out");
+            let list = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "list")))
+                })
+                .expect("the switcher list is laid out");
+            assert!(
+                (modal.width() - 46.0 - crate::ui::switcher::results_width(size.x)).abs() < 1.0,
+                "{size:?}: Media tab modal {modal:?}"
+            );
+            assert!(
+                (list.height() - crate::ui::switcher::results_height(size.y)).abs() < 1.0,
+                "{size:?}: Media tab list {list:?} shrank"
+            );
+            let nodes = accessible_nodes_in(&mut app, &ctx, viewport, Vec::new());
+            let hit = nodes
+                .iter()
+                .find(|(label, _, _)| label.starts_with("Media: ") && label.contains("CNH-e.pdf"))
+                .unwrap_or_else(|| panic!("{size:?}: the document row: {nodes:?}"));
+            assert!(
+                list.contains(hit.2),
+                "{size:?}: hit {:?} at {:?} outside list {list:?}",
+                hit.0,
+                hit.2
+            );
+            // The selected state a screen reader hears, by tab label.
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(viewport),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let tree = output
+                .platform_output
+                .accesskit_update
+                .expect("accessibility tree");
+            // A tab label is also its section heading's text, so a
+            // label can name two nodes; the chip is the one carrying a
+            // selected state, which egui reports to a reader as the
+            // toggled state of its button node.
+            let toggled_states = |label: &str| {
+                let states: Vec<_> = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.label() == Some(label))
+                    .map(|(_, node)| node.toggled())
+                    .collect();
+                assert!(!states.is_empty(), "{size:?}: no {label:?} node");
+                states
+            };
+            assert!(
+                toggled_states("Media (1)").contains(&Some(egui::accesskit::Toggled::True)),
+                "{size:?}: Media tab not selected"
+            );
+            for label in ["All (1)", "Chats (0)"] {
+                assert!(
+                    toggled_states(label)
+                        .iter()
+                        .all(|state| *state != Some(egui::accesskit::Toggled::True)),
+                    "{size:?}: {label} tab selected"
+                );
+            }
+        }
+    }
+
+    /// At the app's minimum window (400x300) the switcher still fits
+    /// whole: the room cap in `results_height` keeps list plus chrome
+    /// inside the window, so the modal is inside the viewport and the
+    /// search field is fully visible.
+    #[test]
+    fn switcher_fits_the_minimum_window() {
+        let size = egui::vec2(400.0, 300.0);
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("switcher"));
+        render_sized(&mut app, &ctx, size);
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let modal = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "modal")))
+            })
+            .expect("the switcher modal is laid out");
+        assert!(
+            viewport.contains_rect(modal),
+            "{size:?}: modal {modal:?} outside {viewport:?}"
+        );
+        let field = ctx
+            .read_response(egui::Id::unique("switcher-search"))
+            .expect("the switcher field is laid out");
+        assert!(
+            viewport.contains_rect(field.rect) && field.interact_rect == field.rect,
+            "{size:?}: field {:?} / {:?} in {viewport:?}",
+            field.rect,
+            field.interact_rect
+        );
+        let list = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "list"))))
+            .expect("the switcher list is laid out");
+        assert!(
+            (list.height() - crate::ui::switcher::results_height(size.y)).abs() < 1.0,
+            "{size:?}: list {list:?} is not results_height {}",
+            crate::ui::switcher::results_height(size.y)
+        );
+        assert!(
+            viewport.contains_rect(list),
+            "{size:?}: list {list:?} outside {viewport:?}"
+        );
+    }
+
+    /// A stationary pointer over the last visible row selects that row
+    /// but never scrolls the list: scrolling on hover would slide the
+    /// next row under the pointer, select it, and run to the end by
+    /// itself (the maintainer's report on the candidate build).
+    #[test]
+    fn switcher_hover_selects_without_scrolling_the_list() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, wide);
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("switcher"));
+        render_sized(&mut app, &ctx, wide);
+        let list = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "list"))))
+            .expect("the switcher list is laid out");
+        let rows_at = |app: &mut App, events: Vec<egui::Event>| {
+            let mut rows: Vec<(String, egui::Pos2)> =
+                accessible_nodes_in(app, &ctx, viewport, events)
+                    .into_iter()
+                    .filter(|(label, _, centre)| {
+                        ["Chats: ", "Contacts: ", "Words and phrases: ", "Media: "]
+                            .iter()
+                            .any(|prefix| label.starts_with(prefix))
+                            && list.contains(*centre)
+                    })
+                    .map(|(label, _, centre)| (label, centre))
+                    .collect();
+            rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+            // A row announces twice (its widget and its list-row node),
+            // at the same centre: keep one announcement per row.
+            rows.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+            rows
+        };
+        let before = rows_at(&mut app, Vec::new());
+        assert!(before.len() >= 7, "visible rows before hover: {before:?}");
+        let (first_label, first_centre) = before.first().unwrap().clone();
+        let (last_label, last_centre) = before.last().unwrap().clone();
+        let last_index = before.len() - 1;
+        assert_eq!(app.switcher.as_ref().unwrap().cursor, 0);
+        // Rest the pointer on the last visible row for many frames, with
+        // time advancing as a real frame clock would.
+        for index in 0..30 {
+            frame_at(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(last_centre)],
+                20.0 + f64::from(index) * 0.016,
+            );
+        }
+        let state = app.switcher.as_ref().unwrap();
+        assert_eq!(
+            state.cursor, last_index,
+            "hover still selects the row under the pointer"
+        );
+        assert!(
+            !state.scroll_to_cursor,
+            "hover never asks for a scroll to the cursor"
+        );
+        let after = rows_at(&mut app, Vec::new());
+        for (label, was) in [(&first_label, first_centre), (&last_label, last_centre)] {
+            let now = after
+                .iter()
+                .find(|(now_label, _)| now_label == label)
+                .unwrap_or_else(|| panic!("{label:?} still announced: {after:?}"));
+            assert!(
+                (now.1.y - was.y).abs() < 1.0,
+                "{label:?} moved {} -> {}: the list scrolled under a resting pointer",
+                was.y,
+                now.1.y
+            );
+        }
+    }
+
+    /// The wheel moves the switcher viewport and nothing pulls it back:
+    /// with the keyboard scroll signal unset, later frames (hover
+    /// included) leave the wheel's offset where the wheel put it.
+    #[test]
+    fn switcher_wheel_scrolls_and_stays() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, wide);
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("switcher"));
+        render_sized(&mut app, &ctx, wide);
+        let list = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "list"))))
+            .expect("the switcher list is laid out");
+        let first_visible = |app: &mut App| {
+            let mut rows: Vec<(String, egui::Pos2)> =
+                accessible_nodes_in(app, &ctx, viewport, Vec::new())
+                    .into_iter()
+                    .filter(|(label, _, centre)| {
+                        ["Chats: ", "Contacts: ", "Words and phrases: ", "Media: "]
+                            .iter()
+                            .any(|prefix| label.starts_with(prefix))
+                            && list.contains(*centre)
+                    })
+                    .map(|(label, _, centre)| (label, centre))
+                    .collect();
+            rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+            rows.into_iter().next().expect("a row on screen")
+        };
+        let (first_label, _) = first_visible(&mut app);
+        let centre = list.center();
+        frame_at(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -240.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ],
+            20.0,
+        );
+        for index in 0..15 {
+            frame_at(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(centre)],
+                20.016 + f64::from(index) * 0.016,
+            );
+        }
+        let (scrolled_label, scrolled_centre) = first_visible(&mut app);
+        assert_ne!(
+            scrolled_label, first_label,
+            "the wheel moved the viewport to a later first row"
+        );
+        // Later frames, hover over the list included, keep it there.
+        for index in 0..15 {
+            frame_at(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(centre)],
+                21.0 + f64::from(index) * 0.016,
+            );
+        }
+        let (stayed_label, stayed_centre) = first_visible(&mut app);
+        assert_eq!(stayed_label, scrolled_label, "still the wheel's first row");
+        assert!(
+            (stayed_centre.y - scrolled_centre.y).abs() < 1.0,
+            "offset snapped back: {} -> {}",
+            scrolled_centre.y,
+            stayed_centre.y
+        );
+    }
+
+    /// With drawn caption buttons previewed, the enlarged switcher
+    /// anchors below their row in a short window (and its list shrinks
+    /// to fit there): the modal stays inside the viewport and neither
+    /// its heading nor its close button lies under the captions, where
+    /// a centered dialog's top-right corner would.
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has the traffic lights, never the drawn caption buttons"
+    )]
+    fn switcher_stays_below_the_drawn_caption_buttons() {
+        for footprint in [
+            // GNOME row, and Windows' taller square row.
+            fastframe_titlebar::Footprint {
+                left: 0.0,
+                right: 122.0,
+                height: 41.0,
+            },
+            fastframe_titlebar::Footprint {
+                left: 0.0,
+                right: 113.0,
+                height: crate::theme::TOP_BAR_HEIGHT,
+            },
+        ] {
+            for size in [egui::vec2(400.0, 300.0), egui::vec2(700.0, 400.0)] {
+                let mut app = app();
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                app.attach(&ctx);
+                apply_flags(&mut app, Some("switcher"));
+                crate::theme::preview_titlebar(&ctx, footprint);
+                render_sized(&mut app, &ctx, size);
+                let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let caption = egui::Rect::from_min_max(
+                    egui::pos2(size.x - footprint.right, 0.0),
+                    egui::pos2(size.x, footprint.height),
+                );
+                let modal = ctx
+                    .data(|data| {
+                        data.get_temp::<egui::Rect>(egui::Id::unique(("switcher-layout", "modal")))
+                    })
+                    .expect("the switcher modal is laid out");
+                assert!(
+                    viewport.contains_rect(modal),
+                    "{size:?} {footprint:?}: modal {modal:?} outside {viewport:?}"
+                );
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(viewport),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                let scale = ctx.pixels_per_point() as f64;
+                let tree = output
+                    .platform_output
+                    .accesskit_update
+                    .expect("accessibility tree");
+                let rects_of = |label: &str| {
+                    tree.nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            if node.label().or_else(|| node.value()) != Some(label) {
+                                return None;
+                            }
+                            let bounds = node.bounds()?;
+                            Some(egui::Rect::from_min_max(
+                                egui::pos2((bounds.x0 / scale) as f32, (bounds.y0 / scale) as f32),
+                                egui::pos2((bounds.x1 / scale) as f32, (bounds.y1 / scale) as f32),
+                            ))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let headings = rects_of("Quick switcher");
+                assert!(
+                    !headings.is_empty(),
+                    "{size:?} {footprint:?}: no heading node"
+                );
+                for (label, rects) in [("heading", headings), ("close button", rects_of("Close"))] {
+                    assert!(!rects.is_empty(), "{size:?} {footprint:?}: no {label} node");
+                    for rect in rects {
+                        assert!(
+                            viewport.contains_rect(rect),
+                            "{size:?} {footprint:?}: {label} {rect:?} outside {viewport:?}"
+                        );
+                        assert!(
+                            !rect.shrink(0.5).intersects(caption),
+                            "{size:?} {footprint:?}: {label} {rect:?} under captions {caption:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// In Portuguese the switcher headings use the catalog translations
     /// (Chats, Labels, Contacts, Words and phrases and Media, the last
     /// three added with #21).
@@ -13358,6 +13974,22 @@ mod tests {
             texts.iter().any(|text| text == "Conversas (1)"),
             "Chats in Portuguese: {texts:?}"
         );
+        // The tab row speaks the same catalog translations, counts
+        // included: All is the pt-BR catalog's existing "All" msgid
+        // ("Todas"), the rest reuse the section titles. The Media tab
+        // shows at the top, before its heading is scrolled into view.
+        for tab_text in [
+            "Todas (12)",
+            "Conversas (1)",
+            "Contatos (1)",
+            "Palavras e frases (5)",
+            "Mídia (5)",
+        ] {
+            assert!(
+                texts.iter().any(|text| text == tab_text),
+                "no {tab_text:?} tab in Portuguese: {texts:?}"
+            );
+        }
         for heading in ["Contatos (1)", "Palavras e frases (5)"] {
             assert!(
                 texts.iter().any(|text| text == heading),
@@ -13374,7 +14006,14 @@ mod tests {
                 )
             })
             .expect("a media row");
-        gabriel_app.switcher.as_mut().unwrap().cursor = media_at;
+        for _ in 0..media_at {
+            frame_with(
+                &mut gabriel_app,
+                &gabriel_ctx,
+                vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
+        assert_eq!(gabriel_app.switcher.as_ref().unwrap().cursor, media_at);
         for index in 0..60 {
             frame_at(
                 &mut gabriel_app,
@@ -13415,7 +14054,14 @@ mod tests {
             .iter()
             .position(|entry| matches!(entry, crate::ui::switcher::Entry::Label { .. }))
             .expect("the labels show with no query");
-        labelled.switcher.as_mut().unwrap().cursor = label_at;
+        for _ in 0..label_at {
+            frame_with(
+                &mut labelled,
+                &labelled_ctx,
+                vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
+        assert_eq!(labelled.switcher.as_ref().unwrap().cursor, label_at);
         for index in 0..60 {
             frame_at(
                 &mut labelled,
@@ -25021,12 +25667,27 @@ mod tests {
         }
     }
 
+    /// Rects and their colours from one rendered frame of the jump
+    /// flash test below: fills, and strokes, separately.
+    type JumpFrameRects = Vec<(egui::Rect, egui::Color32)>;
+
     #[test]
     fn a_message_reached_from_a_quote_flashes_across_the_view_then_fades() {
-        fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+        fn rects(
+            shape: &egui::Shape,
+            fills: &mut Vec<(egui::Rect, egui::Color32)>,
+            strokes: &mut Vec<(egui::Rect, egui::Color32)>,
+        ) {
             match shape {
-                egui::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| rects(shape, out)),
+                egui::Shape::Rect(rect) => {
+                    fills.push((rect.rect, rect.fill));
+                    if rect.stroke.width > 0.0 {
+                        strokes.push((rect.rect, rect.stroke.color));
+                    }
+                }
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| rects(shape, fills, strokes))
+                }
                 _ => {}
             }
         }
@@ -25034,7 +25695,7 @@ mod tests {
             app: &mut App,
             ctx: &egui::Context,
             time: f64,
-        ) -> Vec<(egui::Rect, egui::Color32)> {
+        ) -> (JumpFrameRects, JumpFrameRects) {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -25051,11 +25712,11 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
-            let mut out = Vec::new();
+            let (mut fills, mut strokes) = (Vec::new(), Vec::new());
             for clipped in &output.shapes {
-                rects(&clipped.shape, &mut out);
+                rects(&clipped.shape, &mut fills, &mut strokes);
             }
-            out
+            (fills, strokes)
         }
         let mut app = app();
         apply_flags(&mut app, Some("quote-jump"));
@@ -25069,8 +25730,8 @@ mod tests {
             .as_ref()
             .and_then(|jump| jump.since)
             .expect("the quoted message came into view");
-        let band = app.palette.accent.gamma_multiply(0.22);
-        let shown = frame_at(&mut app, &ctx, since + 0.5);
+        let band = app.palette.accent.gamma_multiply(0.32);
+        let (shown, shown_strokes) = frame_at(&mut app, &ctx, since + 0.5);
         let widest = shown
             .iter()
             .filter(|(_, fill)| *fill == band)
@@ -25086,12 +25747,147 @@ mod tests {
             since + crate::app::JumpHighlight::DURATION + 0.1,
         );
         assert!(app.jump_highlight.is_none(), "the flash ends");
-        let after = frame_at(
+        let (after, after_strokes) = frame_at(
             &mut app,
             &ctx,
             since + crate::app::JumpHighlight::DURATION + 0.2,
         );
         assert!(!after.iter().any(|(_, fill)| *fill == band));
+        // While flashing, the target bubble itself carries an accent
+        // outline (a bubble-sized accent stroke the faded frame lacks).
+        let accent = app.palette.accent;
+        assert!(
+            shown_strokes.iter().any(|(rect, colour)| {
+                *colour == accent
+                    && rect.width() < 600.0
+                    && !after_strokes.contains(&(*rect, *colour))
+            }),
+            "no bubble outline while flashing: {shown_strokes:?}"
+        );
+    }
+
+    /// A far jump (the normal quote/search jump from the bottom of a
+    /// long chat) starts its flash only once the target arrives in
+    /// view: the first jump frame lays the row out at the old offset,
+    /// outside the viewport, and the anchor is cleared by then, so a
+    /// timer gated on the anchor row would never start at all.
+    #[test]
+    fn a_far_jump_starts_its_flash_once_the_message_arrives_in_view() {
+        fn rects(
+            shape: &egui::Shape,
+            fills: &mut Vec<(egui::Rect, egui::Color32)>,
+            strokes: &mut Vec<(egui::Rect, egui::Color32)>,
+        ) {
+            match shape {
+                egui::Shape::Rect(rect) => {
+                    fills.push((rect.rect, rect.fill));
+                    if rect.stroke.width > 0.0 {
+                        strokes.push((rect.rect, rect.stroke.color));
+                    }
+                }
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| rects(shape, fills, strokes))
+                }
+                _ => {}
+            }
+        }
+        fn frame_at(
+            app: &mut App,
+            ctx: &egui::Context,
+            time: f64,
+        ) -> (JumpFrameRects, JumpFrameRects) {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let (mut fills, mut strokes) = (Vec::new(), Vec::new());
+            for clipped in &output.shapes {
+                rects(&clipped.shape, &mut fills, &mut strokes);
+            }
+            (fills, strokes)
+        }
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let chat = app.open_chat.clone().unwrap();
+        let conversation = app.conversations.get_mut(&chat).unwrap();
+        let template = conversation.messages.last().unwrap().clone();
+        conversation.messages = (0..200)
+            .map(|index| {
+                let mut row = template.clone();
+                row.id = format!("far-{index}");
+                row.timestamp = 1_700_000_000 + index * 60;
+                row.content = Content::text(format!("History row {index}"));
+                row
+            })
+            .collect();
+        conversation.complete = true;
+        // Settled at the bottom of the long transcript.
+        for _ in 0..3 {
+            frame_at(&mut app, &ctx, 10.0);
+        }
+        app.actions.push(crate::model::Action::OpenMessage {
+            chat: chat.clone(),
+            message: "far-5".into(),
+        });
+        frame_at(&mut app, &ctx, 11.0);
+        assert!(
+            app.jump_highlight
+                .as_ref()
+                .and_then(|jump| jump.since)
+                .is_none(),
+            "the first jump frame lays the target out outside the view: {:?}",
+            app.jump_highlight
+        );
+        // Advance time as a real frame clock would while the scroll
+        // animation carries the target into view.
+        let mut time = 11.0;
+        let mut since = None;
+        for _ in 0..240 {
+            time += 0.016;
+            frame_at(&mut app, &ctx, time);
+            since = app.jump_highlight.as_ref().and_then(|jump| jump.since);
+            if since.is_some() {
+                break;
+            }
+        }
+        let since = since.expect("the flash starts once the far target arrives in view");
+        let band = app.palette.accent.gamma_multiply(0.32);
+        let accent = app.palette.accent;
+        let (shown, shown_strokes) = frame_at(&mut app, &ctx, since + 0.5);
+        let widest = shown
+            .iter()
+            .filter(|(_, fill)| *fill == band)
+            .map(|(rect, _)| rect.width())
+            .fold(0.0, f32::max);
+        assert!(
+            widest > 600.0,
+            "the band spans the message view once the target arrives: {widest}"
+        );
+        assert!(
+            shown_strokes
+                .iter()
+                .any(|(rect, colour)| *colour == accent && rect.width() < 600.0),
+            "the target bubble carries its outline: {shown_strokes:?}"
+        );
+        frame_at(
+            &mut app,
+            &ctx,
+            since + crate::app::JumpHighlight::DURATION + 0.1,
+        );
+        assert!(app.jump_highlight.is_none(), "the flash ends");
     }
 
     /// Runs one frame of the given height with these input events.

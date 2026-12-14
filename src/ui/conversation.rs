@@ -4304,6 +4304,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         .clone()
         .filter(|jump| jump.chat == chat.id);
     let jump_since = std::cell::Cell::new(jump.as_ref().and_then(|jump| jump.since));
+    let jump_pending_since =
+        std::cell::Cell::new(jump.as_ref().and_then(|jump| jump.pending_since));
     let time = ui.input(|input| input.time);
     // Do not animate programmatic scrolling. Pending animations can delay a
     // later request to reach the end. Keyboard page, Home, and End scrolls
@@ -4876,8 +4878,35 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     keep_drawn_top = Some(rect.top());
                                 }
                                 if let Some((slot, top)) = flash {
-                                    if row_is_anchor && response.is_some() {
+                                    // This row's bubble rect as laid out this
+                                    // frame, the temp keep_place reads above.
+                                    let bubble_rect = ui.ctx().data(|data| {
+                                        data.get_temp::<egui::Rect>(
+                                            bubble_id(&chat.id, &message.id).with("rect"),
+                                        )
+                                    });
+                                    // The flash starts only once this row is
+                                    // actually inside the viewport, not merely
+                                    // laid out in the span a jump lays out
+                                    // wholesale while the transcript settles
+                                    // around the target. No row_is_anchor
+                                    // requirement: for a far jump the first
+                                    // frame lays the row out at the old offset,
+                                    // outside the viewport, and the anchor is
+                                    // cleared long before the scroll arrives
+                                    // there. Setting it once, when it first
+                                    // intersects, also keeps later anchor
+                                    // frames from restarting the timer.
+                                    if jump_since.get().is_none()
+                                        && response.is_some()
+                                        && bubble_rect.is_some_and(|rect| rect.intersects(viewport))
+                                    {
                                         jump_since.set(Some(time));
+                                    }
+                                    if jump_since.get().is_none()
+                                        && jump_pending_since.get().is_none()
+                                    {
+                                        jump_pending_since.set(Some(time));
                                     }
                                     let strength = jump_since
                                         .get()
@@ -4894,11 +4923,43 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                             egui::Shape::rect_filled(
                                                 band,
                                                 0.0,
-                                                palette.accent.gamma_multiply(0.22 * strength),
+                                                palette.accent.gamma_multiply(0.32 * strength),
                                             ),
                                         );
+                                        // And an accent outline on the bubble
+                                        // itself, over its fill and outside its
+                                        // edge, so the eye lands on the message
+                                        // and not only on the tint behind it.
+                                        if let Some(rect) = bubble_rect {
+                                            let tail = (tailed && !bubbleless(&palette, message))
+                                                .then_some(if message.from_me {
+                                                    widgets::Side::Right
+                                                } else {
+                                                    widgets::Side::Left
+                                                });
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                widgets::bubble_corners(tail),
+                                                egui::Stroke::new(
+                                                    1.5,
+                                                    palette.accent.gamma_multiply(strength),
+                                                ),
+                                                egui::StrokeKind::Outside,
+                                            );
+                                        }
                                     }
-                                    if jump_since.get().is_some() {
+                                    // While the flash runs, and already while
+                                    // it is pending its row into view: the
+                                    // scroll settling there is animated, and
+                                    // the cadence of frames is also what later
+                                    // fades (the sticky date's fade reads the
+                                    // same frame clock). A flash still pending
+                                    // DURATION after it was first sighted is
+                                    // dropped by the cleanup below, so this
+                                    // never repaints for it indefinitely.
+                                    if jump_since.get().is_some()
+                                        || jump_pending_since.get().is_some()
+                                    {
                                         crate::motion::request_frame(ui.ctx());
                                     }
                                 }
@@ -5561,10 +5622,17 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         && jump.chat == chat.id
     {
         jump.since = jump_since.get();
-        if jump
+        jump.pending_since = jump_pending_since.get();
+        // A started flash ends after its duration; one still waiting to
+        // come into view ends the same long after it was first sighted.
+        let expired = jump
             .since
             .is_some_and(|since| time - since > JumpHighlight::DURATION)
-        {
+            || (jump.since.is_none()
+                && jump
+                    .pending_since
+                    .is_some_and(|pending| time - pending > JumpHighlight::DURATION));
+        if expired {
             app.jump_highlight = None;
         }
     }

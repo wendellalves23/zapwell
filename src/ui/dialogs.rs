@@ -33,154 +33,164 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         egui::LayerId::new(egui::Order::Foreground, modal_id()),
         palette.shadow,
     );
-    let response = egui::Modal::new(modal_id())
+    let mut modal = egui::Modal::new(modal_id())
         .frame(frame)
-        .backdrop_color(egui::Color32::TRANSPARENT)
-        .show(ctx, |ui| {
-            ui.set_width(match dialog {
-                Dialog::Switcher => {
-                    560.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
-                }
-                Dialog::Shortcuts => shortcuts_width(ui.ctx().content_rect().width()),
-                Dialog::About => 380.0,
-                Dialog::ConfirmUnlink => 380.0,
-                Dialog::ConfirmRemoveAccount(_) => 380.0,
-                Dialog::ConfirmClearMediaCache(_) => 380.0,
-                Dialog::ConfirmLeaveGroup(_) => 380.0,
-                Dialog::PairWithPhone => 380.0,
-                Dialog::NewContact => 380.0,
-                Dialog::NewChat | Dialog::AddGroupMembers(_) if app.new_group.is_some() => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(1.0))
-                }
-                Dialog::NewChat => 420.0,
-                Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
-                Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => {
-                    380.0
-                }
-                Dialog::ConfirmClearChat(_) => 380.0,
-                Dialog::ExportChat { .. } => {
-                    380.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
-                }
-                Dialog::ConfirmBlock { .. } => 380.0,
-                Dialog::BlockedContacts => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
-                }
-                Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
-                    380.0
-                }
-                Dialog::ConfirmRemoveStickerPack { .. } => 380.0,
-                Dialog::StickerPack => 420.0,
-                Dialog::StickerMaker => 400.0,
-                Dialog::Forward { .. } => {
-                    let width = ui.ctx().content_rect().width();
-                    (width * 0.6)
-                        .clamp(420.0, 760.0)
-                        .min((width - 48.0).max(1.0))
-                }
-                Dialog::CreatePoll(_) => 420.0,
-                Dialog::SendLocation(_) => 420.0,
-                Dialog::ScheduleMessage(_) | Dialog::ScheduledQueue(_) | Dialog::SnoozeChat(_) => {
-                    420.0
-                }
-                Dialog::PollResults { .. }
-                | Dialog::InteractiveList { .. }
-                | Dialog::MessageInfo { .. } => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(180.0))
-                }
-                Dialog::Labels => {
-                    460.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
-                }
-                Dialog::AddGroupMembers(_) => 420.0,
-                Dialog::ConfirmResetInviteLink(_)
-                | Dialog::ConfirmRemoveMember { .. }
-                | Dialog::ConfirmJoinCallLink { .. }
-                | Dialog::ConfirmScreenShare { .. } => 380.0,
-            });
-            ui.spacing_mut().item_spacing.y = 8.0;
-            match dialog {
-                Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
-                Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
-                Dialog::ScheduleMessage(chat) => super::schedule::compose(app, ui, &chat),
-                Dialog::SnoozeChat(chat) => super::schedule::snooze(app, ui, &chat),
-                Dialog::ScheduledQueue(chat) => super::schedule::queue(app, ui, &chat),
-                Dialog::PollResults { chat, message } => {
-                    super::polls::results(app, ui, &chat, &message)
-                }
-                Dialog::InteractiveList {
-                    chat,
-                    message,
-                    button,
-                } => interactive_list(app, ui, &chat, &message, button),
-                Dialog::Labels => super::labels::manager(app, ui, &palette),
-                Dialog::Switcher => super::switcher::show(app, ui),
-                Dialog::Shortcuts => shortcuts(app, ui),
-                Dialog::About => about(app, ui),
-                Dialog::ConfirmUnlink => confirm_unlink(app, ui),
-                Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
-                Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
-                Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
-                Dialog::PairWithPhone => pair_with_phone(app, ui),
-                Dialog::NewContact => new_contact(app, ui),
-                Dialog::NewChat => new_chat(app, ui),
-                Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
-                Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
-                Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
-                Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
-                Dialog::ExportChat {
-                    chat,
-                    include_media,
-                } => super::chat_export::show(app, ui, &chat, include_media),
-                Dialog::BlockedContacts => super::blocking::list(app, ui),
-                Dialog::ConfirmBlock { chat, blocked, .. } => {
-                    super::blocking::confirmation(app, ui, &chat, blocked)
-                }
-                Dialog::ConfirmDeleteMessage {
-                    chat,
-                    message,
-                    for_everyone,
-                } => confirm_delete_message(app, ui, &chat, &message, for_everyone),
-                Dialog::ConfirmRemoveStickerPack { name, dir } => {
-                    confirm_remove_sticker_pack(app, ui, &name, dir)
-                }
-                Dialog::ConfirmDeleteSelection {
-                    chat,
-                    messages,
-                    for_everyone,
-                } => {
-                    confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
-                }
-                Dialog::Forward { messages, .. } => forward(app, ui, &messages),
-                Dialog::JoinGroup => join_group(app, ui),
-                Dialog::ConfirmStartOver => confirm_start_over(app, ui),
-                Dialog::StickerPack => sticker_pack(app, ui),
-                Dialog::StickerMaker => sticker_maker(app, ui),
-                Dialog::MessageInfo { chat, message } => {
-                    super::message_info::show(app, ui, &chat, &message)
-                }
-                Dialog::AddGroupMembers(_) => {
-                    if app.new_group.is_some() {
-                        super::new_group::show(app, ui);
-                    } else {
-                        app.actions.push(Action::CloseDialog);
-                    }
-                }
-                Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, &chat),
-                Dialog::ConfirmRemoveMember { chat, member } => {
-                    confirm_remove_member(app, ui, &chat, &member)
-                }
-                Dialog::ConfirmJoinCallLink { token, video } => {
-                    confirm_join_call_link(app, ui, token, video)
-                }
-                Dialog::ConfirmScreenShare { generation } => {
-                    confirm_screen_share(app, ui, generation)
+        .backdrop_color(egui::Color32::TRANSPARENT);
+    // The enlarged switcher would sit under the drawn caption buttons
+    // in a short window: anchor it below their row there (the list
+    // shrinks to fit below the anchor, see switcher::list_height).
+    // Everywhere else, and for every other dialog, it stays centered.
+    if matches!(dialog, Dialog::Switcher) {
+        let offset = super::switcher::caption_anchor_offset(ctx);
+        if offset > 0.0 {
+            modal = modal.area(
+                egui::Modal::default_area(modal_id())
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, offset)),
+            );
+        }
+    }
+    let response = modal.show(ctx, |ui| {
+        ui.set_width(match dialog {
+            Dialog::Switcher => super::switcher::results_width(ui.ctx().content_rect().width()),
+            Dialog::Shortcuts => shortcuts_width(ui.ctx().content_rect().width()),
+            Dialog::About => 380.0,
+            Dialog::ConfirmUnlink => 380.0,
+            Dialog::ConfirmRemoveAccount(_) => 380.0,
+            Dialog::ConfirmClearMediaCache(_) => 380.0,
+            Dialog::ConfirmLeaveGroup(_) => 380.0,
+            Dialog::PairWithPhone => 380.0,
+            Dialog::NewContact => 380.0,
+            Dialog::NewChat | Dialog::AddGroupMembers(_) if app.new_group.is_some() => {
+                420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(1.0))
+            }
+            Dialog::NewChat => 420.0,
+            Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
+            Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => 380.0,
+            Dialog::ConfirmClearChat(_) => 380.0,
+            Dialog::ExportChat { .. } => {
+                380.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
+            }
+            Dialog::ConfirmBlock { .. } => 380.0,
+            Dialog::BlockedContacts => {
+                420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
+            }
+            Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => 380.0,
+            Dialog::ConfirmRemoveStickerPack { .. } => 380.0,
+            Dialog::StickerPack => 420.0,
+            Dialog::StickerMaker => 400.0,
+            Dialog::Forward { .. } => {
+                let width = ui.ctx().content_rect().width();
+                (width * 0.6)
+                    .clamp(420.0, 760.0)
+                    .min((width - 48.0).max(1.0))
+            }
+            Dialog::CreatePoll(_) => 420.0,
+            Dialog::SendLocation(_) => 420.0,
+            Dialog::ScheduleMessage(_) | Dialog::ScheduledQueue(_) | Dialog::SnoozeChat(_) => 420.0,
+            Dialog::PollResults { .. }
+            | Dialog::InteractiveList { .. }
+            | Dialog::MessageInfo { .. } => {
+                420.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(180.0))
+            }
+            Dialog::Labels => 460.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0)),
+            Dialog::AddGroupMembers(_) => 420.0,
+            Dialog::ConfirmResetInviteLink(_)
+            | Dialog::ConfirmRemoveMember { .. }
+            | Dialog::ConfirmJoinCallLink { .. }
+            | Dialog::ConfirmScreenShare { .. } => 380.0,
+        });
+        ui.spacing_mut().item_spacing.y = 8.0;
+        match dialog {
+            Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
+            Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
+            Dialog::ScheduleMessage(chat) => super::schedule::compose(app, ui, &chat),
+            Dialog::SnoozeChat(chat) => super::schedule::snooze(app, ui, &chat),
+            Dialog::ScheduledQueue(chat) => super::schedule::queue(app, ui, &chat),
+            Dialog::PollResults { chat, message } => {
+                super::polls::results(app, ui, &chat, &message)
+            }
+            Dialog::InteractiveList {
+                chat,
+                message,
+                button,
+            } => interactive_list(app, ui, &chat, &message, button),
+            Dialog::Labels => super::labels::manager(app, ui, &palette),
+            Dialog::Switcher => super::switcher::show(app, ui),
+            Dialog::Shortcuts => shortcuts(app, ui),
+            Dialog::About => about(app, ui),
+            Dialog::ConfirmUnlink => confirm_unlink(app, ui),
+            Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
+            Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
+            Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
+            Dialog::PairWithPhone => pair_with_phone(app, ui),
+            Dialog::NewContact => new_contact(app, ui),
+            Dialog::NewChat => new_chat(app, ui),
+            Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
+            Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
+            Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
+            Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
+            Dialog::ExportChat {
+                chat,
+                include_media,
+            } => super::chat_export::show(app, ui, &chat, include_media),
+            Dialog::BlockedContacts => super::blocking::list(app, ui),
+            Dialog::ConfirmBlock { chat, blocked, .. } => {
+                super::blocking::confirmation(app, ui, &chat, blocked)
+            }
+            Dialog::ConfirmDeleteMessage {
+                chat,
+                message,
+                for_everyone,
+            } => confirm_delete_message(app, ui, &chat, &message, for_everyone),
+            Dialog::ConfirmRemoveStickerPack { name, dir } => {
+                confirm_remove_sticker_pack(app, ui, &name, dir)
+            }
+            Dialog::ConfirmDeleteSelection {
+                chat,
+                messages,
+                for_everyone,
+            } => {
+                confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
+            }
+            Dialog::Forward { messages, .. } => forward(app, ui, &messages),
+            Dialog::JoinGroup => join_group(app, ui),
+            Dialog::ConfirmStartOver => confirm_start_over(app, ui),
+            Dialog::StickerPack => sticker_pack(app, ui),
+            Dialog::StickerMaker => sticker_maker(app, ui),
+            Dialog::MessageInfo { chat, message } => {
+                super::message_info::show(app, ui, &chat, &message)
+            }
+            Dialog::AddGroupMembers(_) => {
+                if app.new_group.is_some() {
+                    super::new_group::show(app, ui);
+                } else {
+                    app.actions.push(Action::CloseDialog);
                 }
             }
-        });
+            Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, &chat),
+            Dialog::ConfirmRemoveMember { chat, member } => {
+                confirm_remove_member(app, ui, &chat, &member)
+            }
+            Dialog::ConfirmJoinCallLink { token, video } => {
+                confirm_join_call_link(app, ui, token, video)
+            }
+            Dialog::ConfirmScreenShare { generation } => confirm_screen_share(app, ui, generation),
+        }
+    });
     #[cfg(any(test, feature = "demo"))]
     if matches!(app.dialog, Some(Dialog::Forward { .. })) {
         ctx.data_mut(|data| {
             data.insert_temp(
                 egui::Id::unique(("forward-layout", "modal")),
+                response.response.rect,
+            )
+        });
+    }
+    #[cfg(any(test, feature = "demo"))]
+    if matches!(app.dialog, Some(Dialog::Switcher)) {
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(("switcher-layout", "modal")),
                 response.response.rect,
             )
         });
