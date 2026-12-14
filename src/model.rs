@@ -1978,6 +1978,49 @@ impl Content {
         }
     }
 
+    /// The media kind this content is, in `locale`, for grouping search
+    /// hits by what they hold: the same label a chat row or bubble draws.
+    /// `None` for words and everything that is not media. Link-only text
+    /// is matched on its own text and has no kind here, so it stays with
+    /// the words and phrases; there is no separate Links group.
+    /// Interactive stays with the words too, even with a media card: it
+    /// matched on its text.
+    pub fn media_kind(
+        &self,
+        locale: crate::i18n::Locale,
+    ) -> Option<std::borrow::Cow<'static, str>> {
+        let label = match self {
+            Self::Image { .. } => "Photo",
+            Self::Video { gif, note, .. } => video_label(*gif, *note),
+            Self::Audio { voice_note, .. } => {
+                if *voice_note {
+                    "Voice message"
+                } else {
+                    "Audio"
+                }
+            }
+            Self::Document { .. } => "Document",
+            Self::Sticker { .. } => "Sticker",
+            Self::StickerPack { .. } => "Sticker pack",
+            // A live location is drawn as one whatever it may also hold,
+            // as `summary` reads it first.
+            Self::PhoneOnly {
+                live_location: true,
+                ..
+            } => return None,
+            Self::PhoneOnly {
+                once: Some(kind), ..
+            } => match kind {
+                OnceMedia::Photo => "View once photo",
+                OnceMedia::Video => "View once video",
+                OnceMedia::Voice => "View once voice message",
+                OnceMedia::Audio => "View once audio",
+            },
+            _ => return None,
+        };
+        Some(summary_label(locale, label))
+    }
+
     /// [`Self::full_summary`] with its content label in `locale`.
     pub fn full_summary_in(&self, locale: crate::i18n::Locale) -> String {
         if matches!(self, Self::DisappearingTimer { .. }) {
@@ -5420,6 +5463,163 @@ mod tests {
         let text = Content::text("Location: home");
         assert_eq!(text.summary_in(Locale::Spanish), "Location: home");
         assert_eq!(text.full_summary_in(Locale::Spanish), "Location: home");
+    }
+
+    #[test]
+    fn media_kinds_name_each_media_content_and_nothing_else() {
+        use crate::i18n::Locale;
+        let kind = |content: &Content, locale: Locale| {
+            content.media_kind(locale).map(|label| label.into_owned())
+        };
+        // The kind is the label the bubble summary starts with, so a
+        // search row's snippet already carries it and is never doubled.
+        let starts_with_kind = |content: &Content| {
+            let kind = kind(content, Locale::English).expect("a media kind");
+            let summary = content.summary_in(Locale::English);
+            assert!(
+                summary.starts_with(kind.as_str()),
+                "summary {summary:?} must start with its kind {kind:?}"
+            );
+        };
+        let photo = Content::Image {
+            motion: None,
+            caption: None,
+            media: media(),
+        };
+        assert_eq!(kind(&photo, Locale::English).as_deref(), Some("Photo"));
+        // Photo and Video already have catalog translations.
+        assert_eq!(
+            kind(&photo, Locale::PortugueseBrazil).as_deref(),
+            Some("Foto")
+        );
+        let video = |gif: bool, note: bool| Content::Video {
+            caption: None,
+            media: media(),
+            seconds: None,
+            gif,
+            note,
+        };
+        assert_eq!(
+            kind(&video(false, false), Locale::English).as_deref(),
+            Some("Video")
+        );
+        assert_eq!(
+            kind(&video(false, false), Locale::PortugueseBrazil).as_deref(),
+            Some("Vídeo")
+        );
+        assert_eq!(
+            kind(&video(true, false), Locale::English).as_deref(),
+            Some("GIF")
+        );
+        assert_eq!(
+            kind(&video(false, true), Locale::English).as_deref(),
+            Some("Video message")
+        );
+        let audio = |voice_note: bool| Content::Audio {
+            media: media(),
+            seconds: None,
+            voice_note,
+            waveform: Vec::new(),
+        };
+        assert_eq!(
+            kind(&audio(true), Locale::English).as_deref(),
+            Some("Voice message")
+        );
+        assert_eq!(
+            kind(&audio(false), Locale::English).as_deref(),
+            Some("Audio")
+        );
+        let document = Content::Document {
+            media: media(),
+            file_name: "notes.pdf".into(),
+            caption: None,
+            pages: None,
+        };
+        assert_eq!(
+            kind(&document, Locale::English).as_deref(),
+            Some("Document")
+        );
+        let sticker = Content::Sticker {
+            media: media(),
+            animated: false,
+        };
+        assert_eq!(kind(&sticker, Locale::English).as_deref(), Some("Sticker"));
+        let pack = Content::StickerPack {
+            name: "Flags".into(),
+            publisher: "Demo".into(),
+            count: 12,
+            caption: None,
+        };
+        assert_eq!(
+            kind(&pack, Locale::English).as_deref(),
+            Some("Sticker pack")
+        );
+        for (once, label) in [
+            (OnceMedia::Photo, "View once photo"),
+            (OnceMedia::Video, "View once video"),
+            (OnceMedia::Voice, "View once voice message"),
+            (OnceMedia::Audio, "View once audio"),
+        ] {
+            let view_once = Content::PhoneOnly {
+                view_once: true,
+                live_location: false,
+                once: Some(once),
+            };
+            assert_eq!(kind(&view_once, Locale::English).as_deref(), Some(label));
+            starts_with_kind(&view_once);
+        }
+        // Every media fixture's summary starts with its kind.
+        for content in [
+            photo,
+            video(false, false),
+            video(true, false),
+            video(false, true),
+            audio(true),
+            audio(false),
+            document,
+            sticker,
+            pack,
+        ] {
+            starts_with_kind(&content);
+        }
+        // Words and everything that is not media have no kind, link-only
+        // text included: it stays with the words and phrases.
+        assert_eq!(kind(&Content::text("the engine"), Locale::English), None);
+        let linked = Content::Text {
+            text: "see https://example.com".into(),
+            preview: Some(LinkPreview {
+                url: "https://example.com".into(),
+                title: None,
+                description: None,
+            }),
+        };
+        assert_eq!(kind(&linked, Locale::English), None);
+        assert_eq!(kind(&Content::Revoked, Locale::English), None);
+        let bare_phone_only = Content::PhoneOnly {
+            view_once: true,
+            live_location: false,
+            once: None,
+        };
+        assert_eq!(kind(&bare_phone_only, Locale::English), None);
+        // A live location is no media kind, even beside a view-once kind:
+        // `summary` reads it first, and so does this.
+        let live = Content::PhoneOnly {
+            view_once: false,
+            live_location: true,
+            once: Some(OnceMedia::Photo),
+        };
+        assert_eq!(kind(&live, Locale::English), None);
+        // Interactive matched on its text, with or without a media card.
+        let interactive = |card: Option<Box<super::InteractiveCard>>| Content::Interactive {
+            text: "choose a.reply".into(),
+            card,
+        };
+        assert_eq!(kind(&interactive(None), Locale::English), None);
+        let with_card = interactive(Some(Box::new(super::InteractiveCard {
+            image: Some(media()),
+            ..Default::default()
+        })));
+        assert_eq!(kind(&with_card, Locale::English), None);
     }
 
     #[test]

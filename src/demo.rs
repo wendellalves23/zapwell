@@ -3923,21 +3923,132 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "switcher" => {
                 labels_sample(app);
                 second_account_sample(app);
+                // A Gabriel-style sample for the query below: one chat
+                // match, one chatless contact match, and message hits in
+                // both message groups (words, link text among them, and
+                // media labelled by kind), twelve rows in all so the list
+                // scrolls. Ids and timestamps are fixed.
+                let gabriel = "5511999998888@s.whatsapp.net";
+                if !app.chats.iter().any(|chat| chat.id == gabriel) {
+                    let mut chat = Chat::new(gabriel.into(), "Gabriel Sales".into());
+                    chat.last_activity = crate::util::now();
+                    chat.last = Some(LastMessage {
+                        from_me: false,
+                        sender: gabriel.into(),
+                        sender_name: None,
+                        summary: "Photo: sunset over the harbour".into(),
+                        full: "Photo: sunset over the harbour".into(),
+                        labelled: true,
+                        status: Delivery::None,
+                    });
+                    app.chats.push(chat);
+                }
+                let gabriel_contact = "5511988887777@s.whatsapp.net";
+                if !app.contacts.contains_key(gabriel_contact) {
+                    app.contacts.insert(
+                        gabriel_contact.to_owned(),
+                        Contact {
+                            id: gabriel_contact.to_owned(),
+                            full_name: Some("Gabriel Souza".into()),
+                            first_name: None,
+                            push_name: None,
+                        },
+                    );
+                }
                 app.dialog = Some(Dialog::Switcher);
                 let mut state = crate::ui::switcher::SwitcherState::new(None);
-                state.query = "a".into();
-                state.hits_query = Some("a".into());
+                state.query = "gabriel".into();
+                state.hits_query = Some("gabriel".into());
                 state.focus_field = false;
-                if let Some(hit) = app
-                    .conversations
-                    .values()
-                    .flat_map(|conversation| conversation.messages.iter())
-                    .find(|message| message.id.contains("ada"))
-                    .cloned()
-                {
-                    let account = app.account().id.clone();
-                    state.message_hits = vec![(account, hit)];
-                }
+                let account = app.account().id.clone();
+                let hit = |id: &str, timestamp: i64, content: Content| {
+                    (
+                        account.clone(),
+                        message(gabriel, id, false, timestamp, content),
+                    )
+                };
+                state.message_hits = vec![
+                    hit(
+                        "gabriel-word-new",
+                        1_700_000_600,
+                        Content::text("Gabriel, the engine notes are ready"),
+                    ),
+                    hit(
+                        "gabriel-photo",
+                        1_700_000_590,
+                        Content::Image {
+                            caption: Some("sunset over the harbour".into()),
+                            media: media("image/jpeg", 1_843_201, Some(1280), Some(720)),
+                            motion: None,
+                        },
+                    ),
+                    hit(
+                        "gabriel-link",
+                        1_700_000_580,
+                        Content::Text {
+                            text: "Gabriel shared https://example.com/engine".into(),
+                            preview: Some(LinkPreview {
+                                url: "https://example.com/engine".into(),
+                                title: Some("The engine".into()),
+                                description: None,
+                            }),
+                        },
+                    ),
+                    hit(
+                        "gabriel-video-note",
+                        1_700_000_570,
+                        Content::Video {
+                            caption: None,
+                            media: media("video/mp4", 820_000, Some(720), Some(720)),
+                            seconds: Some(9),
+                            gif: false,
+                            note: true,
+                        },
+                    ),
+                    hit(
+                        "gabriel-word-harbour",
+                        1_700_000_560,
+                        Content::text("Gabriel asked about the harbour lights"),
+                    ),
+                    hit(
+                        "gabriel-voice",
+                        1_700_000_550,
+                        Content::Audio {
+                            media: media("audio/ogg; codecs=opus", 71_002, None, None),
+                            seconds: Some(42),
+                            voice_note: true,
+                            waveform: demo_waveform(),
+                        },
+                    ),
+                    hit(
+                        "gabriel-word-notes",
+                        1_700_000_540,
+                        Content::text("Notes Gabriel sent about the engine"),
+                    ),
+                    hit(
+                        "gabriel-document",
+                        1_700_000_530,
+                        Content::Document {
+                            media: media("application/pdf", 482_113, None, None),
+                            file_name: "engine-notes.pdf".into(),
+                            caption: None,
+                            pages: Some(12),
+                        },
+                    ),
+                    hit(
+                        "gabriel-word-engine",
+                        1_700_000_520,
+                        Content::text("Gabriel and the analytical engine"),
+                    ),
+                    hit(
+                        "gabriel-sticker",
+                        1_700_000_510,
+                        Content::Sticker {
+                            media: media("image/webp", 24_113, Some(256), Some(256)),
+                            animated: false,
+                        },
+                    ),
+                ];
                 app.switcher = Some(state);
             }
             "shortcuts" => app.dialog = Some(Dialog::Shortcuts),
@@ -11682,6 +11793,34 @@ mod tests {
         }
     }
 
+    /// One frame at `size`, returning the texts it drew.
+    fn texts_at_size(app: &mut App, ctx: &egui::Context, size: egui::Vec2) -> Vec<String> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
+                _ => {}
+            }
+        }
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
     /// With the title bar ZapWell draws on Windows and Linux, no header
     /// control lies under the caption buttons, at either end of the top edge
     /// and in each layout: GNOME's buttons at the right or the left, and
@@ -13064,6 +13203,258 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, crate::backend::Command::DownloadStatus { .. })),
             "clicking the photo asks the worker for it"
+        );
+    }
+
+    /// The quick switcher fits a wide window and a narrow one: the search
+    /// field is never clipped, the grouped headings carry their counts,
+    /// the wide list height arithmetically allows eight 50-point rows
+    /// (the rendered assertion is at least seven row centres on screen,
+    /// because four headings precede the eighth fixture row), and a
+    /// selected late row is scrolled into view.
+    #[test]
+    fn switcher_page_lays_out_wide_and_narrow() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let narrow = egui::vec2(480.0, 720.0);
+        // Pure arithmetic: eight 50-point rows plus a heading fit the
+        // wide list height at 780pt. Rendered, four headings precede the
+        // eighth fixture row, so the on-screen assertion below is seven
+        // row centres, not eight rows.
+        assert!(
+            crate::ui::switcher::results_height(wide.y) >= 8.0 * 50.0 + 27.0,
+            "wide list height {}",
+            crate::ui::switcher::results_height(wide.y)
+        );
+        for size in [wide, narrow] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("switcher"));
+            render_sized(&mut app, &ctx, size);
+            let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let field = ctx
+                .read_response(egui::Id::unique("switcher-search"))
+                .expect("the switcher field is laid out");
+            assert!(
+                viewport.contains_rect(field.rect) && field.interact_rect == field.rect,
+                "{size:?}: field {:?} / {:?} in {viewport:?}",
+                field.rect,
+                field.interact_rect
+            );
+            // The list is inside the viewport too: its row centres are.
+            let nodes = accessible_nodes_in(&mut app, &ctx, viewport, Vec::new());
+            let rows: Vec<_> = nodes
+                .iter()
+                .filter(|(label, _, centre)| {
+                    ["Chats: ", "Contacts: ", "Words and phrases: ", "Media: "]
+                        .iter()
+                        .any(|prefix| label.starts_with(prefix))
+                        && viewport.contains(*centre)
+                        && centre.y > field.rect.bottom()
+                })
+                .collect();
+            assert!(
+                !rows.is_empty(),
+                "{size:?}: no switcher row on screen: {nodes:?}"
+            );
+            if size == wide {
+                assert!(
+                    rows.len() >= 7,
+                    "wide: {} rows on screen before scrolling: {rows:?}",
+                    rows.len()
+                );
+            }
+            // Grouped headings with the counts of the rows shown. The
+            // Media heading starts below the fold and is asserted with
+            // the scrolled-to row below.
+            let texts = texts_at_size(&mut app, &ctx, size);
+            for heading in ["Chats (1)", "Contacts (1)", "Words and phrases (5)"] {
+                assert!(
+                    texts.iter().any(|text| text == heading),
+                    "{size:?}: no {heading:?} heading: {texts:?}"
+                );
+            }
+        }
+
+        // A selected late row is scrolled into view.
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("switcher"));
+        let found = crate::ui::switcher::entries(&app, "gabriel");
+        assert_eq!(
+            found.len(),
+            12,
+            "the Gabriel sample: chat, contact, 5 words, 5 media: {found:?}"
+        );
+        let media_at = found
+            .iter()
+            .position(|entry| {
+                matches!(
+                    entry,
+                    crate::ui::switcher::Entry::Message { kind: Some(_), .. }
+                )
+            })
+            .expect("a media row");
+        render_sized(&mut app, &ctx, wide);
+        // Selecting the first media row scrolls its heading into view;
+        // let the scroll-to animation run its frames.
+        app.switcher.as_mut().unwrap().cursor = media_at;
+        for index in 0..60 {
+            frame_at(&mut app, &ctx, Vec::new(), 10.0 + f64::from(index) * 0.016);
+        }
+        let texts = texts_at_size(&mut app, &ctx, wide);
+        assert!(
+            texts.iter().any(|text| text == "Media (5)"),
+            "the Media heading comes into view with its rows: {texts:?}"
+        );
+        // And the last row, selected, is scrolled into view.
+        app.switcher.as_mut().unwrap().cursor = found.len() - 1;
+        for index in 0..60 {
+            frame_at(&mut app, &ctx, Vec::new(), 12.0 + f64::from(index) * 0.016);
+        }
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, wide);
+        let field = ctx
+            .read_response(egui::Id::unique("switcher-search"))
+            .expect("the switcher field is laid out")
+            .rect;
+        let nodes = accessible_nodes_in(&mut app, &ctx, viewport, Vec::new());
+        let last = nodes
+            .iter()
+            .find(|(label, _, _)| label.starts_with("Media: Gabriel Sales, Sticker"))
+            .unwrap_or_else(|| panic!("the last row is announced: {nodes:?}"));
+        assert!(
+            viewport.contains(last.2) && last.2.y > field.bottom(),
+            "the selected late row {:?} at {:?} is on screen in {viewport:?}",
+            last.0,
+            last.2
+        );
+    }
+
+    /// In Portuguese the switcher headings use the translations already
+    /// in the catalogs (Chats, Labels). Contacts, Words and phrases and
+    /// Media have no plain catalog entries yet and fall back to English
+    /// until #21 regenerates them; only the existing translations are
+    /// asserted here.
+    #[test]
+    fn switcher_headings_use_existing_portuguese_translations() {
+        let mut gabriel_app = app();
+        gabriel_app.locale = crate::i18n::Locale::PortugueseBrazil;
+        let gabriel_ctx = egui::Context::default();
+        gabriel_ctx.enable_accesskit();
+        gabriel_app.attach(&gabriel_ctx);
+        apply_flags(&mut gabriel_app, Some("switcher"));
+        render_sized(&mut gabriel_app, &gabriel_ctx, egui::vec2(1180.0, 780.0));
+        let texts = texts_at_size(&mut gabriel_app, &gabriel_ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text == "Conversas (1)"),
+            "Chats in Portuguese: {texts:?}"
+        );
+        for heading in ["Contacts (1)", "Words and phrases (5)"] {
+            assert!(
+                texts.iter().any(|text| text == heading),
+                "English fallback until #21: {heading:?} in {texts:?}"
+            );
+        }
+        // The Media heading, scrolled into view, falls back the same way.
+        let media_at = crate::ui::switcher::entries(&gabriel_app, "gabriel")
+            .iter()
+            .position(|entry| {
+                matches!(
+                    entry,
+                    crate::ui::switcher::Entry::Message { kind: Some(_), .. }
+                )
+            })
+            .expect("a media row");
+        gabriel_app.switcher.as_mut().unwrap().cursor = media_at;
+        for index in 0..60 {
+            frame_at(
+                &mut gabriel_app,
+                &gabriel_ctx,
+                Vec::new(),
+                10.0 + f64::from(index) * 0.016,
+            );
+        }
+        let texts = texts_at_size(&mut gabriel_app, &gabriel_ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text == "Media (5)"),
+            "English fallback until #21: {texts:?}"
+        );
+
+        // With no query the Labels heading shows, in Portuguese.
+        let mut labelled = app();
+        labelled.locale = crate::i18n::Locale::PortugueseBrazil;
+        let labelled_ctx = egui::Context::default();
+        labelled_ctx.enable_accesskit();
+        labelled.attach(&labelled_ctx);
+        apply_flags(&mut labelled, Some("switcher"));
+        {
+            let state = labelled.switcher.as_mut().unwrap();
+            state.query.clear();
+            state.hits_query = None;
+            state.search_due = None;
+            state.cursor = 0;
+        }
+        render_sized(&mut labelled, &labelled_ctx, egui::vec2(1180.0, 780.0));
+        let texts = texts_at_size(&mut labelled, &labelled_ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text.starts_with("Conversas (")),
+            "Chats in Portuguese: {texts:?}"
+        );
+        // The Labels heading sits below the twelve chats: scroll a label
+        // row into view to see it.
+        let label_at = crate::ui::switcher::entries(&labelled, "")
+            .iter()
+            .position(|entry| matches!(entry, crate::ui::switcher::Entry::Label { .. }))
+            .expect("the labels show with no query");
+        labelled.switcher.as_mut().unwrap().cursor = label_at;
+        for index in 0..60 {
+            frame_at(
+                &mut labelled,
+                &labelled_ctx,
+                Vec::new(),
+                10.0 + f64::from(index) * 0.016,
+            );
+        }
+        let texts = texts_at_size(&mut labelled, &labelled_ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text.starts_with("Etiquetas (")),
+            "Labels in Portuguese: {texts:?}"
+        );
+    }
+
+    /// While the switcher scan is pending, its placeholder heading is
+    /// the bare group label with no count: no hits have landed yet, so
+    /// "(0)" would read as a final answer.
+    #[test]
+    fn switcher_searching_placeholder_carries_no_count() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("switcher"));
+        // The Gabriel hits are still in flight for this query.
+        app.switcher.as_mut().unwrap().hits_query = None;
+        render_sized(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text == "Words and phrases"),
+            "the pending heading is the bare label: {texts:?}"
+        );
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.starts_with("Words and phrases (")),
+            "no count while pending: {texts:?}"
+        );
+        assert_eq!(
+            texts
+                .iter()
+                .filter(|text| text.as_str() == "Searching…")
+                .count(),
+            1,
+            "exactly one placeholder while the scan runs: {texts:?}"
         );
     }
 

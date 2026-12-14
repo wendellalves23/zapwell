@@ -1465,6 +1465,134 @@ mod tests {
             [Action::OpenChat(ids[0].clone()), Action::CloseDialog]
         );
 
+        // The arrows also cross group boundaries: from the last chat
+        // into Contacts, then into Words and phrases, then into Media,
+        // and back, with Enter opening the media row under the cursor.
+        app.contacts.insert(
+            "4917099999999@s.whatsapp.net".into(),
+            crate::model::Contact {
+                id: "4917099999999@s.whatsapp.net".into(),
+                full_name: Some("Chad Nochat".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        let hit =
+            |id: &str, timestamp: i64, content: crate::model::Content| crate::model::Message {
+                id: id.into(),
+                chat: ids[0].clone(),
+                sender: ids[0].clone(),
+                sender_name: None,
+                from_me: false,
+                timestamp,
+                history_order: None,
+                content,
+                status: crate::model::Delivery::None,
+                delivered_at: None,
+                read_at: None,
+                quoted: None,
+                reactions: Vec::new(),
+                channel_reactions: None,
+                edited: false,
+                mentions: Vec::new(),
+                forwarded: false,
+                thumbnail: None,
+            };
+        let account = app.account().id.clone();
+        let mut state = crate::ui::switcher::SwitcherState::new(None);
+        state.query = "chat".into();
+        state.hits_query = Some("chat".into());
+        state.message_hits = vec![
+            (
+                account.clone(),
+                hit("word-hit", 20, crate::model::Content::text("chat notes")),
+            ),
+            (
+                account,
+                hit(
+                    "photo-hit",
+                    10,
+                    crate::model::Content::Image {
+                        caption: Some("sunset".into()),
+                        media: crate::model::Media {
+                            mime: "image/jpeg".into(),
+                            size: 1,
+                            width: None,
+                            height: None,
+                            album: None,
+                            path: None,
+                            state: crate::model::MediaState::Idle,
+                        },
+                        motion: None,
+                    },
+                ),
+            ),
+        ];
+        app.switcher = Some(state);
+        let found = crate::ui::switcher::entries(&app, "chat");
+        let chat_count = found
+            .iter()
+            .take_while(|entry| matches!(entry, crate::ui::switcher::Entry::Chat { .. }))
+            .count();
+        let contact_at = found
+            .iter()
+            .position(|entry| matches!(entry, crate::ui::switcher::Entry::Contact { .. }))
+            .expect("the chatless contact follows the chats");
+        let words_at = found
+            .iter()
+            .position(|entry| {
+                matches!(
+                    entry,
+                    crate::ui::switcher::Entry::Message { kind: None, .. }
+                )
+            })
+            .expect("the words hit follows the contacts");
+        let media_at = found
+            .iter()
+            .position(|entry| {
+                matches!(
+                    entry,
+                    crate::ui::switcher::Entry::Message { kind: Some(_), .. }
+                )
+            })
+            .expect("the media hit follows the words");
+        assert_eq!(
+            (contact_at, words_at, media_at),
+            (chat_count, chat_count + 1, chat_count + 2),
+            "{found:?}"
+        );
+        let cursor = |app: &App| app.switcher.as_ref().unwrap().cursor;
+        app.switcher.as_mut().unwrap().cursor = chat_count - 1;
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(cursor(&app), contact_at, "last chat down to Contacts");
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(cursor(&app), words_at, "last contact down to Words");
+        press(&mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(cursor(&app), contact_at, "first word up to Contacts");
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(cursor(&app), media_at, "last word down to Media");
+        // Wrap still holds at both ends of the whole list.
+        app.switcher.as_mut().unwrap().cursor = found.len() - 1;
+        press(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(cursor(&app), 0);
+        press(&mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(cursor(&app), found.len() - 1);
+        // Enter on a media row opens its message.
+        app.switcher.as_mut().unwrap().cursor = media_at;
+        app.actions.clear();
+        press(&mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            app.actions,
+            [
+                Action::OpenMessage {
+                    chat: ids[0].clone(),
+                    message: "photo-hit".into(),
+                },
+                Action::CloseDialog,
+            ]
+        );
+
         // Escape closes it, as does Ctrl+K again.
         for (key, modifiers, expected) in [
             (Key::Escape, Modifiers::NONE, Action::CloseDialog),

@@ -1480,11 +1480,17 @@ here or on another device. In a group, a mention of you or a reply to you always
 Press `Ctrl+/` or click the keyboard button under the composer to list all
 shortcuts.
 
-`Ctrl+K` opens the quick switcher. Type to find chats (archived ones
-included, locked ones never listed), messages, contacts and labels, and,
-with more than one number linked, accounts; the arrow keys walk the
-results and Enter opens the one under the cursor, or click it. Escape or
-`Ctrl+K` again closes it and returns focus to where it was.
+`Ctrl+K` opens the quick switcher, a taller dialog that takes up to
+about 70 percent of the window height. Type to find chats (archived
+ones included, locked ones never listed), contacts, words and phrases
+from messages, and media hits labelled by kind (Photo, Video, Voice
+message, Document and the rest), then labels and, with more than one
+number linked, accounts, followed by the rail's destinations and a few
+actions. Each group has its own heading with a count, and empty groups
+stay hidden. The arrow keys walk the whole list across the groups and
+Enter opens the row under the cursor, or click it; a screen reader
+announces each row with its group name. Escape or `Ctrl+K` again closes
+it and returns focus to where it was.
 `Ctrl+Shift+F` focuses the chat list search, and `Ctrl+F` still searches
 the open chat or the settings. Note that `Ctrl+K` searched the chat list
 before: use `Ctrl+Shift+F` for that now.

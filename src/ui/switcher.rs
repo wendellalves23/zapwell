@@ -1,6 +1,7 @@
-//! The Ctrl+K quick switcher: one field over chats, message hits,
-//! contacts, labels and accounts, plus the rail's destinations and a few
-//! actions. It is a dialog of its own: the field keeps keyboard focus, the
+//! The Ctrl+K quick switcher: one field over chats and contacts, message
+//! hits split into words and phrases and media (labelled by kind), then
+//! labels and accounts, plus the rail's destinations and a few actions.
+//! It is a dialog of its own: the field keeps keyboard focus, the
 //! arrows move a cursor over the rows (exposed to a screen reader through
 //! `list_nav`, never by moving focus), Enter or a click activates the row
 //! under the cursor, and Escape or Ctrl+K again closes it and gives focus
@@ -73,6 +74,9 @@ pub enum Entry {
         message: String,
         title: String,
         snippet: String,
+        /// The localized media kind ("Photo", "Video message", …) for a
+        /// Media row, or `None` for a Words and phrases row.
+        kind: Option<String>,
     },
     Contact {
         account: AccountId,
@@ -113,8 +117,9 @@ pub enum ActKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Chats,
-    Messages,
     Contacts,
+    Words,
+    Media,
     Labels,
     Accounts,
     GoTo,
@@ -125,8 +130,11 @@ impl Section {
     fn title(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Chats => gettext(locale, "Chats"),
-            Self::Messages => gettext(locale, "Messages"),
             Self::Contacts => gettext(locale, "Contacts"),
+            Self::Words => gettext(locale, "Words and phrases"),
+            // A plain msgid of its own, not the info panel's contextual
+            // "Media" tab: the two may translate differently.
+            Self::Media => gettext(locale, "Media"),
             Self::Labels => gettext(locale, "Labels"),
             Self::Accounts => gettext(locale, "Accounts"),
             Self::GoTo => gettext(locale, "Go to"),
@@ -135,11 +143,14 @@ impl Section {
     }
 }
 
-/// How many rows each section shows at most: labels and accounts show
-/// every match, as there are few of either.
-const MAX_CHATS: usize = 8;
-const MAX_MESSAGES: usize = 8;
-const MAX_CONTACTS: usize = 5;
+/// How many rows each section shows at most: labels, accounts, the
+/// destinations and the actions show every match, as there are few of
+/// either. Fixed counts, not derived from the window height, so the flat
+/// row list the arrow keys walk stays stable while the window resizes.
+const MAX_CHATS: usize = 12;
+const MAX_CONTACTS: usize = 8;
+const MAX_WORDS: usize = 12;
+const MAX_MEDIA: usize = 12;
 
 /// Every row the switcher offers for `query`, in section order. Pure over
 /// the app's accounts: archived chats are included, locked chats never
@@ -162,14 +173,17 @@ pub(crate) fn search_pending(app: &App) -> bool {
     !query.is_empty() && state.hits_query.as_deref() != Some(query)
 }
 
-/// The sections for `query`: chats, messages, contacts, labels, accounts
-/// (only with more than one), then the destinations and actions.
+/// The sections for `query`: chats, contacts, the message hits split
+/// into words and phrases and media, labels, accounts (only with more
+/// than one), then the destinations and actions.
 fn sections(app: &App, query: &str) -> Vec<(Section, Vec<Entry>)> {
     let needle = crate::util::search_key(query.trim());
+    let (words, media) = message_entries(app, query.trim());
     vec![
         (Section::Chats, chat_entries(app, &needle)),
-        (Section::Messages, message_entries(app, query.trim())),
         (Section::Contacts, contact_entries(app, &needle)),
+        (Section::Words, words),
+        (Section::Media, media),
         (Section::Labels, label_entries(app, &needle)),
         (Section::Accounts, account_entries(app, &needle)),
         (Section::GoTo, go_entries(app, &needle)),
@@ -281,12 +295,24 @@ fn chat_entries(app: &App, needle: &str) -> Vec<Entry> {
     found.into_iter().map(|cand| cand.entry).collect()
 }
 
-fn message_entries(app: &App, query: &str) -> Vec<Entry> {
+/// The message hits for `query` as words and media rows. The hits sort
+/// newest first as one list, then partition stably into the two groups
+/// (each keeping that order), and each group is capped on its own after
+/// the partition, so newer text hits cannot starve older media hits of
+/// their rows. The scan that fed the hits is unchanged, so a words-heavy
+/// newest slice can still crowd older media out before this partition;
+/// that limit predates the split and is not changed here.
+///
+/// Grouping reads `Message.content` before any snippet is shaped from
+/// it, because the content is otherwise lost. Link-only text has no
+/// media kind (see `Content::media_kind`): it was matched on its own
+/// text and stays with the words and phrases, with no Links group.
+fn message_entries(app: &App, query: &str) -> (Vec<Entry>, Vec<Entry>) {
     let Some(state) = &app.switcher else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     if query.is_empty() || state.hits_query.as_deref() != Some(query) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut hits = state.message_hits.clone();
     hits.sort_by(|a, b| {
@@ -296,19 +322,29 @@ fn message_entries(app: &App, query: &str) -> Vec<Entry> {
             .then_with(|| a.1.chat.cmp(&b.1.chat))
             .then_with(|| a.1.id.cmp(&b.1.id))
     });
-    hits.truncate(MAX_MESSAGES);
-    hits.into_iter()
-        .map(|(account_id, message)| {
-            let title = message_chat_title(app, &account_id, &message.chat);
-            Entry::Message {
-                account: account_id,
-                chat: message.chat.clone(),
-                message: message.id.clone(),
-                title,
-                snippet: message.summary_in(app.locale),
-            }
-        })
-        .collect()
+    let mut words = Vec::new();
+    let mut media = Vec::new();
+    for (account_id, message) in hits {
+        let kind = message.content.media_kind(app.locale);
+        let is_media = kind.is_some();
+        let title = message_chat_title(app, &account_id, &message.chat);
+        let entry = Entry::Message {
+            account: account_id,
+            chat: message.chat.clone(),
+            message: message.id.clone(),
+            title,
+            snippet: message.summary_in(app.locale),
+            kind: kind.map(|kind| kind.into_owned()),
+        };
+        if is_media {
+            media.push(entry);
+        } else {
+            words.push(entry);
+        }
+    }
+    words.truncate(MAX_WORDS);
+    media.truncate(MAX_MEDIA);
+    (words, media)
 }
 
 fn contact_entries(app: &App, needle: &str) -> Vec<Entry> {
@@ -764,6 +800,24 @@ pub(super) fn short_name_for(account: &Account, id: &str, name: &str) -> String 
     name.split_whitespace().next().unwrap_or(name).to_owned()
 }
 
+/// The results list takes at most this fraction of the window height…
+const RESULTS_MAX_FRACTION: f32 = 0.70;
+/// …less the room the heading and the search field need above it, so the
+/// field is never clipped out of the dialog on a short window.
+const RESULTS_CHROME: f32 = 112.0;
+/// The list never shrinks below this, whatever the window…
+const RESULTS_MIN: f32 = 120.0;
+/// …and never grows past this on a tall one.
+const RESULTS_MAX: f32 = 600.0;
+
+/// How tall the results list is in a window `window_h` points high: up to
+/// 70 percent of it, less the heading and field above the list, clamped
+/// so the field still fits on a short window and the list stops growing
+/// on a tall one. At 800 points that is 448 points of rows.
+pub(crate) fn results_height(window_h: f32) -> f32 {
+    (window_h * RESULTS_MAX_FRACTION - RESULTS_CHROME).clamp(RESULTS_MIN, RESULTS_MAX)
+}
+
 /// The dialog body: the heading, the field, and the rows. The field's
 /// text is the switcher's own; typing in it restarts the scan wait.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -842,7 +896,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let list_id = egui::Id::unique("switcher-list");
-    let height = (ui.ctx().content_rect().height() - 280.0).clamp(160.0, 440.0);
+    let height = results_height(ui.ctx().content_rect().height());
     let mut index = 0usize;
     let mut active_row: Option<egui::Id> = None;
     egui::ScrollArea::vertical()
@@ -859,11 +913,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 total,
             );
             for (section, list) in &listed {
+                let group_title = section.title(app.locale);
                 if list.is_empty() {
-                    // While the scan runs, say so where the messages will
-                    // land; only an answer that arrived may be empty.
-                    if *section == Section::Messages && loading {
-                        section_heading(ui, &palette, &section.title(app.locale));
+                    // While the scan runs, say so under the first message
+                    // group, where the hits will land; only an answer that
+                    // arrived may be empty, and there is exactly one such
+                    // placeholder while the scan runs.
+                    if *section == Section::Words && loading {
+                        // No count yet: the scan has not landed, so a
+                        // "(0)" would read as a final answer.
+                        section_heading(ui, &palette, &group_title, None);
                         ui.horizontal(|ui| {
                             ui.add_space(14.0);
                             crate::motion::egui_spinner(ui);
@@ -878,7 +937,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                     continue;
                 }
-                section_heading(ui, &palette, &section.title(app.locale));
+                section_heading(ui, &palette, &group_title, Some(list.len()));
                 for entry in list {
                     let row_index = index;
                     index += 1;
@@ -889,7 +948,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let mut rect = Rect::ZERO;
                     ui.scope_builder(builder, |ui| {
                         row_id = Some(ui.scope_id());
-                        rect = row(app, ui, entry, selected, row_index);
+                        rect = row(app, ui, entry, selected, row_index, &group_title);
                         if selected {
                             active_row = Some(ui.scope_id());
                         }
@@ -898,7 +957,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         super::list_nav::mark_row(
                             ui.ctx(),
                             id,
-                            entry_label(app, entry),
+                            entry_label(app, entry, &group_title),
                             row_index,
                             total,
                             rect,
@@ -946,11 +1005,31 @@ fn entry_salt(entry: &Entry) -> String {
     }
 }
 
-/// What a screen reader says for a row.
-fn entry_label(app: &App, entry: &Entry) -> String {
-    match entry {
+/// What a screen reader says for a row: its group first, then the row,
+/// as "Media: Ada Lovelace, Photo: sunset" or "Go to: Settings". A media
+/// row names its kind explicitly when the snippet does not already start
+/// with it, so the announcement never depends on summary formatting.
+fn entry_label(app: &App, entry: &Entry, group_title: &str) -> String {
+    let label = match entry {
         Entry::Chat { title, detail, .. } => label_with_detail(title, detail),
-        Entry::Message { title, snippet, .. } => label_with_detail(title, snippet),
+        Entry::Message {
+            title,
+            snippet,
+            kind,
+            ..
+        } => {
+            let detail = match kind {
+                Some(kind_word) if !snippet.starts_with(kind_word.as_str()) => {
+                    if snippet.is_empty() {
+                        kind_word.clone()
+                    } else {
+                        format!("{kind_word}: {snippet}")
+                    }
+                }
+                _ => snippet.clone(),
+            };
+            label_with_detail(title, &detail)
+        }
         Entry::Contact { name, id, .. } => crate::model::phone_of(id)
             .map(|phone| format!("{name}, {}", crate::util::phone(phone)))
             .unwrap_or_else(|| name.clone()),
@@ -976,6 +1055,11 @@ fn entry_label(app: &App, entry: &Entry) -> String {
             text
         }
         Entry::Go { label, .. } | Entry::Act { label, .. } => label.clone(),
+    };
+    if label.is_empty() {
+        group_title.to_owned()
+    } else {
+        format!("{group_title}: {label}")
     }
 }
 
@@ -987,9 +1071,25 @@ fn label_with_detail(title: &str, detail: &str) -> String {
     }
 }
 
-fn section_heading(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+/// A section heading's text: the label with its row count in
+/// parentheses when the count is known. Concatenation, no new msgid:
+/// the count is the rows shown, after the section's cap. `None` while a
+/// scan is still pending, where any count would be a false final answer.
+fn heading_text(label: &str, count: Option<usize>) -> String {
+    match count {
+        Some(count) => format!("{label} ({count})"),
+        None => label.to_owned(),
+    }
+}
+
+fn section_heading(ui: &mut egui::Ui, palette: &Palette, label: &str, count: Option<usize>) {
     ui.add_space(8.0);
-    theme::text(ui, label, theme::semibold(12.5), palette.accent);
+    theme::text(
+        ui,
+        heading_text(label, count),
+        theme::semibold(12.5),
+        palette.accent,
+    );
     ui.add_space(2.0);
 }
 
@@ -999,12 +1099,19 @@ const ROW_HEIGHT: f32 = 50.0;
 /// One row: its picture or icon, title and detail, and its unread count.
 /// Returns its rect; hover and clicks are reported through the app's
 /// actions and the row-hover temp the caller reads.
-fn row(app: &mut App, ui: &mut egui::Ui, entry: &Entry, selected: bool, row_index: usize) -> Rect {
+fn row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    entry: &Entry,
+    selected: bool,
+    row_index: usize,
+    group_title: &str,
+) -> Rect {
     let palette = app.palette;
     let width = ui.available_width().max(1.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     theme::reveal_focus(&response);
-    let spoken = entry_label(app, entry);
+    let spoken = entry_label(app, entry, group_title);
     let enabled = ui.is_enabled();
     response.widget_info(move || {
         egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &spoken)
@@ -1190,10 +1297,11 @@ fn row_texts(app: &App, entry: &Entry) -> (String, String, u32, bool) {
             let detail = account_detail(app, account, snippet);
             (title.clone(), detail, 0, false)
         }
-        Entry::Contact { id, name, .. } => {
-            let detail = crate::model::phone_of(id)
+        Entry::Contact { account, id, name } => {
+            let phone = crate::model::phone_of(id)
                 .map(crate::util::phone)
                 .unwrap_or_default();
+            let detail = account_detail(app, account, &phone);
             (name.clone(), detail, 0, false)
         }
         Entry::Label { account, name, .. } => {
@@ -1314,6 +1422,77 @@ mod tests {
             .collect()
     }
 
+    fn attachment() -> crate::model::Media {
+        crate::model::Media {
+            mime: "image/jpeg".into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: crate::model::MediaState::Idle,
+        }
+    }
+
+    fn hit(id: &str, timestamp: i64, content: crate::model::Content) -> crate::model::Message {
+        crate::model::Message {
+            id: id.into(),
+            chat: "1@s.whatsapp.net".into(),
+            sender: "1@s.whatsapp.net".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp,
+            history_order: None,
+            content,
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            channel_reactions: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        }
+    }
+
+    fn answer_with_hits(app: &mut App, query: &str, hits: Vec<crate::model::Message>) {
+        let account = app.account().id.clone();
+        let mut state = SwitcherState::new(None);
+        state.query = query.into();
+        state.hits_query = Some(query.into());
+        state.message_hits = hits.into_iter().map(|hit| (account.clone(), hit)).collect();
+        app.switcher = Some(state);
+    }
+
+    /// The non-empty sections (the ones the dialog draws) with their titles.
+    fn shown_sections(app: &App, query: &str) -> Vec<(String, Vec<Entry>)> {
+        sections(app, query)
+            .into_iter()
+            .filter(|(_, list)| !list.is_empty())
+            .map(|(section, list)| (section.title(app.locale).into_owned(), list))
+            .collect()
+    }
+
+    fn message_ids(list: &[Entry]) -> Vec<String> {
+        list.iter()
+            .filter_map(|entry| match entry {
+                Entry::Message { message, .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn message_kinds(list: &[Entry]) -> Vec<Option<String>> {
+        list.iter()
+            .filter_map(|entry| match entry {
+                Entry::Message { kind, .. } => Some(kind.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn an_empty_query_lists_recent_chats_labels_go_and_actions() {
         let (_root, mut app) = headless();
@@ -1427,13 +1606,14 @@ mod tests {
     #[test]
     fn chats_are_capped() {
         let (_root, mut app) = headless();
-        for index in 0..12 {
+        for index in 0..15 {
             app.chats.push(chat(
                 &format!("49170000{index:04}@s.whatsapp.net"),
                 &format!("Alpha {index:02}"),
                 1000 - index,
             ));
         }
+        assert_eq!(MAX_CHATS, 12, "the stated chats cap");
         assert_eq!(titles(&entries(&app, "alpha")).len(), MAX_CHATS);
     }
 
@@ -1662,6 +1842,471 @@ mod tests {
         );
         hit.id = "m2".into();
         let _ = hit;
+    }
+
+    #[test]
+    fn sections_are_grouped_in_order_and_empty_groups_are_absent() {
+        let (_root, mut app) = headless();
+        app.chats
+            .push(chat("1@s.whatsapp.net", "Ada Lovelace", 100));
+        app.contacts.insert(
+            "12025550137@s.whatsapp.net".into(),
+            Contact {
+                id: "12025550137@s.whatsapp.net".into(),
+                full_name: Some("Dorothy Vaughan".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        app.labels.push(Label {
+            id: "label-family".into(),
+            name: "Family".into(),
+            color_hex: "#22c55e".into(),
+            created_at: 2,
+            wire: None,
+        });
+        let other_id = crate::model::AccountId::parse("2").unwrap();
+        let (mut other, _events) = Account::detached(
+            &app.dirs,
+            other_id,
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        other.me_name = Some("Studio Ada".into());
+        app.accounts.push(other);
+        answer_with_hits(
+            &mut app,
+            "a",
+            vec![
+                hit("word", 20, crate::model::Content::text("the engine")),
+                hit(
+                    "photo",
+                    10,
+                    crate::model::Content::Image {
+                        caption: Some("sunset".into()),
+                        media: attachment(),
+                        motion: None,
+                    },
+                ),
+            ],
+        );
+
+        let shown = shown_sections(&app, "a");
+        let titles: Vec<&str> = shown.iter().map(|(title, _)| title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Chats",
+                "Contacts",
+                "Words and phrases",
+                "Media",
+                "Labels",
+                "Accounts",
+                "Go to",
+                "Actions"
+            ],
+            "every group in its drawn order: {shown:?}"
+        );
+        // Heading counts are the rows shown, after each section's cap:
+        // the seeded groups each show their one matching row.
+        let counts: Vec<usize> = shown.iter().map(|(_, list)| list.len()).collect();
+        assert_eq!(counts[..5], [1, 1, 1, 1, 1], "counts: {shown:?}");
+        assert!(
+            shown[0]
+                .1
+                .iter()
+                .any(|entry| matches!(entry, Entry::Chat { .. }))
+        );
+        assert!(
+            shown[1]
+                .1
+                .iter()
+                .any(|entry| matches!(entry, Entry::Contact { .. }))
+        );
+        assert!(matches!(&shown[2].1[0], Entry::Message { kind: None, .. }));
+        assert!(matches!(
+            &shown[3].1[0],
+            Entry::Message { kind: Some(kind), .. } if kind == "Photo"
+        ));
+        assert!(
+            shown[4]
+                .1
+                .iter()
+                .any(|entry| matches!(entry, Entry::Label { .. }))
+        );
+        assert!(
+            shown[5]
+                .1
+                .iter()
+                .any(|entry| matches!(entry, Entry::Account { .. }))
+        );
+        assert!(
+            shown[6]
+                .1
+                .iter()
+                .any(|entry| matches!(entry, Entry::Go { .. }))
+        );
+        assert!(
+            shown[7]
+                .1
+                .iter()
+                .any(|entry| matches!(entry, Entry::Act { .. }))
+        );
+
+        // The flat list the arrows walk is the sections concatenated.
+        let flat = entries(&app, "a");
+        let concatenated: Vec<Entry> = sections(&app, "a")
+            .into_iter()
+            .flat_map(|(_, list)| list)
+            .collect();
+        assert_eq!(flat, concatenated);
+
+        // A query only one group answers draws only that group.
+        let (_root, mut lone) = headless();
+        lone.chats
+            .push(chat("1@s.whatsapp.net", "Ada Lovelace", 100));
+        let shown = shown_sections(&lone, "ada");
+        assert_eq!(
+            shown
+                .iter()
+                .map(|(title, _)| title.as_str())
+                .collect::<Vec<_>>(),
+            ["Chats"],
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn message_hits_split_into_words_and_media_by_kind() {
+        let (_root, mut app) = headless();
+        app.chats.push(chat("1@s.whatsapp.net", "Ada", 100));
+        let linked = crate::model::Content::Text {
+            text: "see https://example.com/engine".into(),
+            preview: Some(crate::model::LinkPreview {
+                url: "https://example.com/engine".into(),
+                title: None,
+                description: None,
+            }),
+        };
+        // Interleaved kinds, handed over newest last: each group must
+        // keep the sorted order with the other group's hits taken out,
+        // whatever order the hits arrived in.
+        let mut hits = vec![
+            hit("word-new", 600, crate::model::Content::text("the engine")),
+            hit(
+                "photo",
+                590,
+                crate::model::Content::Image {
+                    caption: Some("sunset".into()),
+                    media: attachment(),
+                    motion: None,
+                },
+            ),
+            hit("link", 580, linked),
+            hit(
+                "video-note",
+                570,
+                crate::model::Content::Video {
+                    caption: None,
+                    media: attachment(),
+                    seconds: Some(12),
+                    gif: false,
+                    note: true,
+                },
+            ),
+            hit(
+                "voice",
+                550,
+                crate::model::Content::Audio {
+                    media: attachment(),
+                    seconds: Some(42),
+                    voice_note: true,
+                    waveform: Vec::new(),
+                },
+            ),
+            hit("word-old", 540, crate::model::Content::text("engine room")),
+            hit(
+                "document",
+                530,
+                crate::model::Content::Document {
+                    media: attachment(),
+                    file_name: "engine.pdf".into(),
+                    caption: None,
+                    pages: None,
+                },
+            ),
+            hit(
+                "sticker",
+                520,
+                crate::model::Content::Sticker {
+                    media: attachment(),
+                    animated: false,
+                },
+            ),
+        ];
+        hits.reverse();
+        answer_with_hits(&mut app, "eng", hits);
+        let shown = shown_sections(&app, "eng");
+        let words = shown
+            .iter()
+            .find(|(title, _)| title == "Words and phrases")
+            .expect("words show")
+            .1
+            .clone();
+        let media = shown
+            .iter()
+            .find(|(title, _)| title == "Media")
+            .expect("media show")
+            .1
+            .clone();
+        // Link-only text is matched on its own text and stays in Words.
+        assert_eq!(message_ids(&words), ["word-new", "link", "word-old"]);
+        assert_eq!(message_kinds(&words), [None, None, None]);
+        assert_eq!(
+            message_ids(&media),
+            ["photo", "video-note", "voice", "document", "sticker"]
+        );
+        assert_eq!(
+            message_kinds(&media),
+            [
+                Some("Photo".to_owned()),
+                Some("Video message".to_owned()),
+                Some("Voice message".to_owned()),
+                Some("Document".to_owned()),
+                Some("Sticker".to_owned()),
+            ]
+            .to_vec()
+        );
+        // Words come before Media in the flat list, however new the media is.
+        let flat = entries(&app, "eng");
+        let word_at = flat
+            .iter()
+            .position(
+                |entry| matches!(entry, Entry::Message { message, .. } if message == "word-old"),
+            )
+            .unwrap();
+        let photo_at = flat
+            .iter()
+            .position(|entry| matches!(entry, Entry::Message { message, .. } if message == "photo"))
+            .unwrap();
+        assert!(word_at < photo_at, "{flat:?}");
+    }
+
+    #[test]
+    fn words_and_media_are_capped_after_the_split() {
+        let (_root, mut app) = headless();
+        app.chats.push(chat("1@s.whatsapp.net", "Ada", 100));
+        let mut hits: Vec<_> = (0..15)
+            .map(|index| {
+                hit(
+                    &format!("w{index:02}"),
+                    200 - index,
+                    crate::model::Content::text("engine"),
+                )
+            })
+            .collect();
+        hits.extend((0..15).map(|index| {
+            hit(
+                &format!("p{index:02}"),
+                150 - index,
+                crate::model::Content::Image {
+                    caption: None,
+                    media: attachment(),
+                    motion: None,
+                },
+            )
+        }));
+        answer_with_hits(&mut app, "eng", hits);
+        let shown = shown_sections(&app, "eng");
+        let words = &shown
+            .iter()
+            .find(|(title, _)| title == "Words and phrases")
+            .unwrap()
+            .1;
+        let media = &shown.iter().find(|(title, _)| title == "Media").unwrap().1;
+        assert_eq!((MAX_WORDS, MAX_MEDIA), (12, 12), "the stated message caps");
+        assert_eq!(words.len(), MAX_WORDS);
+        assert_eq!(media.len(), MAX_MEDIA);
+        // Newest first within each group, the cap keeping the newest.
+        assert_eq!(message_ids(words).first().unwrap(), "w00");
+        assert_eq!(message_ids(words).last().unwrap(), "w11");
+        assert_eq!(message_ids(media).first().unwrap(), "p00");
+        assert_eq!(message_ids(media).last().unwrap(), "p11");
+    }
+
+    #[test]
+    fn newer_words_do_not_starve_older_media_of_their_cap() {
+        let (_root, mut app) = headless();
+        app.chats.push(chat("1@s.whatsapp.net", "Ada", 100));
+        let mut hits: Vec<_> = (0..15)
+            .map(|index| {
+                hit(
+                    &format!("w{index:02}"),
+                    300 - index,
+                    crate::model::Content::text("engine"),
+                )
+            })
+            .collect();
+        hits.extend((0..3).map(|index| {
+            hit(
+                &format!("p{index:02}"),
+                100 - index,
+                crate::model::Content::Image {
+                    caption: None,
+                    media: attachment(),
+                    motion: None,
+                },
+            )
+        }));
+        answer_with_hits(&mut app, "eng", hits);
+        let shown = shown_sections(&app, "eng");
+        let words = &shown
+            .iter()
+            .find(|(title, _)| title == "Words and phrases")
+            .unwrap()
+            .1;
+        let media = &shown.iter().find(|(title, _)| title == "Media").unwrap().1;
+        assert_eq!(words.len(), MAX_WORDS, "the words cap still applies");
+        assert_eq!(
+            message_ids(media),
+            ["p00", "p01", "p02"],
+            "every media hit keeps its row, capped only within Media"
+        );
+    }
+
+    #[test]
+    fn contacts_are_capped() {
+        let (_root, mut app) = headless();
+        for index in 0..10 {
+            let id = format!("1555012{index:04}@s.whatsapp.net");
+            app.contacts.insert(
+                id.clone(),
+                Contact {
+                    id,
+                    full_name: Some(format!("Penny {index:02}")),
+                    first_name: None,
+                    push_name: None,
+                },
+            );
+        }
+        let found = entries(&app, "penny");
+        let contacts: Vec<_> = found
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Contact { .. }))
+            .collect();
+        assert_eq!(MAX_CONTACTS, 8, "the stated contacts cap");
+        assert_eq!(contacts.len(), MAX_CONTACTS, "{found:?}");
+    }
+
+    #[test]
+    fn another_accounts_contact_row_carries_its_account_label() {
+        let (_root, mut app) = headless();
+        let other_id = crate::model::AccountId::parse("2").unwrap();
+        let (mut other, _events) = Account::detached(
+            &app.dirs,
+            other_id.clone(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        other.me_name = Some("Work Phone".into());
+        other.contacts.insert(
+            "15550120001@s.whatsapp.net".into(),
+            Contact {
+                id: "15550120001@s.whatsapp.net".into(),
+                full_name: Some("Penny Other".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        app.accounts.push(other);
+        app.contacts.insert(
+            "15550120002@s.whatsapp.net".into(),
+            Contact {
+                id: "15550120002@s.whatsapp.net".into(),
+                full_name: Some("Penny Mine".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        let found = entries(&app, "penny");
+        let detail_for = |name: &str| {
+            let entry = found
+                .iter()
+                .find(|entry| matches!(entry, Entry::Contact { name: found_name, .. } if found_name == name))
+                .unwrap_or_else(|| panic!("no {name} contact: {found:?}"));
+            row_texts(&app, entry).1
+        };
+        assert_eq!(
+            detail_for("Penny Other"),
+            format!("Work Phone · {}", crate::util::phone("15550120001")),
+            "another account's contact gains its account label, like a chat"
+        );
+        assert_eq!(
+            detail_for("Penny Mine"),
+            crate::util::phone("15550120002"),
+            "the account on screen shows the number only"
+        );
+    }
+
+    #[test]
+    fn spoken_labels_name_their_group_and_media_its_kind() {
+        let (_root, app) = headless();
+        let account = app.account().id.clone();
+        let message = |snippet: &str, kind: Option<&str>| Entry::Message {
+            account: account.clone(),
+            chat: "1@s.whatsapp.net".into(),
+            message: "m1".into(),
+            title: "Ada Lovelace".into(),
+            snippet: snippet.into(),
+            kind: kind.map(str::to_owned),
+        };
+        assert_eq!(
+            entry_label(&app, &message("Photo: sunset", Some("Photo")), "Media"),
+            "Media: Ada Lovelace, Photo: sunset"
+        );
+        // The kind is named even when the snippet does not start with it.
+        assert_eq!(
+            entry_label(&app, &message("sunset", Some("Photo")), "Media"),
+            "Media: Ada Lovelace, Photo: sunset"
+        );
+        // A text hit has no kind prefix in its row label.
+        let words = entry_label(&app, &message("the engine", None), "Words and phrases");
+        assert_eq!(words, "Words and phrases: Ada Lovelace, the engine");
+        assert!(!words.contains("Photo"), "{words}");
+        let go = Entry::Go {
+            label: "Settings".into(),
+            kind: Destination::Settings,
+        };
+        assert_eq!(entry_label(&app, &go, "Go to"), "Go to: Settings");
+    }
+
+    #[test]
+    fn a_pending_search_heading_carries_no_count() {
+        // While the scan for a typed query is still pending the heading
+        // is the bare label, never a false final "(0)".
+        let (_root, mut app) = headless();
+        let mut state = SwitcherState::new(None);
+        state.query = "eng".into();
+        app.switcher = Some(state);
+        assert!(search_pending(&app), "no answer for this query yet");
+        assert_eq!(heading_text("Words and phrases", None), "Words and phrases");
+        assert_eq!(
+            heading_text("Words and phrases", Some(5)),
+            "Words and phrases (5)",
+            "a landed section shows its rows after the cap"
+        );
+    }
+
+    #[test]
+    fn the_results_height_grows_with_the_window_but_leaves_room_for_the_field() {
+        assert!(results_height(800.0) >= 426.0, "{}", results_height(800.0));
+        assert!((results_height(800.0) - 448.0).abs() < 0.01);
+        assert!(results_height(600.0) >= 300.0, "{}", results_height(600.0));
+        // The floor holds on a short window, and growth is monotonic to the cap.
+        assert_eq!(results_height(240.0), RESULTS_MIN);
+        assert!(results_height(400.0) < results_height(600.0));
+        assert!(results_height(600.0) < results_height(800.0));
+        assert_eq!(results_height(2_000.0), RESULTS_MAX);
     }
 
     #[test]

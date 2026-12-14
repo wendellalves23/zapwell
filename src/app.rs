@@ -34977,21 +34977,40 @@ mod tests {
         );
         assert!(app.switcher.as_ref().unwrap().search_due.is_none());
 
+        let mut photo = message(ada, "photo-hit", 30);
+        photo.content = Content::Image {
+            caption: Some("sunset".into()),
+            media: crate::model::Media {
+                mime: "image/jpeg".into(),
+                size: 1,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: crate::model::MediaState::Idle,
+            },
+            motion: None,
+        };
         events_for(
             &mut app,
             Event::SearchHits {
                 query: "eng".into(),
-                messages: vec![message(ada, "hit", 10), message(locked_chat, "secret", 20)],
+                messages: vec![
+                    message(ada, "hit", 10),
+                    photo,
+                    message(locked_chat, "secret", 20),
+                ],
             },
         );
         let state = app.switcher.as_ref().unwrap();
         assert_eq!(state.hits_query.as_deref(), Some("eng"));
         assert_eq!(
             state.message_hits.len(),
-            1,
+            2,
             "the locked chat's hit stays out"
         );
         assert_eq!(state.message_hits[0].1.id, "hit");
+        assert_eq!(state.message_hits[1].1.id, "photo-hit");
         assert_eq!(
             app.search, "list query",
             "the list search text is untouched"
@@ -35015,6 +35034,48 @@ mod tests {
                 },
                 Action::CloseDialog,
             ]
+        );
+        // The photo hit lands in Media: it carries its kind and follows
+        // the words hit in the flat list although it is the newer hit,
+        // and it stays switcher-only state like the text hit.
+        let photo_entry = found
+            .iter()
+            .find(|entry| {
+                matches!(
+                    entry,
+                    crate::ui::switcher::Entry::Message {
+                        message,
+                        kind: Some(kind),
+                        ..
+                    } if message == "photo-hit" && kind == "Photo"
+                )
+            })
+            .expect("the photo hit is a Media row: {found:?}");
+        let word_at = found
+            .iter()
+            .position(|entry| {
+                matches!(
+                    entry,
+                    crate::ui::switcher::Entry::Message { message, .. } if message == "hit"
+                )
+            })
+            .unwrap();
+        let photo_at = found.iter().position(|entry| entry == photo_entry).unwrap();
+        assert!(word_at < photo_at, "Words before Media: {found:?}");
+        assert_eq!(
+            crate::ui::switcher::activate(&app, photo_entry),
+            [
+                Action::OpenMessage {
+                    chat: ada.into(),
+                    message: "photo-hit".into(),
+                },
+                Action::CloseDialog,
+            ]
+        );
+        assert_eq!(app.search, "list query");
+        assert!(
+            app.search_hits.is_empty(),
+            "the photo hit is the switcher's, not the list's"
         );
         app.apply(Action::ToggleSwitcher, &ctx);
         assert_eq!(app.dialog, None);
