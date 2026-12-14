@@ -1,6 +1,6 @@
 //! The navigation rail on the left of the chat list, as WhatsApp's desktop
-//! clients have it: Chats and Calls at the top; Starred, Archived, Snoozed
-//! and Locked chats (while there are any), Settings and our own avatar (the
+//! clients have it: Chats and Calls at the top; Starred, Archived, Snoozed,
+//! Scheduled messages and Locked chats (while there are any), Settings and our own avatar (the
 //! account switcher) at the bottom. While the chat list is hidden, the chats'
 //! avatars fill the rail between the two, so every chat is still one click
 //! away. Beside the list they would only repeat it.
@@ -71,17 +71,39 @@ pub enum Destination {
     Status,
     Archived,
     Snoozed,
+    Scheduled,
     Locked,
     Settings,
 }
 
 impl Destination {
+    /// The icon the rail and the switcher draw for this destination: the
+    /// clock is Scheduled's alone, and Status wears a dashed circle.
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Chats => Icon::MessageCircle,
+            Self::Calls => Icon::Phone,
+            Self::Unified => Icon::Inbox,
+            Self::Starred => Icon::Star,
+            Self::Status => Icon::CircleDashed,
+            Self::Archived => Icon::Archive,
+            Self::Snoozed => Icon::Timer,
+            Self::Scheduled => Icon::Clock,
+            Self::Locked => Icon::Lock,
+            Self::Settings => Icon::Settings,
+        }
+    }
+
     /// Whether the window shows this destination now: its icon is lit.
     pub fn lit(self, app: &App) -> bool {
         let chats = app.page == Page::Chats && !app.show_starred && !app.show_status;
         match self {
             Self::Chats => {
-                chats && !app.show_archived && !app.show_snoozed && !app.locked_folder_open()
+                chats
+                    && !app.show_archived
+                    && !app.show_snoozed
+                    && !app.show_scheduled
+                    && !app.locked_folder_open()
             }
             Self::Calls => app.page == Page::Calls,
             Self::Unified => app.page == Page::Unified,
@@ -89,14 +111,16 @@ impl Destination {
             Self::Status => app.page == Page::Chats && app.show_status,
             Self::Archived => chats && app.show_archived,
             Self::Snoozed => chats && app.show_snoozed,
+            Self::Scheduled => chats && app.show_scheduled,
             Self::Locked => chats && app.locked_folder_open(),
             Self::Settings => matches!(app.page, Page::Settings | Page::Wallpaper),
         }
     }
 
     /// Whether the rail offers this destination: Archived while chats are
-    /// archived, Snoozed while chats are snoozed and Locked while chats are
-    /// locked, as their chips used to.
+    /// archived, Snoozed while chats are snoozed, Scheduled while messages
+    /// are scheduled and Locked while chats are locked, as their chips used
+    /// to.
     pub fn offered(self, app: &App) -> bool {
         match self {
             Self::Unified => super::unified::available(app),
@@ -109,6 +133,9 @@ impl Destination {
             }
             Self::Archived => app.archived_count() > 0 || app.show_archived,
             Self::Snoozed => app.snoozed_count() > 0 || app.show_snoozed,
+            Self::Scheduled => {
+                super::schedule::listed_rows(app).next().is_some() || app.show_scheduled
+            }
             Self::Locked => app.locked_count() > 0 || app.locked_folder_open(),
             _ => true,
         }
@@ -127,6 +154,9 @@ impl Destination {
             }
             if app.show_status {
                 actions.push(Action::ShowStatus(false));
+            }
+            if app.show_scheduled {
+                actions.push(Action::ShowScheduled(false));
             }
         };
         match self {
@@ -190,6 +220,17 @@ impl Destination {
                         actions.push(Action::ToggleSidebar);
                     }
                     actions.push(Action::ShowSnoozed(true));
+                }
+            }
+            Self::Scheduled => {
+                if !self.lit(app) {
+                    to_chats(&mut actions);
+                    // The scheduled list opens in the list column, as the
+                    // snoozed list does.
+                    if !app.sidebar_visible {
+                        actions.push(Action::ToggleSidebar);
+                    }
+                    actions.push(Action::ShowScheduled(true));
                 }
             }
             Self::Locked => {
@@ -257,6 +298,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Destination::Status,
             Destination::Archived,
             Destination::Snoozed,
+            Destination::Scheduled,
             Destination::Locked,
             Destination::Settings,
         ]
@@ -361,9 +403,9 @@ fn destination_button(
 ) {
     let lit = destination.lit(app);
     let mut badge = 0;
-    let (icon, stop, label) = match destination {
+    let icon = destination.icon();
+    let (stop, label) = match destination {
         Destination::Chats => (
-            Icon::MessageCircle,
             Stop::Chats,
             format!(
                 "{} ({})",
@@ -372,7 +414,6 @@ fn destination_button(
             ),
         ),
         Destination::Calls => (
-            Icon::Phone,
             Stop::Calls,
             format!(
                 "{} ({})",
@@ -384,13 +425,11 @@ fn destination_button(
             // Every unread chat across the linked numbers, muted included.
             badge = super::unified::unread_count(app);
             (
-                Icon::Inbox,
                 Stop::Unified,
                 gettext(app.locale, "All unread").into_owned(),
             )
         }
         Destination::Starred => (
-            Icon::Star,
             Stop::Starred,
             gettext(app.locale, "Starred messages").into_owned(),
         ),
@@ -400,38 +439,29 @@ fn destination_button(
                 .iter()
                 .filter(|poster| poster.unseen())
                 .count() as u32;
-            (
-                Icon::Clock,
-                Stop::Status,
-                gettext(app.locale, "Status").into_owned(),
-            )
+            (Stop::Status, gettext(app.locale, "Status").into_owned())
         }
         Destination::Archived => {
             // The count the Archived chip carried: archived chats unread.
             badge = app.archived_unread() as u32;
-            (
-                Icon::Archive,
-                Stop::Archived,
-                gettext(app.locale, "Archived").into_owned(),
-            )
+            (Stop::Archived, gettext(app.locale, "Archived").into_owned())
         }
         Destination::Snoozed => {
             // The count the Snoozed view carries: snoozed chats unread.
             badge = app.snoozed_unread() as u32;
+            (Stop::Snoozed, gettext(app.locale, "Snoozed").into_owned())
+        }
+        Destination::Scheduled => {
+            // The waiting messages, counted part by part.
+            badge = super::schedule::waiting_count(app);
             (
-                Icon::Timer,
-                Stop::Snoozed,
-                gettext(app.locale, "Snoozed").into_owned(),
+                Stop::Scheduled,
+                gettext(app.locale, "Scheduled messages").into_owned(),
             )
         }
-        Destination::Locked => (
-            Icon::Lock,
-            Stop::Locked,
-            gettext(app.locale, "Locked").into_owned(),
-        ),
+        Destination::Locked => (Stop::Locked, gettext(app.locale, "Locked").into_owned()),
         // Same as before the rail: the label says what the click does now.
         Destination::Settings => (
-            Icon::Settings,
             Stop::Settings,
             super::keys::label(if lit {
                 "Close settings (Ctrl+,)"
@@ -513,8 +543,10 @@ mod tests {
                 Destination::Calls,
                 Destination::Unified,
                 Destination::Starred,
+                Destination::Status,
                 Destination::Archived,
                 Destination::Snoozed,
+                Destination::Scheduled,
                 Destination::Locked,
                 Destination::Settings,
             ]
@@ -529,6 +561,12 @@ mod tests {
         app.show_snoozed = true;
         assert_eq!(lit(&app), [Destination::Snoozed]);
         app.show_snoozed = false;
+        app.show_status = true;
+        assert_eq!(lit(&app), [Destination::Status]);
+        app.show_status = false;
+        app.show_scheduled = true;
+        assert_eq!(lit(&app), [Destination::Scheduled]);
+        app.show_scheduled = false;
         app.show_starred = true;
         assert_eq!(lit(&app), [Destination::Starred]);
         app.page = Page::Calls;
@@ -651,5 +689,111 @@ mod tests {
             Destination::Chats.actions(&app).as_slice(),
             [Action::ShowSnoozed(false)]
         ));
+    }
+
+    fn scheduled_row(
+        batch: &str,
+        position: u32,
+        status: crate::model::ScheduledStatus,
+    ) -> crate::model::ScheduledMessage {
+        crate::model::ScheduledMessage {
+            id: position as i64,
+            batch: batch.into(),
+            position,
+            chat: "1@s.whatsapp.net".into(),
+            created_at: 100,
+            due_at: 200,
+            status,
+            body: Some("A message".into()),
+            display: Some("A message".into()),
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+            attachments: Vec::new(),
+            error: None,
+            attempts: 0,
+            next_attempt_at: 0,
+            dir: None,
+        }
+    }
+
+    /// Scheduled mirrors Snoozed: offered only while this account has
+    /// scheduled messages, opens in the list column, and Chats leaves it.
+    /// Its badge counts waiting parts only.
+    #[test]
+    fn scheduled_opens_in_the_list_and_chats_leaves_it() {
+        use crate::model::ScheduledStatus;
+        let (_root, mut app) = app();
+        assert!(!Destination::Scheduled.offered(&app));
+        assert!(
+            !Destination::Chats
+                .actions(&app)
+                .iter()
+                .any(|action| matches!(action, Action::ShowScheduled(_))),
+            "Chats leaves nothing it is not showing"
+        );
+        app.scheduled = vec![
+            scheduled_row("waiting", 0, ScheduledStatus::Queued),
+            scheduled_row("waiting", 1, ScheduledStatus::Queued),
+            scheduled_row("sending", 0, ScheduledStatus::Sending),
+            scheduled_row("failed", 0, ScheduledStatus::Failed),
+        ];
+        assert!(Destination::Scheduled.offered(&app));
+        assert_eq!(
+            super::super::schedule::waiting_count(&app),
+            2,
+            "waiting parts only: the two-part batch counts both parts, \
+             sending and failed parts count nothing"
+        );
+        app.sidebar_visible = false;
+        assert!(matches!(
+            Destination::Scheduled.actions(&app).as_slice(),
+            [Action::ToggleSidebar, Action::ShowScheduled(true)]
+        ));
+        app.sidebar_visible = true;
+        app.show_scheduled = true;
+        assert!(Destination::Scheduled.actions(&app).is_empty());
+        assert!(matches!(
+            Destination::Chats.actions(&app).as_slice(),
+            [Action::ShowScheduled(false)]
+        ));
+
+        // Another account's waiting messages do not offer the destination
+        // on this one.
+        app.show_scheduled = false;
+        app.scheduled.clear();
+        let (second, _) = crate::account::Account::detached(
+            &app.dirs,
+            crate::model::AccountId("2".into()),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        app.accounts.push(second);
+        app.accounts[1].scheduled = vec![scheduled_row("other", 0, ScheduledStatus::Queued)];
+        assert!(!Destination::Scheduled.offered(&app));
+        assert_eq!(super::super::schedule::waiting_count(&app), 0);
+    }
+
+    #[test]
+    fn status_uses_the_dashed_circle_and_scheduled_the_clock() {
+        assert_eq!(Destination::Status.icon(), Icon::CircleDashed);
+        assert_eq!(Destination::Scheduled.icon(), Icon::Clock);
+        for destination in [
+            Destination::Chats,
+            Destination::Calls,
+            Destination::Unified,
+            Destination::Starred,
+            Destination::Status,
+            Destination::Archived,
+            Destination::Snoozed,
+            Destination::Locked,
+            Destination::Settings,
+        ] {
+            assert_ne!(
+                destination.icon(),
+                Icon::Clock,
+                "{destination:?} wears the clock"
+            );
+        }
     }
 }

@@ -476,6 +476,7 @@ fn go_entries(app: &App, needle: &str) -> Vec<Entry> {
         Destination::Status,
         Destination::Archived,
         Destination::Snoozed,
+        Destination::Scheduled,
         Destination::Locked,
         Destination::Settings,
     ] {
@@ -490,6 +491,7 @@ fn go_entries(app: &App, needle: &str) -> Vec<Entry> {
             Destination::Status => gettext(app.locale, "Status"),
             Destination::Archived => gettext(app.locale, "Archived"),
             Destination::Snoozed => gettext(app.locale, "Snoozed"),
+            Destination::Scheduled => gettext(app.locale, "Scheduled messages"),
             Destination::Locked => gettext(app.locale, "Locked"),
             Destination::Settings => gettext(app.locale, "Settings"),
         }
@@ -1096,18 +1098,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, entry: &Entry, selected: bool, row_inde
                 );
             }
             Entry::Go { kind, .. } => {
-                let icon = match kind {
-                    Destination::Chats => Icon::MessageCircle,
-                    Destination::Calls => Icon::Phone,
-                    Destination::Unified => Icon::Inbox,
-                    Destination::Starred => Icon::Star,
-                    Destination::Status => Icon::Clock,
-                    Destination::Archived => Icon::Archive,
-                    Destination::Snoozed => Icon::Timer,
-                    Destination::Locked => Icon::Lock,
-                    Destination::Settings => Icon::Settings,
-                };
-                icon.image(palette.secondary, 19.0)
+                kind.icon()
+                    .image(palette.secondary, 19.0)
                     .paint_at(ui, left_visual);
             }
             Entry::Act { kind, .. } => {
@@ -1561,6 +1553,56 @@ mod tests {
                 Action::CloseDialog,
             ],
             "on the Chats page the destination needs no actions of its own"
+        );
+    }
+
+    #[test]
+    fn go_to_lists_scheduled_only_while_scheduled_exist() {
+        let (_root, mut app) = headless();
+        let scheduled_go = |app: &App| {
+            entries(app, "").into_iter().find(|entry| {
+                matches!(
+                    entry,
+                    Entry::Go {
+                        kind: Destination::Scheduled,
+                        ..
+                    }
+                )
+            })
+        };
+        assert!(
+            scheduled_go(&app).is_none(),
+            "nothing scheduled, no destination"
+        );
+        app.scheduled.push(crate::model::ScheduledMessage {
+            id: 1,
+            batch: "batch-1".into(),
+            position: 0,
+            chat: "1@s.whatsapp.net".into(),
+            created_at: 100,
+            due_at: 200,
+            status: crate::model::ScheduledStatus::Queued,
+            body: Some("A message".into()),
+            display: Some("A message".into()),
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+            attachments: Vec::new(),
+            error: None,
+            attempts: 0,
+            next_attempt_at: 0,
+            dir: None,
+        });
+        let entry = scheduled_go(&app).expect("a waiting message offers Scheduled");
+        assert!(
+            matches!(&entry, Entry::Go { label, .. } if label == "Scheduled messages"),
+            "{entry:?}"
+        );
+        assert_eq!(
+            activate(&app, &entry),
+            [Action::ShowScheduled(true), Action::CloseDialog],
+            "activating it opens the scheduled list, as Archived and \
+             Snoozed do through their own actions"
         );
     }
 

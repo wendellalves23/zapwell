@@ -98,8 +98,13 @@ protocol. These notes are for coding agents and new contributors.
   are left through Chats or Escape, never toggled); All unread above Starred
   while at least two numbers are linked and either one has an unread chat or
   its page is open (the badge counts muted chats too); Starred, Archived,
-  Snoozed and Locked (while there are such chats; they open in the list column),
-  Settings and our own avatar at the bottom. While the list is hidden the
+  Snoozed, Scheduled and Locked (while there are such chats, or scheduled
+  messages on the account on screen; they open in the list column),
+  Settings and our own avatar at the bottom. Scheduled (`Destination::Scheduled`,
+  the account's `show_scheduled` flag) lists that account's scheduled batches
+  soonest first in the list column (`ui::schedule::list_column`), read from
+  memory with no command sent on opening, and its clock is the rail's only
+  clock: Status wears `CircleDashed`. Its badge counts Queued parts. While the list is hidden the
   chats' avatars fill it between the two (`chats::compact_list`); beside the
   list they would only repeat it. On macOS the traffic lights reach
   past it over the header beside it, which leaves `rail::lights_overhang`
@@ -175,7 +180,12 @@ protocol. These notes are for coding agents and new contributors.
   queue for the person to delete, and a cancellation removes either. Recovery
   is at most once: a part left mid-send is marked interrupted at the next
   start and never retried. There is no daemon, so a closed app sends the queue
-  at its next start and connection.
+  at its next start and connection. The rail's Scheduled destination lists
+  every batch of the active account in the list column (`show_scheduled`,
+  `schedule::list_column`, soonest first), reusing the per-chat queue's
+  grouping and cancel rules; a card click pushes only `OpenChat`, its
+  Cancel/Delete pushes `CancelScheduled`, and opening sends and loads
+  nothing. There is no reschedule: cancel and recompose in the chat.
 - Snoozed chats are local rows in the encrypted archive (`snoozed_chats`, one
   per chat, in Unix seconds), never sent to WhatsApp or any other device.
   `Command::SetSnoozed` stores or clears one (a minute to fourteen days ahead;

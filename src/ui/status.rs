@@ -39,7 +39,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         widgets::empty_state(
             ui,
             &palette,
-            Icon::Clock,
+            Icon::CircleDashed,
             gettext(app.locale, "No status updates").as_ref(),
             gettext(
                 app.locale,

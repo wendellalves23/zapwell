@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Align, Layout, Margin};
+use egui::{Align, Layout, Margin, Rect, Sense};
 
 use crate::app::{App, Pending, ScheduleProblem};
 use crate::model::{
     Action, SchedulePreset, ScheduledError, ScheduledMessage, ScheduledStatus, SnoozePreset,
 };
 use crate::theme::{self, Icon};
+
+use super::focus::{Stop, TabStop};
 
 /// The words for a scheduled send that did not go out. An upload failure is
 /// settled after the file tasks finish, so it is worded here; the rest stays
@@ -113,6 +115,48 @@ fn batch_blocked(group: &[ScheduledMessage]) -> bool {
     group
         .iter()
         .any(|row| row.status == ScheduledStatus::Sending)
+}
+
+/// The rows the scheduled list shows, counts and offers: every row whose
+/// chat is not locked, as on every other list surface. A locked chat can
+/// hold scheduled rows, but its title and text stay out of this list, its
+/// badge count and its rail entry, exactly as the unified page excludes it;
+/// opening its rows from here would refuse anyway outside the locked
+/// folder. A row whose chat is not loaded is listed, keeping the fallback
+/// title the card already uses for it. The per-chat queue dialog of an open
+/// chat is unchanged.
+pub fn listed_rows(app: &App) -> impl Iterator<Item = &ScheduledMessage> {
+    app.scheduled
+        .iter()
+        .filter(move |row| app.chat(&row.chat).is_none_or(|chat| !chat.locked))
+}
+
+/// How many scheduled parts are still waiting: the rail badge's count, part
+/// by part as the queue holds them, so a multi-part submission counts each
+/// of its parts and nothing being sent, failed or locked-chat counts at all.
+pub fn waiting_count(app: &App) -> u32 {
+    listed_rows(app)
+        .filter(|row| row.status == ScheduledStatus::Queued)
+        .count() as u32
+}
+
+/// A submission's state in words for the scheduled list: being sent if any
+/// part is, interrupted if it failed that way, else failed or waiting.
+pub fn batch_state_label(locale: crate::i18n::Locale, group: &[ScheduledMessage]) -> String {
+    let (status, error) = batch_status(group);
+    // Each literal sits in its own call so xgettext can extract it.
+    match status {
+        ScheduledStatus::Queued => crate::i18n::gettext(locale, "Waiting"),
+        ScheduledStatus::Sending => crate::i18n::gettext(locale, "Sending"),
+        ScheduledStatus::Failed => {
+            if error == Some(ScheduledError::Interrupted) {
+                crate::i18n::gettext(locale, "Interrupted")
+            } else {
+                crate::i18n::gettext(locale, "Failed")
+            }
+        }
+    }
+    .into_owned()
 }
 
 fn status_label(locale: crate::i18n::Locale, status: ScheduledStatus) -> String {
@@ -798,6 +842,299 @@ pub fn queue(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     });
 }
 
+/// The cursor after `step` in a list of `len` batches. With no cursor yet,
+/// Down, Home and PgDn start at the first (soonest) batch; Up, End and PgUp
+/// start at the last, as the unified list's cursor does.
+fn cursor_stepped(
+    current: Option<usize>,
+    len: usize,
+    step: super::list_nav::Step,
+) -> Option<usize> {
+    use super::list_nav::Step;
+    if len == 0 {
+        return None;
+    }
+    match current {
+        Some(current) => super::list_nav::step(Some(current), len, step),
+        None => Some(match step {
+            Step::Next | Step::First | Step::PageDown(_) => 0,
+            Step::Previous | Step::Last | Step::PageUp(_) => len - 1,
+        }),
+    }
+}
+
+/// The scheduled list in the chat list's column: every listed batch of the
+/// account (locked chats' rows never appear, see `listed_rows`), soonest
+/// first, each card opening its chat. Opening the column reads the batches
+/// already in memory and sends nothing; cancelling a batch from its card
+/// goes through the ordinary cancel, as the per-chat queue does. The list
+/// itself is one Tab stop (`Stop::ScheduledList`, arrows and Enter as the
+/// unified list walks), and each card's Cancel/Delete is its own indexed
+/// stop after it (`Stop::ScheduledCancel`), so a batch can be cancelled
+/// from the keyboard here and not only by pointer or from the per-chat
+/// queue dialog; a batch being sent has its button disabled and takes no
+/// stop.
+pub fn list_column(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let groups = group_batches(listed_rows(app).cloned().collect());
+    if groups.is_empty() {
+        super::widgets::empty_state(
+            ui,
+            &palette,
+            Icon::Clock,
+            crate::i18n::gettext(locale, "No scheduled messages").as_ref(),
+            crate::i18n::gettext(
+                locale,
+                "Messages you schedule will appear here, with the time they will go out.",
+            )
+            .as_ref(),
+        );
+        return;
+    }
+    if let Some(cursor) = app.scheduled_cursor
+        && cursor >= groups.len()
+    {
+        app.scheduled_cursor = groups.len().checked_sub(1);
+    }
+    let list_id = egui::Id::unique("scheduled-list");
+    let mut moved = false;
+    let mut enter_pressed = false;
+    let output = egui::ScrollArea::vertical()
+        .id_salt("scheduled-list")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width().max(1.0));
+            let rect = ui.available_rect_before_wrap();
+            super::list_nav::container(
+                ui,
+                list_id,
+                rect,
+                || crate::i18n::gettext(locale, "Scheduled messages").into_owned(),
+                groups.len(),
+            )
+            .tab_stop(Stop::ScheduledList);
+            if ui.memory(|memory| memory.has_focus(list_id)) {
+                let page = (rect.height() / 120.0).floor().max(1.0) as usize;
+                if let Some(step) = super::list_nav::take_step(ui.ctx(), || page) {
+                    let before = app.scheduled_cursor;
+                    app.scheduled_cursor = cursor_stepped(before, groups.len(), step);
+                    moved = app.scheduled_cursor != before;
+                }
+                if ui.input_mut(|input| super::keys::take_plain(input, egui::Key::Enter)) {
+                    if app.scheduled_cursor.is_none() {
+                        app.scheduled_cursor = Some(0);
+                    }
+                    enter_pressed = true;
+                }
+            }
+            let mut active_row: Option<egui::Id> = None;
+            for (index, group) in groups.iter().enumerate() {
+                let first = &group[0];
+                let (status, error) = batch_status(group);
+                let blocked = batch_blocked(group);
+                let state = batch_state_label(locale, group);
+                let title = match app.chat(&first.chat) {
+                    Some(chat) => app.chat_title(chat),
+                    None => app.chat_title_of(&first.chat),
+                };
+                let text = summary(locale, first);
+                let row_label = format!("{title}, {state}, {text}");
+                let selected = app.scheduled_cursor == Some(index);
+                let builder = super::list_nav::row_builder(
+                    ui,
+                    ("scheduled-row", first.chat.as_str(), first.batch.as_str()),
+                    list_id,
+                );
+                let mut row_id = None;
+                let mut row_rect = Rect::ZERO;
+                ui.scope_builder(builder, |ui| {
+                    row_id = Some(ui.scope_id());
+                    // Register the card from its previous frame's rect
+                    // before its contents, as a bubble does, so the Cancel
+                    // button inside it wins clicks over the card. (An
+                    // interact after the contents would shadow the button:
+                    // later interacts are on top in egui.)
+                    let card_id = egui::Id::unique(("scheduled-card", first.batch.as_str()));
+                    let rect_id = card_id.with("rect");
+                    let previous = ui.ctx().data(|data| data.get_temp::<Rect>(rect_id));
+                    let early = previous.map(|rect| ui.interact(rect, card_id, Sense::click()));
+                    let mut button_rect: Option<Rect> = None;
+                    let frame = egui::Frame::new()
+                        .fill(if selected {
+                            palette.surface_active
+                        } else {
+                            palette.surface
+                        })
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width().max(1.0));
+                            let state_color = match status {
+                                ScheduledStatus::Queued => palette.secondary,
+                                ScheduledStatus::Sending => palette.accent,
+                                ScheduledStatus::Failed => palette.danger,
+                            };
+                            let state_width = ui
+                                .painter()
+                                .layout_no_wrap(state.clone(), theme::medium(12.0), state_color)
+                                .size()
+                                .x;
+                            ui.horizontal(|ui| {
+                                let available = ui.available_width().max(1.0);
+                                let title_line = super::widgets::line(
+                                    ui,
+                                    &title,
+                                    theme::semibold(14.0),
+                                    palette.text,
+                                    (available - state_width - 8.0).max(1.0),
+                                    1,
+                                );
+                                let (rect, _) =
+                                    ui.allocate_exact_size(title_line.size(), egui::Sense::hover());
+                                title_line.paint(ui, rect.min, palette.text);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    theme::text(ui, &state, theme::medium(12.0), state_color);
+                                });
+                            });
+                            ui.add_space(4.0);
+                            theme::text(
+                                ui,
+                                crate::util::schedule_stamp(locale, first.due_at),
+                                theme::medium(12.5),
+                                palette.secondary,
+                            );
+                            ui.add_space(2.0);
+                            let line = super::widgets::line(
+                                ui,
+                                &text,
+                                theme::regular(13.5),
+                                palette.text,
+                                ui.available_width().max(1.0),
+                                2,
+                            );
+                            let (rect, _) =
+                                ui.allocate_exact_size(line.size(), egui::Sense::hover());
+                            line.paint(ui, rect.min, palette.text);
+                            if group.len() > 1 {
+                                let count = crate::i18n::ngettext(
+                                    locale,
+                                    "{count} message",
+                                    "{count} messages",
+                                    group.len() as u32,
+                                )
+                                .replace("{count}", &group.len().to_string());
+                                theme::text(ui, count, theme::regular(11.5), palette.dim);
+                            }
+                            if let Some(error) = error {
+                                theme::paragraph(
+                                    ui,
+                                    schedule_problem_text(locale, ScheduleProblem::Error(error)),
+                                    theme::regular(12.0),
+                                    palette.danger,
+                                );
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let deleting = status == ScheduledStatus::Failed
+                                        && group
+                                            .iter()
+                                            .all(|row| row.status == ScheduledStatus::Failed);
+                                    let (label, icon) = if deleting {
+                                        (crate::i18n::gettext(locale, "Delete"), Icon::Trash)
+                                    } else {
+                                        (crate::i18n::gettext(locale, "Cancel"), Icon::X)
+                                    };
+                                    let response = ui
+                                        .add_enabled_ui(!blocked, |ui| {
+                                            theme::soft_button(
+                                                ui,
+                                                &palette,
+                                                Some(icon),
+                                                &label,
+                                                false,
+                                            )
+                                        })
+                                        .inner
+                                        // A disabled (sending) button takes
+                                        // no stop, as it takes no click.
+                                        .tab_stop(Stop::ScheduledCancel(index));
+                                    button_rect = Some(response.rect);
+                                    if blocked {
+                                        response.on_disabled_hover_text(crate::i18n::gettext(
+                                            locale,
+                                            "This message is already being sent.",
+                                        ));
+                                    } else if response.clicked() {
+                                        app.actions.push(Action::CancelScheduled {
+                                            account: app.account().id.clone(),
+                                            batch: first.batch.clone(),
+                                        });
+                                    }
+                                });
+                            });
+                        });
+                    let card_rect = frame.response.rect;
+                    row_rect = card_rect;
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(rect_id, card_rect));
+                    // A click anywhere but the button opens the chat, and a
+                    // click on Cancel never does: the button registered
+                    // over the card above already took its own click, and
+                    // the pointer check keeps the card from opening too.
+                    let pointer = ui.input(|input| input.pointer.hover_pos());
+                    let inside_button = button_rect
+                        .is_some_and(|rect| pointer.is_some_and(|pos| rect.contains(pos)));
+                    if moved && selected {
+                        frame.response.scroll_to_me(Some(Align::Center));
+                    }
+                    if selected {
+                        active_row = Some(ui.scope_id());
+                    }
+                    if let Some(response) = early {
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                row_label.as_str(),
+                            )
+                        });
+                        let response = if inside_button {
+                            response
+                        } else {
+                            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+                        };
+                        if response.clicked() && !inside_button {
+                            app.actions.push(Action::OpenChat(first.chat.clone()));
+                        }
+                    }
+                });
+                if let Some(id) = row_id {
+                    super::list_nav::mark_row(
+                        ui.ctx(),
+                        id,
+                        row_label,
+                        index,
+                        groups.len(),
+                        row_rect,
+                        Some(selected),
+                    );
+                }
+                ui.add_space(6.0);
+            }
+            super::list_nav::set_active(ui.ctx(), list_id, active_row);
+        });
+    if enter_pressed {
+        let index = app.scheduled_cursor.unwrap_or(0);
+        if let Some(group) = groups.get(index) {
+            app.actions.push(Action::OpenChat(group[0].chat.clone()));
+        }
+    }
+    app.scroll_route
+        .place(crate::app::ScrollPane::Chats, output.inner_rect);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -852,6 +1189,144 @@ mod tests {
         let failed = vec![row("c", 0, 100, ScheduledStatus::Failed)];
         assert!(!batch_blocked(&failed));
         assert_eq!(batch_status(&failed).0, ScheduledStatus::Failed);
+    }
+
+    #[test]
+    fn the_list_names_each_batch_state() {
+        let locale = crate::i18n::Locale::English;
+        assert_eq!(
+            batch_state_label(locale, &[row("a", 0, 100, ScheduledStatus::Queued)]),
+            "Waiting"
+        );
+        assert_eq!(
+            batch_state_label(locale, &[row("a", 0, 100, ScheduledStatus::Sending)]),
+            "Sending"
+        );
+        let mut failed = row("a", 0, 100, ScheduledStatus::Failed);
+        failed.error = Some(ScheduledError::QuoteUnavailable);
+        assert_eq!(batch_state_label(locale, &[failed]), "Failed");
+        let mut interrupted = row("a", 0, 100, ScheduledStatus::Failed);
+        interrupted.error = Some(ScheduledError::Interrupted);
+        assert_eq!(
+            batch_state_label(locale, &[interrupted]),
+            "Interrupted",
+            "an interrupted send says so, rather than a plain failure"
+        );
+        // A sending part names the whole batch, as the queue does.
+        let mixed = vec![
+            row("a", 0, 100, ScheduledStatus::Sending),
+            row("a", 1, 100, ScheduledStatus::Queued),
+        ];
+        assert_eq!(batch_state_label(locale, &mixed), "Sending");
+    }
+
+    #[test]
+    fn batches_group_across_chats_soonest_first() {
+        let mut ada_first = row("ada-batch", 1, 100, ScheduledStatus::Queued);
+        ada_first.chat = "ada".into();
+        let mut ada_second = row("ada-batch", 0, 100, ScheduledStatus::Queued);
+        ada_second.chat = "ada".into();
+        let mut grace = row("grace-batch", 0, 50, ScheduledStatus::Queued);
+        grace.chat = "grace".into();
+        let mut late = row("late-batch", 0, 300, ScheduledStatus::Queued);
+        late.chat = "grace".into();
+        // Ada's parts sit either side of Grace's row in the input and stay
+        // one batch; the groups order by their soonest part.
+        let groups = group_batches(vec![ada_first, grace, ada_second, late]);
+        let batches: Vec<&str> = groups.iter().map(|group| group[0].batch.as_str()).collect();
+        assert_eq!(batches, ["grace-batch", "ada-batch", "late-batch"]);
+        assert_eq!(groups[1].len(), 2);
+        assert_eq!(groups[1][0].position, 0);
+        assert!(groups[1].iter().all(|row| row.chat == "ada"));
+    }
+
+    /// A locked chat's scheduled rows never reach the list, its badge or
+    /// the rail entry, as on the unified page; with the view open and only
+    /// locked rows left, it still opens on its empty state.
+    #[test]
+    fn a_locked_chats_scheduled_rows_stay_out_of_the_list() {
+        use crate::ui::rail::Destination;
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        );
+        let mut locked_chat =
+            crate::model::Chat::new("5@s.whatsapp.net".into(), "Locked Secret".into());
+        locked_chat.locked = true;
+        app.chats = vec![
+            locked_chat,
+            crate::model::Chat::new("1@s.whatsapp.net".into(), "Ada Visible".into()),
+        ];
+        let mut locked_row = row("locked-batch", 0, 100, ScheduledStatus::Queued);
+        locked_row.chat = "5@s.whatsapp.net".into();
+        locked_row.body = Some("locked secret words".into());
+        locked_row.display = Some("locked secret words".into());
+        let mut visible_row = row("visible-batch", 0, 200, ScheduledStatus::Queued);
+        visible_row.chat = "1@s.whatsapp.net".into();
+        visible_row.body = Some("visible words".into());
+        visible_row.display = Some("visible words".into());
+        app.account_mut().scheduled = vec![locked_row.clone(), visible_row];
+        app.account_mut().link = crate::backend::LinkStatus::Connected;
+        app.show_scheduled = true;
+
+        assert_eq!(waiting_count(&app), 1, "only the visible part counts");
+        assert!(Destination::Scheduled.offered(&app));
+
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let texts = |app: &mut App| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<String>>()
+        };
+        let shown = texts(&mut app);
+        assert!(
+            shown.iter().any(|text| text.contains("visible words")),
+            "the visible row shows: {shown:?}"
+        );
+        assert!(
+            !shown
+                .iter()
+                .any(|text| text.contains("Locked Secret") || text.contains("locked secret words")),
+            "no locked title or text in any drawn shape: {shown:?}"
+        );
+
+        // Only the locked row remains, still not offered or counted, and
+        // the open view falls back to its empty state.
+        app.account_mut().scheduled = vec![locked_row];
+        assert_eq!(waiting_count(&app), 0);
+        assert!(
+            Destination::Scheduled.offered(&app),
+            "the open flag still offers it"
+        );
+        let shown = texts(&mut app);
+        assert!(
+            shown.iter().any(|text| text == "No scheduled messages"),
+            "the empty state shows with only locked rows: {shown:?}"
+        );
+        assert!(
+            !shown
+                .iter()
+                .any(|text| text.contains("Locked Secret") || text.contains("locked secret words")),
+            "still nothing locked drawn: {shown:?}"
+        );
     }
 
     #[test]

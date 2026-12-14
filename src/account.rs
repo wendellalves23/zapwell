@@ -151,6 +151,12 @@ pub struct Account {
     /// Shows the snoozed chats in the list column instead of the ordinary
     /// list. Not persisted.
     pub show_snoozed: bool,
+    /// Shows the scheduled messages in the list column instead of the
+    /// ordinary list. Not persisted.
+    pub show_scheduled: bool,
+    /// The scheduled batch the list column's keyboard cursor is on. Not
+    /// persisted.
+    pub scheduled_cursor: Option<usize>,
     pub chat_filter: ChatFilter,
     /// The chip the Calls page's history shows.
     pub call_filter: crate::model::CallFilter,
@@ -306,6 +312,8 @@ impl Account {
             pair_phone: String::new(),
             show_archived: false,
             show_snoozed: false,
+            show_scheduled: false,
+            scheduled_cursor: None,
             chat_filter,
             call_filter,
             labels: Vec::new(),

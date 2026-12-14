@@ -2317,6 +2317,7 @@ fn status_sample(app: &mut App, page: &str) {
     app.show_starred = false;
     app.show_archived = false;
     app.show_snoozed = false;
+    app.show_scheduled = false;
     app.search.clear();
     app.search_hits.clear();
     app.statuses = vec![
@@ -3852,6 +3853,38 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     .collect();
                 app.dialog = Some(Dialog::ScheduledQueue(chat));
             }
+            // The scheduled list across two chats: a waiting two-part
+            // submission, failures by quote and by interruption, and one
+            // being sent. Batch ids are prefixed per chat so the groups
+            // never merge across chats.
+            "scheduled-messages" => {
+                app.open_chat = None;
+                app.page = Page::Chats;
+                app.show_scheduled = true;
+                app.show_archived = false;
+                app.show_snoozed = false;
+                app.show_starred = false;
+                app.show_status = false;
+                let ada = SAMPLES[0].id;
+                let grace = SAMPLES[2].id;
+                let mut rows = scheduled_sample(ada);
+                for row in &mut rows {
+                    row.batch = format!("ada-{}", row.batch);
+                }
+                let mut other = scheduled_sample(grace);
+                for row in &mut other {
+                    row.id += 10;
+                    row.batch = format!("grace-{}", row.batch);
+                    if row.status == ScheduledStatus::Failed {
+                        row.error = Some(ScheduledError::Interrupted);
+                    }
+                    if row.batch == "grace-demo-scheduled-c" {
+                        row.status = ScheduledStatus::Sending;
+                    }
+                }
+                rows.extend(other);
+                app.account_mut().scheduled = rows;
+            }
             // Two chats snoozed in this client only: Grace returns first,
             // ahead of the pinned, unread Ada, by when each comes back.
             "snoozed" => {
@@ -3864,6 +3897,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }
                 }
                 app.show_snoozed = true;
+                app.show_scheduled = false;
             }
             // The snooze dialog for Ada, an hour out.
             "snooze-dialog" => {
@@ -11181,6 +11215,7 @@ mod tests {
             "schedule",
             "scheduled",
             "scheduled-waiting",
+            "scheduled-messages",
             "snoozed",
             "snooze-dialog",
             "theme=Catppuccin.json",
@@ -25428,6 +25463,179 @@ mod tests {
         assert!(
             control(&ctx, Stop::Schedule).is_none(),
             "an empty composer has nothing to schedule"
+        );
+    }
+
+    /// The scheduled list lays out wide and narrow over two chats, clicking
+    /// a card opens its chat, and clicking Cancel cancels without opening:
+    /// merely rendering the page sends no command at all.
+    #[test]
+    fn scheduled_list_lays_out_wide_and_narrow_and_opens_its_chat() {
+        let click = |app: &mut App, ctx: &egui::Context, pos: egui::Pos2| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_with(app, ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
+            frame_with(app, ctx, vec![press(false)]);
+            render(app, ctx);
+        };
+
+        // Wide and narrow, and rendering the settled page queues nothing.
+        let mut app = self::app();
+        apply_flags(&mut app, Some("scheduled-messages"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render_sized(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        render_sized(&mut app, &ctx, egui::vec2(480.0, 720.0));
+        assert!(app.show_scheduled && app.open_chat.is_none());
+        app.backend.record_demo_commands();
+        render_sized(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        render_sized(&mut app, &ctx, egui::vec2(480.0, 720.0));
+        assert!(
+            app.backend.take_demo_commands().is_empty(),
+            "rendering the scheduled list sends nothing"
+        );
+
+        // A click on a card's body opens its chat.
+        let mut app = self::app();
+        apply_flags(&mut app, Some("scheduled-messages"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let first = app
+            .scheduled
+            .iter()
+            .min_by_key(|row| (row.due_at, row.created_at))
+            .expect("the soonest batch")
+            .clone();
+        let card = egui::Id::unique(("scheduled-card", first.batch.as_str()));
+        let rect = ctx
+            .read_response(card)
+            .expect("the first card is drawn")
+            .rect;
+        click(&mut app, &ctx, rect.min + egui::vec2(36.0, 14.0));
+        assert_eq!(
+            app.open_chat.as_deref(),
+            Some(first.chat.as_str()),
+            "the card opens its chat"
+        );
+
+        // A click on Cancel cancels that batch and opens nothing.
+        let mut app = self::app();
+        apply_flags(&mut app, Some("scheduled-messages"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        // The topmost Cancel is the waiting two-part batch's: the failed
+        // batches above it offer Delete instead.
+        let cancel = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Cancel" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal))
+            .expect("a waiting card offers Cancel");
+        app.backend.record_demo_commands();
+        click(&mut app, &ctx, cancel);
+        assert!(app.open_chat.is_none(), "cancelling does not open the chat");
+        let commands = app.backend.take_demo_commands();
+        assert!(
+            commands.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::CancelScheduled { batch }
+                    if batch == "ada-demo-scheduled-a"
+            )),
+            "cancelling records that batch's cancel command: {commands:?}"
+        );
+    }
+
+    /// Tab reaches the scheduled list itself (there is no search field in
+    /// this view to focus first), the arrows walk its cards, Enter opens
+    /// the card under the cursor, and each card's Cancel/Delete has its
+    /// own stop while a sending batch's disabled button has none.
+    #[test]
+    fn scheduled_list_tabs_in_and_opens_with_the_keyboard() {
+        use crate::ui::focus::{Stop, control};
+        let press = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        let mut app = self::app();
+        apply_flags(&mut app, Some("scheduled-messages"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let first_chat = app
+            .scheduled
+            .iter()
+            .min_by_key(|row| (row.due_at, row.created_at))
+            .expect("the soonest batch")
+            .chat
+            .clone();
+        let list_stop = control(&ctx, Stop::ScheduledList).expect("the list is a Tab stop");
+        assert!(
+            control(&ctx, Stop::ScheduledCancel(2)).is_some(),
+            "the waiting batch's Cancel is a Tab stop"
+        );
+        assert!(
+            control(&ctx, Stop::ScheduledCancel(5)).is_none(),
+            "the sending batch's disabled Cancel takes no stop"
+        );
+
+        // Tab from the header's Hide-list stop lands on the list: no search
+        // field is drawn in this view between them.
+        let sidebar = control(&ctx, Stop::Sidebar).expect("Hide the chat list is drawn");
+        ctx.memory_mut(|memory| memory.request_focus(sidebar));
+        frame_with(&mut app, &ctx, press(egui::Key::Tab));
+        render(&mut app, &ctx);
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(list_stop),
+            "Tab focuses the scheduled list"
+        );
+
+        frame_with(&mut app, &ctx, press(egui::Key::ArrowDown));
+        render(&mut app, &ctx);
+        assert_eq!(app.scheduled_cursor, Some(0), "Down takes the first card");
+        assert_eq!(
+            ctx.memory(|memory| memory.focused()),
+            Some(list_stop),
+            "the arrows move the cursor, not focus"
+        );
+
+        frame_with(&mut app, &ctx, press(egui::Key::Enter));
+        render(&mut app, &ctx);
+        assert_eq!(
+            app.open_chat.as_deref(),
+            Some(first_chat.as_str()),
+            "Enter opens the cursor card's chat"
         );
     }
 

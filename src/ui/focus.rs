@@ -44,6 +44,7 @@ pub enum Stop {
     Status,
     Archived,
     Snoozed,
+    Scheduled,
     Locked,
     Settings,
     Profile,
@@ -51,6 +52,12 @@ pub enum Stop {
     NewChat,
     Sidebar,
     Search,
+    /// The scheduled list in the list column: one stop, the arrows walk its
+    /// cards and Enter opens the card under the cursor.
+    ScheduledList,
+    /// One scheduled batch's Cancel/Delete button in that list, by its
+    /// place among the listed batches. A batch being sent takes no stop.
+    ScheduledCancel(usize),
     /// The first chip, All, on the chat list and on the Calls page.
     All,
     /// The Calls page's Missed chip.

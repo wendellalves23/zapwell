@@ -80,6 +80,8 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
         super::unified::list(app, ui);
     } else if app.show_status {
         super::status::list(app, ui);
+    } else if app.show_scheduled {
+        super::schedule::list_column(app, ui);
     } else {
         list(app, ui);
     }
@@ -253,6 +255,27 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
+                    } else if app.page != Page::Calls && app.show_scheduled {
+                        if theme::icon_button(
+                            ui,
+                            Icon::ArrowLeft,
+                            18.0,
+                            palette.secondary,
+                            palette.text,
+                            "Back to chats",
+                        )
+                        .tab_stop(Stop::Back)
+                        .clicked()
+                        {
+                            app.actions.push(Action::ShowScheduled(false));
+                        }
+                        header_title(
+                            ui,
+                            crate::i18n::gettext(app.locale, "Scheduled messages").as_ref(),
+                            theme::bold(20.0),
+                            palette.text,
+                            buttons_width,
+                        );
                     } else if app.page != Page::Calls
                         && (app.show_archived || app.show_snoozed || app.locked_folder)
                     {
@@ -353,8 +376,8 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 /// under it. The Calls tab searches its own list by name or number, and its
 /// chips pick every call or the missed ones.
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_status {
-        // Back and a title are the whole status header.
+    if app.show_status || app.show_scheduled {
+        // Back and a title are the whole status and scheduled headers.
         return;
     }
     let palette = app.palette;
@@ -647,6 +670,27 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         header_buttons_width(ui, &buttons),
                     );
+                } else if app.page != Page::Calls && app.show_scheduled {
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        "Back to chats",
+                    )
+                    .tab_stop(Stop::Back)
+                    .clicked()
+                    {
+                        app.actions.push(Action::ShowScheduled(false));
+                    }
+                    header_title(
+                        ui,
+                        crate::i18n::gettext(app.locale, "Scheduled messages").as_ref(),
+                        theme::bold(16.0),
+                        palette.text,
+                        header_buttons_width(ui, &buttons),
+                    );
                 } else if app.page != Page::Calls
                     && (app.show_archived || app.show_snoozed || app.locked_folder)
                 {
@@ -750,8 +794,9 @@ fn search_filter_chips(app: &mut App, ui: &mut egui::Ui) {
 /// Filter chips under the search field. Search lists every match, so its
 /// own filter chips take the row and the chat filters hide there.
 fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
-    if app.show_snoozed {
-        // The snoozed panel replaces the chat list, so its filters go with it.
+    if app.show_snoozed || app.show_scheduled {
+        // The snoozed and scheduled panels replace the chat list, so their
+        // filters go with it.
         return;
     }
     if app.show_starred {

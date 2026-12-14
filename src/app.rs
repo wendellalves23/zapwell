@@ -4328,6 +4328,7 @@ impl App {
         self.chat_filter = ChatFilter::All;
         self.show_archived = false;
         self.show_snoozed = false;
+        self.show_scheduled = false;
         self.unread_kept.clear();
         self.remember_list_filter();
     }
@@ -7035,6 +7036,8 @@ impl App {
                 self.group_saving.clear();
                 self.timer_saving.clear();
                 self.scheduled.clear();
+                self.show_scheduled = false;
+                self.scheduled_cursor = None;
                 self.schedule_draft = None;
                 self.schedule_awaiting = None;
                 self.open_chat = None;
@@ -7241,6 +7244,7 @@ impl App {
         self.chat_filter = ChatFilter::All;
         self.show_archived = false;
         self.show_snoozed = false;
+        self.show_scheduled = false;
         self.page = Page::Chats;
         self.sidebar_visible = true;
         // A locked chat's panel opened before this can be listed now.
@@ -9694,6 +9698,7 @@ impl App {
                     // The rail's destinations take turns: Calls replaces the
                     // starred messages as it replaces the chats.
                     self.show_starred = false;
+                    self.show_scheduled = false;
                 }
                 // Typed passwords do not wait in a form nobody sees.
                 if page != Page::Settings && !self.app_lock.checking() {
@@ -9708,6 +9713,7 @@ impl App {
                     self.show_starred = false;
                     self.show_archived = false;
                     self.show_snoozed = false;
+                    self.show_scheduled = false;
                     if self.locked_folder {
                         self.apply(Action::CloseLockedFolder, ctx);
                     }
@@ -9812,6 +9818,7 @@ impl App {
                     // the filter the tray's last line names.
                     self.sidebar_visible = true;
                     self.show_starred = false;
+                    self.show_scheduled = false;
                     self.page = Page::Chats;
                     self.apply(Action::SetChatFilter(ChatFilter::Unread), ctx);
                 }
@@ -11796,6 +11803,7 @@ impl App {
                 self.label_filter = None;
                 self.show_archived = false;
                 self.show_snoozed = false;
+                self.show_scheduled = false;
                 self.unread_kept.clear();
                 self.remember_list_filter();
             }
@@ -11847,6 +11855,7 @@ impl App {
                 self.show_archived = show;
                 if show {
                     self.show_snoozed = false;
+                    self.show_scheduled = false;
                     self.show_status = false;
                 }
                 self.unread_kept.clear();
@@ -11861,9 +11870,28 @@ impl App {
                     self.show_archived = false;
                     self.show_starred = false;
                     self.show_status = false;
+                    self.show_scheduled = false;
                     self.unread_kept.clear();
                 }
                 self.show_snoozed = show;
+            }
+            Action::ShowScheduled(show) => {
+                if show {
+                    if self.locked_folder {
+                        self.close_locked_folder();
+                        self.search.clear();
+                        self.search_hits.clear();
+                    }
+                    self.show_archived = false;
+                    self.show_snoozed = false;
+                    self.show_starred = false;
+                    self.show_status = false;
+                    self.unread_kept.clear();
+                    self.scheduled_cursor = None;
+                } else {
+                    self.scheduled_cursor = None;
+                }
+                self.show_scheduled = show;
             }
             Action::ToggleStarred => {
                 // The rail, the list header's Back and Escape all land here. The
@@ -11873,6 +11901,7 @@ impl App {
                 if self.show_starred {
                     self.show_archived = false;
                     self.show_snoozed = false;
+                    self.show_scheduled = false;
                     self.show_status = false;
                     // The starred list takes the panel the folder held, and
                     // the folder is a locked one: leave it on the way in.
@@ -11891,6 +11920,7 @@ impl App {
                     self.show_starred = false;
                     self.show_archived = false;
                     self.show_snoozed = false;
+                    self.show_scheduled = false;
                     if self.locked_folder {
                         self.close_locked_folder();
                     }
@@ -38892,6 +38922,176 @@ mod app_lock_tests {
             !app.show_snoozed && app.locked_folder,
             "the folder leaves it"
         );
+    }
+
+    /// Every way of leaving for another view leaves the scheduled view, as
+    /// it leaves the snoozed one; entering it leaves the archive, snoozed,
+    /// starred, status and the locked folder.
+    #[test]
+    fn switching_views_leaves_the_scheduled_view() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app();
+
+        app.show_scheduled = true;
+        app.apply(Action::ShowArchived(true), &ctx);
+        assert!(
+            app.show_archived && !app.show_scheduled,
+            "the archive leaves it"
+        );
+
+        app.show_scheduled = true;
+        app.apply(Action::ShowStatus(true), &ctx);
+        assert!(app.show_status && !app.show_scheduled, "status leaves it");
+        app.apply(Action::ShowStatus(false), &ctx);
+
+        app.show_scheduled = true;
+        app.apply(Action::ToggleStarred, &ctx);
+        assert!(app.show_starred && !app.show_scheduled, "starred leaves it");
+        app.apply(Action::ToggleStarred, &ctx);
+
+        app.show_scheduled = true;
+        app.apply(Action::SetChatFilter(ChatFilter::Groups), &ctx);
+        assert!(!app.show_scheduled, "a chip leaves it");
+
+        app.show_scheduled = true;
+        app.apply(Action::SelectLabel(Some("label-1".into())), &ctx);
+        assert!(!app.show_scheduled, "a label leaves it");
+
+        app.show_scheduled = true;
+        app.apply(Action::Open(Page::Calls), &ctx);
+        assert!(!app.show_scheduled, "Calls leaves it");
+        app.apply(Action::Open(Page::Chats), &ctx);
+
+        app.show_scheduled = true;
+        app.enter_locked_folder();
+        assert!(
+            !app.show_scheduled && app.locked_folder,
+            "the folder leaves it"
+        );
+        app.close_locked_folder();
+
+        app.show_archived = true;
+        app.show_snoozed = true;
+        app.show_starred = true;
+        app.show_status = true;
+        app.locked_folder = true;
+        app.search = "needle".into();
+        app.scheduled_cursor = Some(3);
+        app.apply(Action::ShowScheduled(true), &ctx);
+        assert!(app.show_scheduled);
+        assert!(
+            !app.show_archived
+                && !app.show_snoozed
+                && !app.show_starred
+                && !app.show_status
+                && !app.locked_folder
+                && app.search.is_empty()
+                && app.search_hits.is_empty()
+                && app.scheduled_cursor.is_none(),
+            "scheduled leaves every other list view and forgets the cursor"
+        );
+
+        app.apply(Action::ShowScheduled(false), &ctx);
+        app.show_scheduled = true;
+        app.apply(Action::ShowSnoozed(true), &ctx);
+        assert!(app.show_snoozed && !app.show_scheduled, "snoozed leaves it");
+
+        app.show_snoozed = false;
+        app.show_scheduled = true;
+        app.scheduled_cursor = Some(2);
+        app.apply(Action::ShowScheduled(false), &ctx);
+        assert!(
+            !app.show_scheduled && app.scheduled_cursor.is_none(),
+            "leaving it forgets the cursor"
+        );
+    }
+
+    fn scheduled_queue_row() -> crate::model::ScheduledMessage {
+        crate::model::ScheduledMessage {
+            id: 1,
+            batch: "batch-1".into(),
+            position: 0,
+            chat: "1@s.whatsapp.net".into(),
+            created_at: 100,
+            due_at: 200,
+            status: crate::model::ScheduledStatus::Queued,
+            body: Some("A message".into()),
+            display: Some("A message".into()),
+            mentions: Vec::new(),
+            quoting: None,
+            view_once: false,
+            attachments: Vec::new(),
+            error: None,
+            attempts: 0,
+            next_attempt_at: 0,
+            dir: None,
+        }
+    }
+
+    /// Opening the scheduled view is a view only: it queues no command and
+    /// leaves the queue exactly as it found it.
+    #[test]
+    fn showing_scheduled_sends_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.scheduled = vec![scheduled_queue_row()];
+        app.apply(Action::ShowScheduled(true), &ctx);
+        assert!(app.show_scheduled);
+        assert!(
+            commands.try_recv().is_err(),
+            "opening the scheduled view queues no command"
+        );
+        assert_eq!(app.scheduled.len(), 1, "the queue is unchanged");
+        assert_eq!(app.scheduled[0].batch, "batch-1");
+        assert_eq!(
+            app.scheduled[0].status,
+            crate::model::ScheduledStatus::Queued
+        );
+    }
+
+    /// Cancelling the last batch while the view is open leaves it open and
+    /// empty, still offered and lit, drawing its empty state.
+    #[test]
+    fn the_scheduled_view_stays_open_when_its_last_batch_goes() {
+        use crate::ui::rail::Destination;
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app();
+        app.scheduled = vec![scheduled_queue_row()];
+        app.apply(Action::ShowScheduled(true), &ctx);
+        app.scheduled.clear();
+        assert!(
+            Destination::Scheduled.offered(&app),
+            "the open view is still offered with nothing waiting"
+        );
+        assert!(Destination::Scheduled.lit(&app));
+        app.link = crate::backend::LinkStatus::Connected;
+        app.attach(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        output.textures_delta.clear();
+        let texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text == "No scheduled messages"),
+            "the empty state shows: {texts:?}"
+        );
+        assert!(app.show_scheduled, "and the view is still open");
     }
 
     /// Setting a snooze only asks the worker; the chat changes (and an open

@@ -4076,6 +4076,8 @@ pub enum Action {
     ShowArchived(bool),
     /// Shows or leaves the snoozed chats.
     ShowSnoozed(bool),
+    /// Shows or leaves the scheduled messages in the list column.
+    ShowScheduled(bool),
     /// Shows or hides the starred messages in the left panel.
     ToggleStarred,
     /// Shows or leaves the received status updates in the list column.

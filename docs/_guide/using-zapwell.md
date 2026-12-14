@@ -199,6 +199,15 @@ Open the chat header's **More** menu (the three dots at the top) and choose
 failed items, grouped by the submission that created them. A waiting or failed
 group can be cancelled or deleted. A group already being sent cannot.
 
+The clock in the rail shows **Scheduled messages** while this account has
+messages scheduled, and its badge counts the ones still waiting. It lists
+every chat's scheduled messages at once, soonest first, with the chat, the
+time each will go out, a preview of its first text or attachment, and whether
+it is waiting, sending, failed or interrupted. Click a card to open its chat,
+or cancel or delete that batch from the card, as in the chat's queue. A
+scheduled message cannot be moved to another time: cancel it, open the chat,
+and write it again. Opening the list sends nothing.
+
 If ZapWell is closed at the chosen time, the message stays in the local
 encrypted archive and is sent when ZapWell next starts and connects. If it is
 open but offline, the message waits for the connection. Delivery at the exact
@@ -1320,8 +1329,9 @@ active label chip again, or **All**, to see every chat.
 A thin rail runs down the left of the chat list: **Chats** and **Calls**
 (`Ctrl+Shift+1` and `Ctrl+Shift+2`, Command on macOS) at the top;
 **All unread**, above **Starred**, while two numbers are linked and one of them
-has unread chats; **Starred**, **Archived**, **Snoozed** and **Locked** (while
-you have archived, snoozed or locked chats), **Settings**, and your own
+has unread chats; **Starred**, **Archived**, **Snoozed**, **Scheduled messages**
+(while you have scheduled messages) and **Locked** (while you have archived,
+snoozed or locked chats), **Settings**, and your own
 picture (the account switcher) at the bottom. The one on screen is lit. The chat list's header keeps its title, **New
 chat**, and the button beside it (`Ctrl+B`), which hides the list: the chats'
 avatars then fill the rail between its top and bottom buttons. Unread chats
