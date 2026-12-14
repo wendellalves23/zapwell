@@ -5670,6 +5670,23 @@ mod tests {
         {
             assert_ne!(summary_label(Locale::Russian, label), label);
         }
+        // Both Portuguese catalogs translate every label but GIF (an
+        // initialism, spelled the same in Portuguese), so no label may
+        // fall back to English there. Every other label differs from its
+        // Portuguese form in at least one catalog, and in fact in both.
+        for locale in [Locale::PortugueseBrazil, Locale::PortuguesePortugal] {
+            for label in SUMMARY_LABELS.into_iter().filter(|label| *label != "GIF") {
+                assert!(
+                    locale.translates(label),
+                    "{locale:?} has no translation for {label:?}"
+                );
+                assert_ne!(
+                    summary_label(locale, label),
+                    label,
+                    "{locale:?} leaves {label:?} in English"
+                );
+            }
+        }
     }
 
     #[test]

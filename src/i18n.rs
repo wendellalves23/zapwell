@@ -586,6 +586,84 @@ mod tests {
         assert_eq!(gettext(pt, missing), missing);
     }
 
+    /// The surfaces added since the last catalog regeneration are
+    /// translated in both Portuguese catalogs (#21), so none of them falls
+    /// back to the English source. Brand and proper-noun msgids (the app
+    /// name, WhatsApp, provider names) are deliberately excluded: their
+    /// translation is the name itself.
+    #[test]
+    fn portuguese_catalogs_translate_the_new_surface_labels() {
+        const LABELS: [(&str, &str, &str); 27] = [
+            ("Note", "Nota", "Nota"),
+            ("Add note", "Adicionar nota", "Adicionar nota"),
+            ("Edit note", "Editar nota", "Editar nota"),
+            ("All unread", "Todas as não lidas", "Todas as não lidas"),
+            ("Clear filters", "Limpar filtros", "Limpar filtros"),
+            ("Community", "Comunidade", "Comunidade"),
+            (
+                "Announcement group",
+                "Grupo de anúncios",
+                "Grupo de anúncios",
+            ),
+            ("General chat", "Conversa geral", "Conversa geral"),
+            ("Canceled event", "Evento cancelado", "Evento cancelado"),
+            ("Snooze until…", "Adiar até…", "Adiar até…"),
+            ("Unsnooze", "Remover adiamento", "Remover adiamento"),
+            (
+                "Status updates from your contacts appear here for 24 hours.",
+                "As atualizações de status dos seus contatos aparecem aqui por 24 horas.",
+                "As atualizações de estado dos seus contactos aparecem aqui durante 24 horas.",
+            ),
+            (
+                "Words and phrases",
+                "Palavras e frases",
+                "Palavras e frases",
+            ),
+            ("Media", "Mídia", "Multimédia"),
+            ("Interrupted", "Interrompido", "Interrompido"),
+            (
+                "No scheduled messages",
+                "Nenhuma mensagem agendada",
+                "Nenhuma mensagem agendada",
+            ),
+            (
+                "Messages you schedule will appear here, with the time they will go out.",
+                "As mensagens que você agendar aparecem aqui, com o horário em que serão enviadas.",
+                "As mensagens que agendar aparecem aqui, com a hora a que serão enviadas.",
+            ),
+            ("Event canceled", "Evento cancelado", "Evento cancelado"),
+            ("Open in a map", "Abrir em um mapa", "Abrir num mapa"),
+            ("Join call", "Entrar na chamada", "Entrar na chamada"),
+            (
+                "Extra guests allowed",
+                "Convidados extras permitidos",
+                "Convidados extras permitidos",
+            ),
+            ("Searching…", "Pesquisando…", "A pesquisar…"),
+            ("No results", "Nenhum resultado", "Nenhum resultado"),
+            (
+                "Encrypted backup",
+                "Backup criptografado",
+                "Cópia de segurança encriptada",
+            ),
+            (
+                "Return to the main window",
+                "Voltar à janela principal",
+                "Voltar à janela principal",
+            ),
+            ("Hang up", "Desligar", "Desligar"),
+            ("Members ({})", "Membros ({})", "Membros ({})"),
+        ];
+        for (message, brazil, portugal) in LABELS {
+            let translated_br = gettext(Locale::PortugueseBrazil, message);
+            assert_eq!(translated_br, brazil, "pt-BR {message:?}");
+            assert_ne!(translated_br, message, "pt-BR leaves {message:?} English");
+            let translated_pt = gettext(Locale::PortuguesePortugal, message);
+            assert_eq!(translated_pt, portugal, "pt-PT {message:?}");
+            assert_ne!(translated_pt, message, "pt-PT leaves {message:?} English");
+        }
+    }
+
     /// Portugal counts zero as plural, unlike Brazil.
     #[test]
     fn european_portuguese_plural_rules_treat_zero_as_plural() {

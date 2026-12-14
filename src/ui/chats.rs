@@ -198,7 +198,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             18.0,
                             palette.secondary,
                             palette.text,
-                            "Back to chats",
+                            crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                         )
                         .tab_stop(Stop::Back)
                         .clicked()
@@ -220,7 +220,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             18.0,
                             palette.secondary,
                             palette.text,
-                            "Back to chats",
+                            crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                         )
                         .tab_stop(Stop::Back)
                         .clicked()
@@ -241,7 +241,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             18.0,
                             palette.secondary,
                             palette.text,
-                            "Back to chats",
+                            crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                         )
                         .tab_stop(Stop::Back)
                         .clicked()
@@ -262,7 +262,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             18.0,
                             palette.secondary,
                             palette.text,
-                            "Back to chats",
+                            crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                         )
                         .tab_stop(Stop::Back)
                         .clicked()
@@ -285,7 +285,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             18.0,
                             palette.secondary,
                             palette.text,
-                            "Back to chats",
+                            crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                         )
                         .tab_stop(Stop::Back)
                         .clicked()
@@ -296,18 +296,18 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                                 app.actions.push(Action::CloseLockedFolder);
                             }
                         }
+                        // Each literal sits in its own call so xgettext
+                        // can extract it.
+                        let title = if app.locked_folder {
+                            crate::i18n::gettext(app.locale, "Locked chats")
+                        } else if app.show_snoozed {
+                            crate::i18n::gettext(app.locale, "Snoozed")
+                        } else {
+                            crate::i18n::gettext(app.locale, "Archived")
+                        };
                         header_title(
                             ui,
-                            &crate::i18n::gettext(
-                                app.locale,
-                                if app.locked_folder {
-                                    "Locked chats"
-                                } else if app.show_snoozed {
-                                    "Snoozed"
-                                } else {
-                                    "Archived"
-                                },
-                            ),
+                            title.as_ref(),
                             theme::bold(20.0),
                             palette.text,
                             buttons_width,
@@ -488,13 +488,18 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
     for button in buttons {
         match button {
             HeaderButton::NewChat => {
+                let label = if macos {
+                    crate::i18n::gettext(app.locale, "New chat (⌘N)")
+                } else {
+                    crate::i18n::gettext(app.locale, "New chat")
+                };
                 if theme::icon_button(
                     ui,
                     Icon::SquarePen,
                     HEADER_ICON,
                     palette.secondary,
                     palette.text,
-                    if macos { "New chat (⌘N)" } else { "New chat" },
+                    label.as_ref(),
                 )
                 .tab_stop(Stop::NewChat)
                 .clicked()
@@ -518,17 +523,18 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 }
             }
             HeaderButton::HideList => {
+                let label = if macos {
+                    crate::i18n::gettext(app.locale, "Hide the chat list (⌘B)")
+                } else {
+                    crate::i18n::gettext(app.locale, "Hide the chat list (Ctrl+B)")
+                };
                 if theme::icon_button(
                     ui,
                     Icon::PanelLeft,
                     HEADER_ICON,
                     palette.secondary,
                     palette.text,
-                    if macos {
-                        "Hide the chat list (⌘B)"
-                    } else {
-                        "Hide the chat list (Ctrl+B)"
-                    },
+                    label.as_ref(),
                 )
                 .tab_stop(Stop::Sidebar)
                 .clicked()
@@ -613,7 +619,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         palette.secondary,
                         palette.text,
-                        "Back to chats",
+                        crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                     )
                     .tab_stop(Stop::Back)
                     .clicked()
@@ -635,7 +641,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         palette.secondary,
                         palette.text,
-                        "Back to chats",
+                        crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                     )
                     .tab_stop(Stop::Back)
                     .clicked()
@@ -656,7 +662,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         palette.secondary,
                         palette.text,
-                        "Back to chats",
+                        crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                     )
                     .tab_stop(Stop::Back)
                     .clicked()
@@ -677,7 +683,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         palette.secondary,
                         palette.text,
-                        "Back to chats",
+                        crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                     )
                     .tab_stop(Stop::Back)
                     .clicked()
@@ -700,7 +706,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         palette.secondary,
                         palette.text,
-                        "Back to chats",
+                        crate::i18n::gettext(app.locale, "Back to chats").as_ref(),
                     )
                     .tab_stop(Stop::Back)
                     .clicked()
@@ -711,18 +717,18 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                             app.actions.push(Action::CloseLockedFolder);
                         }
                     }
+                    // Each literal sits in its own call so xgettext can
+                    // extract it.
+                    let title = if app.locked_folder {
+                        crate::i18n::gettext(app.locale, "Locked chats")
+                    } else if app.show_snoozed {
+                        crate::i18n::gettext(app.locale, "Snoozed")
+                    } else {
+                        crate::i18n::gettext(app.locale, "Archived")
+                    };
                     header_title(
                         ui,
-                        &crate::i18n::gettext(
-                            app.locale,
-                            if app.locked_folder {
-                                "Locked chats"
-                            } else if app.show_snoozed {
-                                "Snoozed"
-                            } else {
-                                "Archived"
-                            },
-                        ),
+                        title.as_ref(),
                         theme::bold(16.0),
                         palette.text,
                         header_buttons_width(ui, &buttons),
@@ -852,11 +858,17 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                         .all(|chat| chat.muted(now));
                     chip.context_menu(|ui| {
                         let (icon, label) = if all_muted {
-                            (Icon::Bell, "Unmute all channels")
+                            (
+                                Icon::Bell,
+                                crate::i18n::gettext(app.locale, "Unmute all channels"),
+                            )
                         } else {
-                            (Icon::BellOff, "Mute all channels")
+                            (
+                                Icon::BellOff,
+                                crate::i18n::gettext(app.locale, "Mute all channels"),
+                            )
                         };
-                        if widgets::menu_item(ui, &palette, Some(icon), label) {
+                        if widgets::menu_item(ui, &palette, Some(icon), label.as_ref()) {
                             app.actions.push(Action::MuteAllChannels(!all_muted));
                             ui.close();
                         }
@@ -1139,32 +1151,44 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
     }
     let chats: Vec<Chat> = app.visible_chats().into_iter().cloned().collect();
     if chats.is_empty() {
-        // The favorites title is translated, so it is bound here: the tuple
-        // below borrows it for this frame, and every other arm stays a literal.
+        // Every title and body is translated and bound here, each literal
+        // in its own call so xgettext can extract it: the tuple below
+        // borrows them for this frame.
+        let snoozed_title = crate::i18n::gettext(app.locale, "Nothing snoozed");
+        let snoozed_body = crate::i18n::gettext(app.locale, "Snoozed chats appear here.");
+        let archived_title = crate::i18n::gettext(app.locale, "Nothing archived");
+        let archived_body = crate::i18n::gettext(app.locale, "Archived chats appear here.");
+        let unread_title = crate::i18n::gettext(app.locale, "No unread chats");
+        let private_title = crate::i18n::gettext(app.locale, "No private chats");
+        let channels_title = crate::i18n::gettext(app.locale, "No channels");
+        let groups_title = crate::i18n::gettext(app.locale, "No groups");
+        let choose_all = crate::i18n::gettext(app.locale, "Choose All to see every chat.");
+        let loading_title = crate::i18n::gettext(app.locale, "Loading your chats");
+        let loading_body = crate::i18n::gettext(app.locale, "Receiving history from your phone.");
+        let nochats_title = crate::i18n::gettext(app.locale, "No chats yet");
+        let nochats_body =
+            crate::i18n::gettext(app.locale, "Use New chat to message a contact or yourself.");
         let favorites_title;
         let (title, body) = if app.show_snoozed {
-            ("Nothing snoozed", "Snoozed chats appear here.")
+            (snoozed_title.as_ref(), snoozed_body.as_ref())
         } else if app.show_archived {
-            ("Nothing archived", "Archived chats appear here.")
+            (archived_title.as_ref(), archived_body.as_ref())
         } else if app.chat_filter != ChatFilter::All {
             let title = match app.chat_filter {
-                ChatFilter::Unread => "No unread chats",
-                ChatFilter::Private => "No private chats",
-                ChatFilter::Channels => "No channels",
+                ChatFilter::Unread => unread_title.as_ref(),
+                ChatFilter::Private => private_title.as_ref(),
+                ChatFilter::Channels => channels_title.as_ref(),
                 ChatFilter::Favorites => {
                     favorites_title = crate::i18n::gettext(app.locale, "No favorites yet");
                     favorites_title.as_ref()
                 }
-                _ => "No groups",
+                _ => groups_title.as_ref(),
             };
-            (title, "Choose All to see every chat.")
+            (title, choose_all.as_ref())
         } else if app.syncing {
-            ("Loading your chats", "Receiving history from your phone.")
+            (loading_title.as_ref(), loading_body.as_ref())
         } else {
-            (
-                "No chats yet",
-                "Use New chat to message a contact or yourself.",
-            )
+            (nochats_title.as_ref(), nochats_body.as_ref())
         };
         widgets::empty_state(ui, &palette, Icon::MessageCircle, title, body);
         return;
@@ -1339,8 +1363,12 @@ fn locked_list(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &palette,
             Icon::LockOpen,
-            "No locked chats",
-            "Lock a chat from its context menu to hide it here.",
+            crate::i18n::gettext(app.locale, "No locked chats").as_ref(),
+            crate::i18n::gettext(
+                app.locale,
+                "Lock a chat from its context menu to hide it here.",
+            )
+            .as_ref(),
         );
         return;
     }
@@ -1412,8 +1440,12 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &palette,
             Icon::Search,
-            "No results",
-            "Try another word, or filter with from:, in:, has:, before: or after:.",
+            crate::i18n::gettext(app.locale, "No results").as_ref(),
+            crate::i18n::gettext(
+                app.locale,
+                "Try another word, or filter with from:, in:, has:, before: or after:.",
+            )
+            .as_ref(),
         );
         return;
     }
@@ -1423,7 +1455,11 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if !chats.is_empty() {
-                section(ui, &palette, "Chats");
+                section(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(app.locale, "Chats").as_ref(),
+                );
                 for chat in &chats {
                     let reveal = ui.is_enabled()
                         && app.scroll_chat_into_view.as_deref() == Some(chat.id.as_str());
@@ -1446,7 +1482,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                                 egui::WidgetInfo::labeled(
                                     egui::Role::Button,
                                     ui.is_enabled(),
-                                    unread_announcement(&title, chat),
+                                    unread_announcement(app.locale, &title, chat),
                                 )
                             });
                             // A screen reader can activate the node: open the
@@ -1467,7 +1503,11 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if !hits.is_empty() {
-                section(ui, &palette, "Messages");
+                section(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(app.locale, "Messages").as_ref(),
+                );
                 // Hits arrive newest first across every chat; group them
                 // by chat in first-appearance order, keeping that order
                 // inside each chat, under the chat's name as a subheader.
@@ -1490,7 +1530,11 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if !contacts.is_empty() || offer_self {
-                section(ui, &palette, "Contacts");
+                section(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(app.locale, "Contacts").as_ref(),
+                );
                 if offer_self {
                     ui.push_id("self", |ui| self_row(app, ui));
                 }
@@ -1575,7 +1619,7 @@ fn hit_row(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
         if hit.from_me {
             let who = widgets::line(
                 ui,
-                "You: ",
+                crate::i18n::gettext(app.locale, "You: ").as_ref(),
                 theme::regular(13.0),
                 palette.dim,
                 (right - x) * 0.5,
@@ -1781,7 +1825,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             egui::Role::Button,
             ui.is_enabled(),
             selected,
-            unread_announcement(&title, chat),
+            unread_announcement(app.locale, &title, chat),
         )
     });
     if ui.is_rect_visible(rect) {
@@ -1905,11 +1949,12 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                 crate::i18n::gettext(app.locale, "{name} is recording audio…")
                     .replace("{name}", typing[0].1.trim_start_matches('~'))
             } else if chat.is_group() {
-                format!("{} is typing…", typing[0].1.trim_start_matches('~'))
+                crate::i18n::gettext(app.locale, "{name} is typing…")
+                    .replace("{name}", typing[0].1.trim_start_matches('~'))
             } else if recording {
                 crate::i18n::gettext(app.locale, "recording audio…").into_owned()
             } else {
-                "typing…".to_owned()
+                crate::i18n::gettext(app.locale, "typing…").into_owned()
             };
             widgets::line(
                 ui,
@@ -2320,7 +2365,7 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
             egui::Role::Button,
             ui.is_enabled(),
             selected,
-            unread_announcement(&title, chat),
+            unread_announcement(app.locale, &title, chat),
         )
     });
     if ui.is_rect_visible(rect) {
@@ -2569,13 +2614,18 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
 
 /// What a screen reader reads out for a chat's unread state. A chat marked
 /// unread by hand has no count to read, so it must not announce zero.
-fn unread_announcement(title: &str, chat: &Chat) -> String {
+fn unread_announcement(locale: crate::i18n::Locale, title: &str, chat: &Chat) -> String {
     if chat.marked_unread && chat.unread == 0 {
-        format!("{title}, unread")
+        crate::i18n::gettext(locale, "{title}, unread").replace("{title}", title)
     } else if chat.unread > 0 && chat.unread_mention.is_some() {
-        format!("{title}, {} unread messages, mentioned you", chat.unread)
+        // The count goes in first, so a title holding "{}" stays whole.
+        crate::i18n::gettext(locale, "{title}, {} unread messages, mentioned you")
+            .replace("{}", &chat.unread.to_string())
+            .replace("{title}", title)
     } else {
-        format!("{title}, {} unread messages", chat.unread)
+        crate::i18n::gettext(locale, "{title}, {} unread messages")
+            .replace("{}", &chat.unread.to_string())
+            .replace("{title}", title)
     }
 }
 
@@ -2661,7 +2711,8 @@ fn voice_speed_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette, chat: &
     let options: Vec<(Option<f32>, String)> = std::iter::once((
         None,
         format!(
-            "Default ({})",
+            "{} ({})",
+            crate::i18n::gettext(app.locale, "Default"),
             crate::audio::speed_label(app.settings.voice_speed)
         ),
     ))
@@ -2708,6 +2759,32 @@ mod tests {
         assert!(!title_fits(100.0, 176.0, three, spacing));
         assert!(title_fits(100.0, 214.0, three, spacing));
         assert_eq!(row_width(0, 30.0, spacing), 0.0);
+    }
+
+    /// A chat title holding the announcement placeholders whole: the count
+    /// is substituted before the title, so neither placeholder in the
+    /// title is rewritten.
+    #[test]
+    fn unread_announcement_keeps_a_title_holding_the_placeholders_whole() {
+        let title = "Weird {} {title} name";
+        let mut chat = Chat::new("123@s.whatsapp.net".into(), title.into());
+        chat.unread = 3;
+        assert_eq!(
+            unread_announcement(crate::i18n::Locale::English, title, &chat),
+            "Weird {} {title} name, 3 unread messages"
+        );
+        chat.unread_mention = Some("1@s.whatsapp.net".into());
+        assert_eq!(
+            unread_announcement(crate::i18n::Locale::English, title, &chat),
+            "Weird {} {title} name, 3 unread messages, mentioned you"
+        );
+        chat.unread = 0;
+        chat.unread_mention = None;
+        chat.marked_unread = true;
+        assert_eq!(
+            unread_announcement(crate::i18n::Locale::English, title, &chat),
+            "Weird {} {title} name, unread"
+        );
     }
 
     /// The title measures its room from the list the header draws: New chat,

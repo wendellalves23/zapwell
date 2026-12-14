@@ -504,6 +504,7 @@ fn restore_preview(
 ) {
     let different = !preview.account_label.is_empty() && preview.account_label != current_label;
     if different {
+        let another = gettext(locale, "another account");
         theme::paragraph(
             ui,
             gettext(
@@ -513,7 +514,7 @@ fn restore_preview(
             .replace(
                 "{account}",
                 if preview.account_label.trim().is_empty() {
-                    "another account"
+                    another.as_ref()
                 } else {
                     &preview.account_label
                 },

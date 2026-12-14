@@ -34,3 +34,17 @@ src/ui/polls.rs
 src/ui/schedule.rs
 src/ui/update.rs
 src/a11y.rs
+src/ui/unified.rs
+src/ui/status.rs
+src/ui/backup.rs
+src/ui/events.rs
+src/ui/switcher.rs
+src/pip.rs
+src/app/pip.rs
+src/app/backup.rs
+src/blocking.rs
+src/ui/ai.rs
+src/ui/attachment_preview.rs
+src/ui/blocking.rs
+src/ui/chat_export.rs
+src/ui/voice_bar.rs

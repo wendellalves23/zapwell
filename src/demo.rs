@@ -5074,6 +5074,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 apply_flags(app, Some("forward"));
                 app.locale = crate::i18n::Locale::PortugueseBrazil;
             }
+            // Composable locale flags, so any page can be laid out in
+            // Portuguese: "info,portuguese" or "status,portuguese-pt".
+            "portuguese" => {
+                app.locale = crate::i18n::Locale::PortugueseBrazil;
+            }
+            "portuguese-pt" => {
+                app.locale = crate::i18n::Locale::PortuguesePortugal;
+            }
             "view-once" | "view-once-off" => {
                 let (photo, _) = sample_files(app);
                 app.stage(crate::app::Pending::File(photo));
@@ -13333,11 +13341,9 @@ mod tests {
         );
     }
 
-    /// In Portuguese the switcher headings use the translations already
-    /// in the catalogs (Chats, Labels). Contacts, Words and phrases and
-    /// Media have no plain catalog entries yet and fall back to English
-    /// until #21 regenerates them; only the existing translations are
-    /// asserted here.
+    /// In Portuguese the switcher headings use the catalog translations
+    /// (Chats, Labels, Contacts, Words and phrases and Media, the last
+    /// three added with #21).
     #[test]
     fn switcher_headings_use_existing_portuguese_translations() {
         let mut gabriel_app = app();
@@ -13352,13 +13358,13 @@ mod tests {
             texts.iter().any(|text| text == "Conversas (1)"),
             "Chats in Portuguese: {texts:?}"
         );
-        for heading in ["Contacts (1)", "Words and phrases (5)"] {
+        for heading in ["Contatos (1)", "Palavras e frases (5)"] {
             assert!(
                 texts.iter().any(|text| text == heading),
-                "English fallback until #21: {heading:?} in {texts:?}"
+                "no {heading:?} heading in Portuguese: {texts:?}"
             );
         }
-        // The Media heading, scrolled into view, falls back the same way.
+        // The Media heading, scrolled into view, in Portuguese too.
         let media_at = crate::ui::switcher::entries(&gabriel_app, "gabriel")
             .iter()
             .position(|entry| {
@@ -13379,8 +13385,8 @@ mod tests {
         }
         let texts = texts_at_size(&mut gabriel_app, &gabriel_ctx, egui::vec2(1180.0, 780.0));
         assert!(
-            texts.iter().any(|text| text == "Media (5)"),
-            "English fallback until #21: {texts:?}"
+            texts.iter().any(|text| text == "Mídia (5)"),
+            "no Media heading in Portuguese: {texts:?}"
         );
 
         // With no query the Labels heading shows, in Portuguese.
@@ -13422,6 +13428,189 @@ mod tests {
         assert!(
             texts.iter().any(|text| text.starts_with("Etiquetas (")),
             "Labels in Portuguese: {texts:?}"
+        );
+    }
+
+    /// The new surfaces lay out in Brazilian Portuguese at a wide window
+    /// and a narrow one (#21): the longer strings must not clip, and the
+    /// switcher's field and its Portuguese heading stay on screen.
+    #[test]
+    fn portuguese_surfaces_lay_out_wide_and_narrow() {
+        let wide = egui::vec2(1180.0, 780.0);
+        let narrow = egui::vec2(480.0, 720.0);
+        for page in [
+            "info",
+            "info-note",
+            "unified",
+            "status",
+            "switcher",
+            "search-filters",
+            "snooze-dialog",
+            "backup-included",
+            "call-pip",
+            "scheduled-messages",
+        ] {
+            for size in [wide, narrow] {
+                let mut app = app();
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                apply_flags(&mut app, Some(&format!("{page},portuguese")));
+                assert_eq!(
+                    app.locale,
+                    crate::i18n::Locale::PortugueseBrazil,
+                    "{page},portuguese sets the locale"
+                );
+                render_sized(&mut app, &ctx, size);
+                if page == "switcher" {
+                    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                    let field = ctx
+                        .read_response(egui::Id::unique("switcher-search"))
+                        .expect("the switcher field is laid out");
+                    assert!(
+                        viewport.contains_rect(field.rect) && field.interact_rect == field.rect,
+                        "{size:?}: field {:?} / {:?} in {viewport:?}",
+                        field.rect,
+                        field.interact_rect
+                    );
+                    let texts = texts_at_size(&mut app, &ctx, size);
+                    assert!(
+                        texts.iter().any(|text| text == "Conversas (1)"),
+                        "{size:?}: no Portuguese Chats heading: {texts:?}"
+                    );
+                }
+            }
+        }
+        // The snoozed list with nothing snoozed shows its empty state in
+        // Portuguese: the snoozed page snoozes two chats, so unsnooze
+        // them all here to reach the empty state.
+        let mut snoozed_app = app();
+        let snoozed_ctx = egui::Context::default();
+        snoozed_app.attach(&snoozed_ctx);
+        apply_flags(&mut snoozed_app, Some("snoozed,portuguese"));
+        for chat in &mut snoozed_app.chats {
+            chat.snoozed_until = None;
+        }
+        let texts = texts_at_size(&mut snoozed_app, &snoozed_ctx, wide);
+        assert!(
+            texts.iter().any(|text| text == "Nenhuma conversa adiada"),
+            "no Portuguese snoozed empty-state title: {texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "As conversas adiadas aparecem aqui."),
+            "no Portuguese snoozed empty-state body: {texts:?}"
+        );
+        // Two contacts typing in the open group: the header subtitle's
+        // two-name typing template in Portuguese, never the English.
+        let mut typers_app = app();
+        let typers_ctx = egui::Context::default();
+        typers_app.attach(&typers_ctx);
+        apply_flags(&mut typers_app, Some("typers,portuguese"));
+        let texts = texts_at_size(&mut typers_app, &typers_ctx, wide);
+        assert!(
+            texts.iter().any(|text| text.contains("estão digitando…")),
+            "no Portuguese typing subtitle: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.contains("are typing…")),
+            "the typing subtitle stays English: {texts:?}"
+        );
+        // The reply strip above the composer, in Portuguese.
+        let mut reply_app = app();
+        let reply_ctx = egui::Context::default();
+        reply_app.attach(&reply_ctx);
+        apply_flags(&mut reply_app, Some("reply,portuguese"));
+        let texts = texts_at_size(&mut reply_app, &reply_ctx, wide);
+        assert!(
+            texts.iter().any(|text| text.starts_with("Respondendo a ")),
+            "no Portuguese reply strip: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.starts_with("Replying to ")),
+            "the reply strip stays English: {texts:?}"
+        );
+        // The editing strip above the composer, in Portuguese.
+        let mut editing_app = app();
+        let editing_ctx = egui::Context::default();
+        editing_app.attach(&editing_ctx);
+        apply_flags(&mut editing_app, Some("edit,portuguese"));
+        let texts = texts_at_size(&mut editing_app, &editing_ctx, wide);
+        assert!(
+            texts.iter().any(|text| text == "Editando mensagem"),
+            "no Portuguese editing strip: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text == "Editing message"),
+            "the editing strip stays English: {texts:?}"
+        );
+    }
+
+    /// The info panel's actions and its Members heading speak the
+    /// selected locale (#21 wrapped the literals in gettext): in
+    /// Portuguese they render the catalog strings, in English the source
+    /// strings, so the owned (Cow) wrapping shows in both.
+    #[test]
+    fn the_info_panel_actions_use_the_selected_locale() {
+        fn panel(page: &str, locale: crate::i18n::Locale) -> Vec<String> {
+            let mut app = app();
+            app.locale = locale;
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            accessible_labels(&mut app, &ctx)
+        }
+        const ACTIONS: [(&str, &str); 10] = [
+            ("Message", "Conversar"),
+            ("Rename", "Renomear"),
+            ("Add to contacts", "Adicionar aos contatos"),
+            ("Copy number", "Copiar número"),
+            ("Mute", "Silenciar"),
+            ("Unmute", "Ativar som"),
+            ("Pin", "Fixar"),
+            ("Unpin", "Desafixar"),
+            ("Archive", "Arquivar"),
+            ("Unarchive", "Desarquivar"),
+        ];
+        for page in ["info", "group-info"] {
+            let english = panel(page, crate::i18n::Locale::English);
+            let portuguese = panel(page, crate::i18n::Locale::PortugueseBrazil);
+            let mut shown = 0;
+            for (en, pt) in ACTIONS {
+                if english.iter().any(|text| text == en) {
+                    shown += 1;
+                    assert!(
+                        portuguese.iter().any(|text| text == pt),
+                        "{page}: {en:?} is {pt:?} in Portuguese: {portuguese:?}"
+                    );
+                    assert!(
+                        !portuguese.iter().any(|text| text == en),
+                        "{page}: {en:?} stays English in Portuguese: {portuguese:?}"
+                    );
+                }
+            }
+            assert!(shown >= 3, "{page}: too few actions asserted: {english:?}");
+        }
+        // The group panel's Members heading carries the count in both
+        // languages, from the same template.
+        let english = panel("group-info", crate::i18n::Locale::English);
+        let portuguese = panel("group-info", crate::i18n::Locale::PortugueseBrazil);
+        let count = |labels: &[String], prefix: &str| {
+            labels
+                .iter()
+                .find_map(|text| {
+                    text.strip_prefix(prefix)
+                        .and_then(|rest| rest.strip_suffix(')'))
+                })
+                .unwrap_or_else(|| panic!("no {prefix:?} heading: {labels:?}"))
+                .to_owned()
+        };
+        let members = count(&english, "Members (");
+        assert_eq!(
+            count(&portuguese, "Membros ("),
+            members,
+            "the Members count survives translation"
         );
     }
 

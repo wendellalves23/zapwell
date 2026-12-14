@@ -182,7 +182,12 @@ fn preview_for(app: &App, index: usize, account: &Account, chat: &Chat) -> Strin
         let sender = if active {
             app.display_name_or(&last.sender, last.sender_name.as_deref())
         } else {
-            sender_name_for(account, &last.sender, last.sender_name.as_deref())
+            sender_name_for(
+                app.locale,
+                account,
+                &last.sender,
+                last.sender_name.as_deref(),
+            )
         };
         let first = if active {
             app.short_name(&last.sender, &sender).to_owned()
@@ -324,7 +329,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                     super::list_nav::mark_row(
                         ui.ctx(),
                         id,
-                        row_label(entry),
+                        row_label(app.locale, entry),
                         index,
                         total,
                         row_rect,
@@ -391,25 +396,30 @@ fn open_cursor(app: &mut App, rows: &[Row]) {
 
 /// What a screen reader says for a row: the chat, its number, the preview,
 /// and the marks the chat list shows.
-fn row_label(row: &Row) -> String {
+fn row_label(locale: crate::i18n::Locale, row: &Row) -> String {
     let mut label = format!("{}, {}", row.title, row.account_label);
     if row.offline {
-        label.push_str(", Offline");
+        label.push_str(", ");
+        label.push_str(&gettext(locale, "Offline"));
     }
     if !row.preview.is_empty() {
         label.push_str(", ");
         label.push_str(&row.preview);
     }
     if row.unread > 0 {
-        label.push_str(&format!(", {} unread", row.unread));
+        label.push_str(", ");
+        label.push_str(&gettext(locale, "{} unread").replace("{}", &row.unread.to_string()));
     } else if row.marked_unread {
-        label.push_str(", unread");
+        label.push_str(", ");
+        label.push_str(&gettext(locale, "unread"));
     }
     if row.mentioned {
-        label.push_str(", mention");
+        label.push_str(", ");
+        label.push_str(&gettext(locale, "mention"));
     }
     if row.muted {
-        label.push_str(", muted");
+        label.push_str(", ");
+        label.push_str(&gettext(locale, "muted"));
     }
     label
 }
@@ -447,7 +457,7 @@ fn row(
             egui::Role::Button,
             ui.is_enabled(),
             selected,
-            row_label(row),
+            row_label(app.locale, row),
         )
     });
     if ui.is_rect_visible(rect) {

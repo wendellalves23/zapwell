@@ -88,9 +88,13 @@ pub fn card(
     ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 6.0;
+        // Each literal sits in its own call so xgettext can extract it.
         let title = if name.trim().is_empty() {
-            crate::i18n::gettext(locale, if *canceled { "Canceled event" } else { "Event" })
-                .into_owned()
+            if *canceled {
+                crate::i18n::gettext(locale, "Canceled event").into_owned()
+            } else {
+                crate::i18n::gettext(locale, "Event").into_owned()
+            }
         } else {
             name.clone()
         };

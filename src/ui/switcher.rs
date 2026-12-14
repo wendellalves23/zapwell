@@ -371,7 +371,7 @@ fn contact_entries(app: &App, needle: &str) -> Vec<Entry> {
             let name = if index == app.active {
                 app.display_name(&contact.id)
             } else {
-                person_name_for(account, &contact.id, None)
+                person_name_for(app.locale, account, &contact.id, None)
             };
             let name_key = crate::util::search_key(&name);
             let rank = match name_rank(&name_key, needle) {
@@ -669,7 +669,7 @@ fn message_chat_title(app: &App, account_id: &AccountId, chat_id: &str) -> Strin
     match account.chats.iter().find(|chat| chat.id == chat_id) {
         Some(chat) => chat_title_for(app, index, account, chat),
         None if index == app.active => app.display_name(chat_id),
-        None => person_name_for(account, chat_id, None),
+        None => person_name_for(app.locale, account, chat_id, None),
     }
 }
 
@@ -677,9 +677,9 @@ fn title_for_account(account: &Account, chat: &Chat, locale: crate::i18n::Locale
     if chat.is_group()
         && (chat.name.trim().is_empty() || (chat.name == "Group" && !chat.group_subject_known))
     {
-        let names = participant_names_for(account, chat);
+        let names = participant_names_for(locale, account, chat);
         return if names.is_empty() {
-            "Group".to_owned()
+            gettext(locale, "Group").into_owned()
         } else {
             names
         };
@@ -697,12 +697,17 @@ fn title_for_account(account: &Account, chat: &Chat, locale: crate::i18n::Locale
     if chat.is_group() {
         return chat.name.clone();
     }
-    person_name_for(account, &chat.id, Some(chat))
+    person_name_for(locale, account, &chat.id, Some(chat))
 }
 
 /// The resolution `App::person_name_of` works out over one account's
 /// contacts, for titles on accounts that are not on screen.
-pub(super) fn person_name_for(account: &Account, id: &str, chat: Option<&Chat>) -> String {
+pub(super) fn person_name_for(
+    locale: crate::i18n::Locale,
+    account: &Account,
+    id: &str,
+    chat: Option<&Chat>,
+) -> String {
     let contact = account.contacts.get(id);
     let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
     let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
@@ -723,13 +728,13 @@ pub(super) fn person_name_for(account: &Account, id: &str, chat: Option<&Chat>) 
     }
     match phone {
         Some(digits) => crate::util::phone(digits),
-        None => "Unknown".to_owned(),
+        None => gettext(locale, "Unknown").into_owned(),
     }
 }
 
 /// The names an unnamed group wears, as `App::participant_names` joins
 /// them, over one account's contacts.
-fn participant_names_for(account: &Account, chat: &Chat) -> String {
+fn participant_names_for(locale: crate::i18n::Locale, account: &Account, chat: &Chat) -> String {
     let me = account.me.as_deref();
     let mut names = Vec::new();
     let mut numbers = Vec::new();
@@ -739,8 +744,8 @@ fn participant_names_for(account: &Account, chat: &Chat) -> String {
         .iter()
         .filter(|id| Some(id.as_str()) != me && seen.insert(id.as_str()))
     {
-        let name = person_name_for(account, id, None);
-        if name.starts_with('+') || name == "Unknown" {
+        let name = person_name_for(locale, account, id, None);
+        if name.starts_with('+') || name == gettext(locale, "Unknown").as_ref() {
             numbers.push(name);
         } else {
             names.push(short_name_for(account, id, name.trim_start_matches('~')));
@@ -767,14 +772,19 @@ fn participant_names_for(account: &Account, chat: &Chat) -> String {
     numbers.sort();
     counted.extend(numbers);
     if chat.participants.iter().any(|id| Some(id.as_str()) == me) {
-        counted.push("You".to_owned());
+        counted.push(gettext(locale, "You").into_owned());
     }
     counted.join(", ")
 }
 
 /// A group sender's full name over one account's contacts, with the push
 /// name carried by the message when no contact is saved.
-pub(super) fn sender_name_for(account: &Account, id: &str, hint: Option<&str>) -> String {
+pub(super) fn sender_name_for(
+    locale: crate::i18n::Locale,
+    account: &Account,
+    id: &str,
+    hint: Option<&str>,
+) -> String {
     let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
     let contact = account.contacts.get(id);
     let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
@@ -783,7 +793,7 @@ pub(super) fn sender_name_for(account: &Account, id: &str, hint: Option<&str>) -
     if let Some(name) = saved.or_else(|| called.map(|name| format!("~{name}"))) {
         return name;
     }
-    person_name_for(account, id, None)
+    person_name_for(locale, account, id, None)
 }
 
 pub(super) fn short_name_for(account: &Account, id: &str, name: &str) -> String {
