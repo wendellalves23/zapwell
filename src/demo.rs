@@ -13220,9 +13220,10 @@ mod tests {
     }
 
     /// The typed-number page lays out wide and narrow with its row, in
-    /// English, and its two new labels fall back in pt-BR until the
-    /// catalogs are regenerated (the dialog's older strings already
-    /// translate; these assertions strengthen after the regen).
+    /// English and in Brazilian Portuguese, and its two new labels are
+    /// translated in both Portuguese catalogs (each in its own wording:
+    /// Brazil's country code is `código do país`, Portugal's
+    /// `indicativo do país`).
     #[test]
     fn new_chat_number_page_lays_out_wide_and_narrow() {
         for size in [egui::vec2(1180.0, 780.0), egui::vec2(480.0, 720.0)] {
@@ -13237,15 +13238,62 @@ mod tests {
                 "{size:?} offers the typed row: {labels:?}"
             );
         }
-        let pt = crate::i18n::Locale::PortugueseBrazil;
-        assert!(pt.translates("Search contacts"), "existing dialog string");
-        assert!(pt.translates("New chat"), "existing dialog string");
-        for msgid in [
-            "Message {number}",
-            "Include the country code, for example +{dial}",
+        for locale in [
+            crate::i18n::Locale::PortugueseBrazil,
+            crate::i18n::Locale::PortuguesePortugal,
         ] {
-            assert!(!pt.translates(msgid), "{msgid:?} still falls back");
+            assert!(
+                locale.translates("Search contacts"),
+                "{locale:?} existing dialog string"
+            );
+            assert!(
+                locale.translates("New chat"),
+                "{locale:?} existing dialog string"
+            );
         }
+        for (locale, message, hint) in [
+            (
+                crate::i18n::Locale::PortugueseBrazil,
+                "Conversar com {number}",
+                "Inclua o código do país, por exemplo +{dial}",
+            ),
+            (
+                crate::i18n::Locale::PortuguesePortugal,
+                "Enviar mensagem para {number}",
+                "Inclua o indicativo do país, por exemplo +{dial}",
+            ),
+        ] {
+            for (msgid, expected) in [
+                ("Message {number}", message),
+                ("Include the country code, for example +{dial}", hint),
+            ] {
+                assert!(locale.translates(msgid), "{locale:?}: {msgid:?} translates");
+                assert_eq!(
+                    crate::i18n::gettext(locale, msgid),
+                    expected,
+                    "{locale:?}: {msgid:?}"
+                );
+                assert_ne!(
+                    crate::i18n::gettext(locale, msgid),
+                    msgid,
+                    "{locale:?}: {msgid:?} stays English"
+                );
+            }
+        }
+        // Composed in Portuguese, the typed row itself renders in
+        // Brazilian Portuguese.
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("new-chat-number,portuguese"));
+        assert_eq!(app.locale, crate::i18n::Locale::PortugueseBrazil);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Conversar com +55")),
+            "the Portuguese typed row: {labels:?}"
+        );
     }
 
     /// New chat's New group row gives the contacts check boxes; picked people
@@ -17253,24 +17301,49 @@ mod tests {
         }
     }
 
-    /// The labels this dialog gained fall back to English in pt-BR until
-    /// the maintainer regenerates the catalogs, where the older wording
-    /// already translates: these assertions strengthen to full
-    /// translation the moment the catalogs are rebuilt.
+    /// The labels this dialog gained are translated in both Portuguese
+    /// catalogs, each in its own wording: Brazil keeps the previous
+    /// intro's phrasing, Portugal its own (`guardar`/`contacto`, the
+    /// country code as `indicativo`).
     #[test]
-    fn new_contact_country_labels_fall_back_until_the_catalogs_regen() {
-        let pt = crate::i18n::Locale::PortugueseBrazil;
-        assert!(
-            pt.translates("Enter a phone number with its country code. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name."),
-            "the previous wording is in the pt-BR catalog"
-        );
-        for msgid in [
-            "Choose the country, then enter the phone number. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name.",
-            "Search countries",
-            "Incomplete number",
-            "This number does not look valid for {country}",
+    fn new_contact_country_labels_are_translated_in_portuguese() {
+        for (locale, intro, search, incomplete, invalid) in [
+            (
+                crate::i18n::Locale::PortugueseBrazil,
+                "Escolha o país e digite o número de telefone. Adicione um nome para salvar o contato, ou deixe em branco para enviar uma mensagem sem salvá-lo. O WhatsApp usa o primeiro nome como nome exibido.",
+                "Pesquisar países",
+                "Número incompleto",
+                "Este número não parece válido para {country}",
+            ),
+            (
+                crate::i18n::Locale::PortuguesePortugal,
+                "Escolha o país e introduza o número de telefone. Adicione um nome para guardar o contacto, ou deixe-o em branco para enviar mensagem ao número sem o guardar. O WhatsApp usa o nome próprio como nome a apresentar.",
+                "Pesquisar países",
+                "Número incompleto",
+                "Este número não parece válido para {country}",
+            ),
         ] {
-            assert!(!pt.translates(msgid), "{msgid:?} still falls back");
+            for (msgid, expected) in [
+                (
+                    "Choose the country, then enter the phone number. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name.",
+                    intro,
+                ),
+                ("Search countries", search),
+                ("Incomplete number", incomplete),
+                ("This number does not look valid for {country}", invalid),
+            ] {
+                assert!(locale.translates(msgid), "{locale:?}: {msgid:?} translates");
+                assert_eq!(
+                    crate::i18n::gettext(locale, msgid),
+                    expected,
+                    "{locale:?}: {msgid:?}"
+                );
+                assert_ne!(
+                    crate::i18n::gettext(locale, msgid),
+                    msgid,
+                    "{locale:?}: {msgid:?} stays English"
+                );
+            }
         }
     }
 

@@ -587,13 +587,14 @@ mod tests {
     }
 
     /// The surfaces added since the last catalog regeneration are
-    /// translated in both Portuguese catalogs (#21), so none of them falls
-    /// back to the English source. Brand and proper-noun msgids (the app
-    /// name, WhatsApp, provider names) are deliberately excluded: their
-    /// translation is the name itself.
+    /// translated in both Portuguese catalogs (#21, with the phone-input
+    /// and typed-number labels after `Members` added in the next catalog
+    /// delta), so none of them falls back to the English source. Brand
+    /// and proper-noun msgids (the app name, WhatsApp, provider names)
+    /// are deliberately excluded: their translation is the name itself.
     #[test]
     fn portuguese_catalogs_translate_the_new_surface_labels() {
-        const LABELS: [(&str, &str, &str); 27] = [
+        const LABELS: [(&str, &str, &str); 32] = [
             ("Note", "Nota", "Nota"),
             ("Add note", "Adicionar nota", "Adicionar nota"),
             ("Edit note", "Editar nota", "Editar nota"),
@@ -653,6 +654,27 @@ mod tests {
             ),
             ("Hang up", "Desligar", "Desligar"),
             ("Members ({})", "Membros ({})", "Membros ({})"),
+            ("Search countries", "Pesquisar países", "Pesquisar países"),
+            (
+                "Incomplete number",
+                "Número incompleto",
+                "Número incompleto",
+            ),
+            (
+                "This number does not look valid for {country}",
+                "Este número não parece válido para {country}",
+                "Este número não parece válido para {country}",
+            ),
+            (
+                "Message {number}",
+                "Conversar com {number}",
+                "Enviar mensagem para {number}",
+            ),
+            (
+                "Include the country code, for example +{dial}",
+                "Inclua o código do país, por exemplo +{dial}",
+                "Inclua o indicativo do país, por exemplo +{dial}",
+            ),
         ];
         for (message, brazil, portugal) in LABELS {
             let translated_br = gettext(Locale::PortugueseBrazil, message);
