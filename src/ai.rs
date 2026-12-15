@@ -30,6 +30,189 @@ use crate::settings::DirectProviderKind;
 
 /// The largest answer from a provider read into memory.
 pub(crate) const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+/// The most characters one translation request may carry. Longer texts are
+/// refused as unavailable instead of being truncated silently.
+pub const MAX_TRANSLATE_CHARS: usize = 4000;
+/// The most characters a target-language label may carry.
+const MAX_TARGET_LANG_CHARS: usize = 40;
+
+/// The languages a translation may arrive in: a BCP 47 code and the name the
+/// language writes for itself. The interface locales come first, in the
+/// picker's order, then the rest.
+pub const TARGET_LANGUAGES: [(&str, &str); 28] = [
+    ("en", "English"),
+    ("pt-BR", "Português (Brasil)"),
+    ("pt-PT", "Português (Portugal)"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("it", "Italiano"),
+    ("fr", "Français"),
+    ("ru", "Русский"),
+    ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文"),
+    ("tr", "Türkçe"),
+    ("id", "Bahasa Indonesia"),
+    ("jv", "Basa Jawa"),
+    ("nl", "Nederlands"),
+    ("pl", "Polski"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("ar", "العربية"),
+    ("hi", "हिन्दी"),
+    ("he", "עברית"),
+    ("uk", "Українська"),
+    ("sv", "Svenska"),
+    ("da", "Dansk"),
+    ("nb", "Norsk bokmål"),
+    ("fi", "Suomi"),
+    ("el", "Ελληνικά"),
+    ("cs", "Čeština"),
+    ("hu", "Magyar"),
+];
+
+/// Portuguese names for the target languages, as the reader types them after
+/// `/traduzir`, keyed by their search form.
+const TARGET_LANGUAGE_ALIASES: [(&str, &str); 26] = [
+    ("ingles", "en"),
+    ("portugues", "pt-BR"),
+    ("alemao", "de"),
+    ("espanhol", "es"),
+    ("italiano", "it"),
+    ("frances", "fr"),
+    ("russo", "ru"),
+    ("chines", "zh-Hans"),
+    ("turco", "tr"),
+    ("indonesio", "id"),
+    ("javanês", "jv"),
+    ("holandes", "nl"),
+    ("polones", "pl"),
+    ("japones", "ja"),
+    ("coreano", "ko"),
+    ("arabe", "ar"),
+    ("hindi", "hi"),
+    ("hebraico", "he"),
+    ("ucraniano", "uk"),
+    ("sueco", "sv"),
+    ("dinamarques", "da"),
+    ("noruegues", "nb"),
+    ("finlandes", "fi"),
+    ("grego", "el"),
+    ("tcheco", "cs"),
+    ("hungaro", "hu"),
+];
+
+/// The endonym of `code`, matched case-insensitively and then by its
+/// primary (and, for Chinese, script) subtag. An unknown code is its own
+/// label.
+pub fn language_label(code: &str) -> String {
+    let code = code.trim();
+    if code.is_empty() {
+        return code.to_owned();
+    }
+    if let Some((_, endonym)) = TARGET_LANGUAGES
+        .iter()
+        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(code))
+    {
+        return (*endonym).to_owned();
+    }
+    let mut parts = code.split('-');
+    let primary = parts.next().unwrap_or_default();
+    let script = parts.next().unwrap_or_default();
+    if primary.eq_ignore_ascii_case("zh") && script.eq_ignore_ascii_case("hant") {
+        return "繁體中文".to_owned();
+    }
+    if let Some((_, endonym)) = TARGET_LANGUAGES.iter().find(|(candidate, _)| {
+        candidate
+            .split('-')
+            .next()
+            .is_some_and(|sub| sub.eq_ignore_ascii_case(primary))
+    }) {
+        return (*endonym).to_owned();
+    }
+    code.to_owned()
+}
+
+/// Cleans a typed target language the way a prompt label is cleaned: one
+/// line, no control characters or markup, at most 40 characters. `None`
+/// when nothing usable remains or the cleaned text is longer.
+fn clean_target_lang(input: &str) -> Option<String> {
+    let cleaned: String = input
+        .trim()
+        .chars()
+        .filter(|character| !character.is_control() && !matches!(character, '<' | '>' | '`'))
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() || cleaned.chars().count() > MAX_TARGET_LANG_CHARS {
+        return None;
+    }
+    Some(cleaned.to_owned())
+}
+
+/// Resolves a typed target language to a code of [`TARGET_LANGUAGES`],
+/// matching by code, endonym, search key, or a Portuguese alias. Cleaned
+/// text that matches nothing passes through as written, so a slash argument
+/// keeps naming a language the list does not carry; `None` when the cleaned
+/// text is empty or overlong.
+pub fn normalize_target_lang(input: &str) -> Option<String> {
+    let cleaned = clean_target_lang(input)?;
+    if let Some((code, _)) = TARGET_LANGUAGES
+        .iter()
+        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(&cleaned))
+    {
+        return Some((*code).to_owned());
+    }
+    let key = crate::util::search_key(&cleaned);
+    if let Some((code, _)) = TARGET_LANGUAGES.iter().find(|(code, endonym)| {
+        crate::util::search_key(code) == key || crate::util::search_key(endonym) == key
+    }) {
+        return Some((*code).to_owned());
+    }
+    if let Some((_, code)) = TARGET_LANGUAGE_ALIASES
+        .iter()
+        .find(|(alias, _)| crate::util::search_key(alias) == key)
+    {
+        return Some((*code).to_owned());
+    }
+    if let Some((code, _)) = TARGET_LANGUAGES.iter().find(|(candidate, _)| {
+        candidate
+            .split('-')
+            .next()
+            .is_some_and(|sub| sub.eq_ignore_ascii_case(&cleaned))
+    }) {
+        return Some((*code).to_owned());
+    }
+    Some(cleaned)
+}
+
+/// One translation, as the provider answered it: the text, the language it
+/// detected in the source, the language it was asked for, and which
+/// provider and model made it, so a cached copy knows its own key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Translation {
+    pub text: String,
+    pub source_lang: String,
+    pub target_lang: String,
+    pub provider: String,
+    pub model: String,
+    pub latency_ms: u64,
+    /// Lowercase hex SHA-256 of the exact source text this was translated
+    /// from, so the interface can tell a stale in-session copy (the message
+    /// was edited since) from a current one. Empty until the worker stamps
+    /// it: the provider's own reply carries no source.
+    pub source_hash: String,
+}
+
+/// What the interface shows for one message's translation: ready, still
+/// being made for `target_lang`, or refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TranslationState {
+    Ready(Translation),
+    Pending {
+        request_id: u64,
+        target_lang: String,
+    },
+    Failed,
+}
 /// The keyring service this app's credentials live under.
 const KEYRING_SERVICE: &str = "app.zapwell.ZapWell";
 
@@ -1013,6 +1196,36 @@ mod tests {
         assert!(locked.contains("bloqueado"), "{locked}");
         assert!(locked.contains("IA"), "{locked}");
         assert_eq!(AiError::ChatLocked.status(), None);
+    }
+
+    #[test]
+    fn a_language_code_is_labelled_by_its_own_name() {
+        assert_eq!(language_label("en"), "English");
+        assert_eq!(language_label("EN"), "English");
+        assert_eq!(language_label("pt-BR"), "Português (Brasil)");
+        assert_eq!(language_label("PT-br"), "Português (Brasil)");
+        assert_eq!(language_label("pt"), "Português (Brasil)");
+        assert_eq!(language_label("zh-Hant"), "繁體中文");
+        assert_eq!(language_label("zh-HK"), "简体中文");
+        assert_eq!(language_label("ja"), "日本語");
+        // An unknown code is its own label, exactly as written.
+        assert_eq!(language_label("xx-YY"), "xx-YY");
+        assert_eq!(language_label(""), "");
+    }
+
+    #[test]
+    fn a_typed_target_language_resolves_to_its_code() {
+        assert_eq!(normalize_target_lang("EN").as_deref(), Some("en"));
+        assert_eq!(normalize_target_lang("inglês").as_deref(), Some("en"));
+        assert_eq!(normalize_target_lang("espanhol").as_deref(), Some("es"));
+        assert_eq!(normalize_target_lang("Español").as_deref(), Some("es"));
+        assert_eq!(normalize_target_lang("pt-br").as_deref(), Some("pt-BR"));
+        assert_eq!(normalize_target_lang("  Deutsch ").as_deref(), Some("de"));
+        // Unknown but cleaned text passes through for a slash argument.
+        assert_eq!(normalize_target_lang("klingon").as_deref(), Some("klingon"));
+        assert_eq!(normalize_target_lang(""), None);
+        assert_eq!(normalize_target_lang("   "), None);
+        assert_eq!(normalize_target_lang(&"a".repeat(41)), None);
     }
 
     #[test]

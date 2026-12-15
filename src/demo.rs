@@ -2402,6 +2402,104 @@ fn starred_sample(app: &mut App, menu: Option<&str>) {
 /// The synthetic persona preview the AI settings scenes show.
 const DEMO_PERSONA_MARKDOWN: &str = "# Personalidade\n\n## Quem escreve\nFalo de forma direta e cordial, com frases curtas.\n\n## Prioridades\n1. Ser claro.\n2. Confirmar o combinado.\n3. Avisar quando algo mudar.\n\n## Como decide\nPrefiro confirmar antes de prometer e peço detalhes quando faltam.\n\n## Sob pressão\nMantenho a calma, reconheço o problema e proponho o próximo passo.\n\n## Cede / não cede\nCedo em preferências de estilo; não cedo em fatos nem em compromissos.\n\n## Estilo\n### Registros\nInformal no dia a dia, mais formal quando o assunto pede.\n### Tamanho\nUma a três frases por mensagem.\n### Forma\nSem listas, sem títulos e sem assinatura.\n### Vocabulário\nPortuguês do Brasil, palavras simples e sem jargão.\n### Exemplos\nFrases curtas e diretas, como nesta conversa.\n### Evitar\nExcesso de exclamações e emojis em série.\n";
 
+/// The `translate` and `translate-outgoing` pages: received messages whose
+/// translations are ready (two showing, one still in the original), or a
+/// draft with its translation previewed above the composer.
+fn translate_sample(app: &mut App, outgoing: bool) {
+    ai_demo(app);
+    let chat = app
+        .open_chat
+        .clone()
+        .unwrap_or_else(|| SAMPLES[0].id.to_owned());
+    if outgoing {
+        app.composer = "Buenos días, ¿a qué hora llega el tren?".into();
+        app.translate_preview = Some(crate::app::TranslatePreview {
+            chat,
+            account: app.account().id.clone(),
+            request_id: 1,
+            source_text: app.composer.clone(),
+            translated: crate::ai::Translation {
+                text: "Good morning, what time does the train arrive?".into(),
+                source_lang: "es".into(),
+                target_lang: "en".into(),
+                provider: "ollama".into(),
+                model: "qwen3".into(),
+                latency_ms: 1,
+                source_hash: crate::archive::source_hash("Buenos días, ¿a qué hora llega el tren?"),
+            },
+            quoting: None,
+        });
+        return;
+    }
+    let base = app.chats[0].last_activity;
+    let mut photo = message(
+        &chat,
+        "ada-foreign-photo",
+        false,
+        base + 330,
+        Content::Image {
+            motion: None,
+            caption: Some("El motor, montado por fin".into()),
+            media: media(
+                "image/jpeg",
+                1_843_201,
+                Some(stock::ENGINE.width),
+                Some(stock::ENGINE.height),
+            ),
+        },
+    );
+    photo.thumbnail = Some(stock::thumbnail(stock::ENGINE));
+    let messages = &mut app.conversations.get_mut(&chat).unwrap().messages;
+    messages.push(message(
+        &chat,
+        "ada-foreign",
+        false,
+        base + 300,
+        Content::text("Buenos días, el tren llega a las ocho."),
+    ));
+    messages.push(photo);
+    messages.push(message(
+        &chat,
+        "ada-foreign-later",
+        false,
+        base + 360,
+        Content::text("Nos vemos en la estación."),
+    ));
+    let ready = |source: &str, text: &str| {
+        crate::ai::TranslationState::Ready(crate::ai::Translation {
+            text: text.into(),
+            source_lang: "es".into(),
+            target_lang: "en".into(),
+            provider: "ollama".into(),
+            model: "qwen3".into(),
+            latency_ms: 1,
+            source_hash: crate::archive::source_hash(source),
+        })
+    };
+    let account = app.account_mut();
+    account.ai_translations.insert(
+        (chat.clone(), "ada-foreign".into()),
+        ready(
+            "Buenos días, el tren llega a las ocho.",
+            "Good morning, the train arrives at eight.",
+        ),
+    );
+    account.ai_translations.insert(
+        (chat.clone(), "ada-foreign-photo".into()),
+        ready("El motor, montado por fin", "The engine, finally assembled"),
+    );
+    account.ai_translations.insert(
+        (chat.clone(), "ada-foreign-later".into()),
+        ready("Nos vemos en la estación.", "See you at the station."),
+    );
+    account
+        .showing_translated
+        .insert((chat.clone(), "ada-foreign".into()));
+    account
+        .showing_translated
+        .insert((chat, "ada-foreign-photo".into()));
+}
+
 /// Enables the synthetic direct AI provider used by the composer popup and settings.
 fn ai_demo(app: &mut App) {
     app.settings.ai.enabled = true;
@@ -3061,6 +3159,32 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         "O áudio não pôde ser baixado.".into(),
                     ),
                 );
+            }
+            // A foreign text and a captioned photo already translated and
+            // showing it, and a third message translated but still in the
+            // original, each with its toggle line.
+            "translate" => translate_sample(app, false),
+            // The draft translated and previewed above the composer.
+            "translate-outgoing" => translate_sample(app, true),
+            // The locked sample chat with a message menu open, for the
+            // disabled Translate item's layout.
+            "translate-locked" => {
+                ai_demo(app);
+                app.chats[0].locked = true;
+                app.settings.set_chat_lock_code(Some("demo-code"));
+                app.actions
+                    .push(crate::model::Action::UnlockLockedFolder("demo-code".into()));
+                app.background_frame(&egui::Context::default());
+                let chat = SAMPLES[0].id.to_owned();
+                app.open_chat = Some(chat.clone());
+                let first = app.conversations[&chat]
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.content.translatable_text().is_some())
+                    .map(|message| message.id.clone())
+                    .unwrap_or_default();
+                app.open_message_menu = Some((chat, first));
             }
             "locked" => {
                 app.chats[0].locked = true;
@@ -11279,6 +11403,9 @@ mod tests {
             "settings-ai-rules-empty",
             "settings-ai-rules-full",
             "audio-transcripts",
+            "translate",
+            "translate-outgoing",
+            "translate-locked",
             "locked",
             "locked-open",
             "locked-prompt",
@@ -11868,6 +11995,109 @@ mod tests {
         texts
     }
 
+    /// The translation pages lay out wide and narrow: the translated body
+    /// and its toggle line, the outgoing preview with its three buttons,
+    /// and the locked chat's menu. The new labels are not in the
+    /// catalogs yet, so the Portuguese check stays at "does not translate"
+    /// until the maintainer regenerates them (then it strengthens by
+    /// asserting the Portuguese words, as elsewhere in this file).
+    #[test]
+    fn translation_pages_lay_out_wide_and_narrow() {
+        for (page, expected, expected_narrow) in [
+            (
+                "translate",
+                &[
+                    "Good morning, the train arrives at eight.",
+                    "The engine, finally assembled",
+                    "Translated from Español",
+                    "Show original",
+                    "Show translation",
+                    "Nos vemos en la estación.",
+                ][..],
+                // At the narrow height the oldest of the three bubbles
+                // virtualizes away; its toggle line stays.
+                &[
+                    "The engine, finally assembled",
+                    "Translated from Español",
+                    "Show original",
+                    "Show translation",
+                    "Nos vemos en la estación.",
+                ][..],
+            ),
+            (
+                "translate-outgoing",
+                &[
+                    "Good morning, what time does the train arrive?",
+                    "Translation to English",
+                    "Use translation",
+                    "Send translation",
+                    "Keep original",
+                ][..],
+                &[
+                    "Good morning, what time does the train arrive?",
+                    "Translation to English",
+                    "Use translation",
+                    "Send translation",
+                    "Keep original",
+                ][..],
+            ),
+        ] {
+            for (size, expected) in [
+                (egui::vec2(1180.0, 780.0), expected),
+                (egui::vec2(480.0, 720.0), expected_narrow),
+            ] {
+                let mut app = self::app();
+                apply_flags(&mut app, Some(page));
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                render_sized(&mut app, &ctx, size);
+                let texts = texts_at_size(&mut app, &ctx, size);
+                let joined = texts.join("\n");
+                for needle in expected {
+                    assert!(
+                        joined.contains(needle),
+                        "{page} at {size:?} does not draw {needle:?}:\n{joined}"
+                    );
+                }
+            }
+        }
+        // The locked chat's menu lays out with its Translate item.
+        for size in [egui::vec2(1180.0, 780.0), egui::vec2(480.0, 720.0)] {
+            let mut app = self::app();
+            apply_flags(&mut app, Some("translate-locked"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            render_sized(&mut app, &ctx, size);
+            let texts = texts_at_size(&mut app, &ctx, size);
+            assert!(
+                texts.iter().any(|text| text.contains("Translate")),
+                "translate-locked at {size:?} draws no menu item:\n{}",
+                texts.join("\n")
+            );
+        }
+        for label in [
+            "Show original",
+            "Show translation",
+            "Translated from {language}",
+            "Translation unavailable",
+            "Translating…",
+            "Translation to {language}",
+            "from {language}",
+            "Use translation",
+            "Send translation",
+            "Keep original",
+            "Translate",
+            "Preview the draft in another language",
+            "Search languages",
+            "Too long to translate (maximum 4000 characters).",
+        ] {
+            assert!(
+                !crate::i18n::Locale::PortugueseBrazil.translates(label),
+                "{label:?} is in the pt-BR catalog already; strengthen this check"
+            );
+        }
+    }
+
     /// With the title bar ZapWell draws on Windows and Linux, no header
     /// control lies under the caption buttons, at either end of the top edge
     /// and in each layout: GNOME's buttons at the right or the left, and
@@ -11952,6 +12182,11 @@ mod tests {
             ("empty,nosidebar", wide),
             ("calls,nosidebar", wide),
             ("archived", wide),
+            ("translate", wide),
+            ("translate", narrow),
+            ("translate-outgoing", wide),
+            ("translate-outgoing", narrow),
+            ("translate-locked", wide),
             ("snoozed", wide),
             ("snooze-dialog", wide),
             ("archived,nosidebar", wide),

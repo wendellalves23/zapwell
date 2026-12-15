@@ -258,6 +258,58 @@ fn popup_contents(app: &mut App, ui: &mut egui::Ui, width: f32) -> bool {
         let text = app.composer.clone();
         app.start_ai_assist(crate::ai::AssistMode::Complete, text);
     }
+    // Translating the draft never replaces it: the answer is previewed
+    // above the composer, and the picker under the row remembers this
+    // chat's last target.
+    let translating = app.translate_text_request.is_some();
+    if action_row(
+        ui,
+        &palette,
+        Icon::Languages,
+        crate::i18n::gettext(locale, "Translate").as_ref(),
+        crate::i18n::gettext(locale, "Preview the draft in another language").as_ref(),
+        ready && !pending && !translating && has_text && app.editing.is_none(),
+        false,
+    ) && let Some(chat) = app.open_chat.clone()
+    {
+        let target = app.translate_target_for(&chat);
+        app.actions.push(Action::TranslateComposer {
+            target_lang: target,
+        });
+    }
+    if has_chat && app.open_chat.is_some() {
+        translate_target_picker(ui, app, width);
+    }
+    if translating {
+        ui.add_space(4.0);
+        Frame::new()
+            .fill(palette.accent.gamma_multiply(0.10))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    busy_spinner(
+                        ui,
+                        &palette,
+                        crate::i18n::gettext(locale, "Translating…").as_ref(),
+                        true,
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            None,
+                            crate::i18n::gettext(locale, "Cancelar").as_ref(),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.cancel_translate_text();
+                        }
+                    });
+                });
+            });
+    }
     ui.add_space(2.0);
     if action_row(
         ui,
@@ -2817,6 +2869,82 @@ fn direct_model_combo(ui: &mut egui::Ui, app: &mut App, width: f32, id_salt: &st
     theme::reveal_focus(&response.response);
     #[cfg(any(test, feature = "demo"))]
     crate::ui::focus::name_button(ui.ctx(), id_salt, response.response.id);
+}
+
+/// The language a composer translation goes to: a button naming the
+/// current target (this chat's last, else the interface language) over a
+/// searchable list. Picking one remembers it for the chat at once.
+fn translate_target_picker(ui: &mut egui::Ui, app: &mut App, width: f32) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let Some(chat) = app.open_chat.clone() else {
+        return;
+    };
+    let current = app.translate_target_for(&chat);
+    let label = crate::ai::language_label(&current);
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Language").as_ref(),
+            theme::medium(12.0),
+            palette.secondary,
+        );
+        ui.add_space(4.0);
+        let combo_width = (ui.available_width()).min(width).max(0.0);
+        let response = egui::ComboBox::from_id_salt("ai-translate-target")
+            .selected_text(label)
+            .width(combo_width)
+            .height(320.0)
+            .wrap_mode(egui::TextWrapMode::Truncate)
+            .show_ui(ui, |ui| {
+                let search_id = egui::Id::unique("translate-target-search");
+                let mut search = ui
+                    .ctx()
+                    .data(|data| data.get_temp::<String>(search_id))
+                    .unwrap_or_default();
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut search)
+                        .id(egui::Id::unique("translate-target-search-field"))
+                        .hint_text(crate::i18n::gettext(locale, "Search languages").into_owned())
+                        .font(theme::regular(13.0))
+                        .text_color(palette.text)
+                        .desired_width(combo_width),
+                );
+                if field.changed() {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(search_id, search.clone()));
+                }
+                let needle = crate::util::search_key(&search);
+                let mut picked: Option<String> = None;
+                ui.separator();
+                for (code, endonym) in crate::ai::TARGET_LANGUAGES {
+                    if !needle.is_empty()
+                        && !crate::util::search_key(endonym).contains(&needle)
+                        && !crate::util::search_key(code).contains(&needle)
+                    {
+                        continue;
+                    }
+                    let is = current == code;
+                    let shown = if is {
+                        format!("✓ {endonym}")
+                    } else {
+                        format!("  {endonym}")
+                    };
+                    if combo_row(ui, &palette, &shown, is, combo_width) {
+                        picked = Some(code.to_owned());
+                    }
+                }
+                if let Some(code) = picked {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(search_id, String::new()));
+                    app.actions.push(Action::SetChatTranslateTarget {
+                        chat: chat.clone(),
+                        target_lang: Some(code),
+                    });
+                }
+            });
+        theme::reveal_focus(&response.response);
+    });
 }
 
 fn combo_row(

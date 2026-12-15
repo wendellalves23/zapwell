@@ -46,9 +46,11 @@ mod snoozed;
 mod stars;
 mod statuses;
 mod stickers;
+mod translations;
 pub use polls::PollVote;
 pub use stars::Starred;
 pub use stickers::FavoriteSticker;
+pub(crate) use translations::source_hash;
 
 /// Outcome of deleting or clearing a chat.
 #[derive(Clone, Debug, Default)]
@@ -760,6 +762,7 @@ impl Archive {
         connection.execute_batch(contact_notes::SCHEMA)?;
         connection.execute_batch(statuses::SCHEMA)?;
         connection.execute_batch(homophone_stats::SCHEMA)?;
+        connection.execute_batch(translations::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
             let exists = connection
                 .prepare(&format!("PRAGMA table_info({table})"))?
@@ -1839,6 +1842,28 @@ impl Archive {
                 cooldown_secs = excluded.cooldown_secs,
                 updated_at = excluded.updated_at
              WHERE excluded.updated_at > ai_auto_reply.updated_at",
+            params![lid_chat, phone_chat],
+        )?;
+        // Cached translations made under the privacy id move with their
+        // messages; a row the phone chat already holds stays.
+        transaction.execute(
+            "INSERT OR IGNORE INTO message_translations
+                 (chat, id, target_lang, provider, model, source_lang, source_hash, text, created_at)
+             SELECT ?2, id, target_lang, provider, model, source_lang, source_hash, text, created_at
+             FROM message_translations WHERE chat = ?1",
+            params![lid_chat, phone_chat],
+        )?;
+        // The chat's remembered translation target follows the later write;
+        // the phone-number chat's own choice wins a tie.
+        transaction.execute(
+            "INSERT INTO chat_translation_prefs (chat, target_lang, auto_translate, updated_at)
+             SELECT ?2, target_lang, auto_translate, updated_at
+             FROM chat_translation_prefs WHERE chat = ?1
+             ON CONFLICT(chat) DO UPDATE SET
+                 target_lang = excluded.target_lang,
+                 auto_translate = excluded.auto_translate,
+                 updated_at = excluded.updated_at
+             WHERE excluded.updated_at > chat_translation_prefs.updated_at",
             params![lid_chat, phone_chat],
         )?;
         transaction.execute(
@@ -3122,6 +3147,8 @@ impl Archive {
             "wa_chat_labels",
             "drafts",
             "ai_auto_reply",
+            "message_translations",
+            "chat_translation_prefs",
             "scheduled_messages",
             "snoozed_chats",
             "stars",
@@ -3863,7 +3890,7 @@ impl Archive {
         };
         // An event row whose message was already gone keeps no orphan key.
         batch.execute_batch(&format!(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM events; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM contact_notes; {index}"
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM events; DELETE FROM newsletter_updates; DELETE FROM newsletter_messages; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM ai_auto_reply; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM wa_chat_labels; DELETE FROM wa_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes; DELETE FROM scheduled_messages; DELETE FROM snoozed_chats; DELETE FROM message_translations; DELETE FROM chat_translation_prefs; DELETE FROM contact_notes; {index}"
         ))?;
         batch.commit()?;
         // The index and queue are empty with the messages, so an empty

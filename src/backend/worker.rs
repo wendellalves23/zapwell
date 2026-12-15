@@ -76,6 +76,7 @@ mod star_recovery;
 mod statuses;
 mod sticker_pace;
 mod stickers;
+mod translations;
 #[cfg(test)]
 mod write_batching;
 
@@ -3032,6 +3033,8 @@ impl Worker {
                     | Event::HomophoneStats(_)
                     | Event::AutoReplyRulesLoaded(_)
                     | Event::ChatAutoReplySaved { .. }
+                    | Event::ChatTranslatePrefsLoaded(_)
+                    | Event::ChatTranslatePrefsSaved { .. }
                     | Event::ContactNotesLoaded(_)
                     | Event::ContactNoteSaved { .. }
                     | Event::LiveIncoming { .. }
@@ -3394,6 +3397,14 @@ impl Worker {
                 self.emit_homophone_stats();
                 self.emit(Event::AutoReplyRulesLoaded(
                     self.archive.auto_reply_rules().unwrap_or_default(),
+                ));
+                self.emit(Event::ChatTranslatePrefsLoaded(
+                    self.archive
+                        .chat_translate_prefs_all()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|prefs| (prefs.chat.clone(), prefs))
+                        .collect(),
                 ));
                 self.emit(Event::ContactNotesLoaded(
                     self.archive.contact_notes().unwrap_or_default(),
@@ -6879,6 +6890,7 @@ impl Worker {
         self.emit(Event::HomophoneStats(Vec::new()));
         self.emit(Event::Scheduled(Vec::new()));
         self.emit(Event::AutoReplyRulesLoaded(Vec::new()));
+        self.emit(Event::ChatTranslatePrefsLoaded(Vec::new()));
         self.emit(Event::ContactNotesLoaded(Vec::new()));
         for (_, handle) in self.ai_auto_tasks.drain() {
             handle.abort();
@@ -10384,6 +10396,48 @@ impl Worker {
                         waker.wake();
                     });
                 }
+            }
+            Command::TranslateMessage {
+                request_id,
+                chat,
+                message,
+                target_lang,
+                config,
+            } => self.translate_message(request_id, &chat, &message, &target_lang, config),
+            Command::TranslateText {
+                request_id,
+                chat,
+                text,
+                target_lang,
+                config,
+            } => self.translate_text(request_id, &chat, &text, &target_lang, config),
+            Command::TranslationReady {
+                request_id,
+                chat,
+                message,
+                target_lang,
+                provider,
+                model,
+                source_hash,
+                result,
+            } => self.finish_translation(translations::TranslationOutcome {
+                request_id,
+                chat,
+                message,
+                target_lang,
+                provider,
+                model,
+                source_hash,
+                result,
+            }),
+            Command::LoadTranslations {
+                chat,
+                message_ids,
+                provider,
+                model,
+            } => self.load_translations(&chat, message_ids, &provider, &model),
+            Command::SetChatTranslateTarget { chat, target_lang } => {
+                self.set_chat_translate_target(&chat, target_lang)
             }
             Command::AiDetectLocal { request_id } => {
                 log::debug!("ai detect request {request_id}");
@@ -31678,6 +31732,508 @@ mod ai_audio_tests {
                 text: "um".to_owned(),
                 source: audio::SOURCE_WHISPER_API.to_owned(),
             }
+        );
+    }
+}
+
+#[cfg(test)]
+mod translation_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const CHAT: &str = receipt_tests::PEER;
+
+    fn text_message(id: &str, body: &str) -> Message {
+        Message {
+            id: id.to_owned(),
+            chat: CHAT.to_owned(),
+            sender: CHAT.to_owned(),
+            sender_name: Some("Ana".to_owned()),
+            from_me: false,
+            timestamp: 20,
+            history_order: None,
+            content: Content::text(body),
+            status: Delivery::Read,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            channel_reactions: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        }
+    }
+
+    /// A loopback provider answering every request with `payload` (after an
+    /// optional delay), counting how many reached it.
+    fn provider(payload: String, delay: Duration) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            loop {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = trimmed.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; length];
+                use std::io::Read;
+                let _ = reader.read_exact(&mut body);
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), count)
+    }
+
+    fn config(base: &str) -> crate::ai::DirectAiConfig {
+        crate::ai::DirectAiConfig {
+            provider: crate::settings::DirectProviderKind::CustomOpenAi,
+            base_url: Some(base.to_owned()),
+            api_key: Some(crate::ai::PanelToken::new("chave-secreta")),
+            model: Some("modelo-a".into()),
+            timeout_secs: 5,
+            ..Default::default()
+        }
+    }
+
+    fn completion(content: &str) -> String {
+        format!(
+            r#"{{"choices":[{{"message":{{"content":{}}}}}]}}"#,
+            serde_json::to_string(content).unwrap()
+        )
+    }
+
+    /// Drives one back-command the spawned task sent, until `want` matches
+    /// an event the worker emitted.
+    async fn drive_until(
+        worker: &mut Worker,
+        events: &std::sync::mpsc::Receiver<Event>,
+        commands: &mut mpsc::UnboundedReceiver<Command>,
+        want: &dyn Fn(&Event) -> bool,
+    ) -> Event {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(event) = events.try_recv() {
+                if want(&event) {
+                    return event;
+                }
+                panic!("unexpected event: {event:?}");
+            }
+            match commands.try_recv() {
+                Ok(command) => worker.handle_command(command).await,
+                Err(_) => {
+                    assert!(Instant::now() < deadline, "no answer arrived");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cached_translation_needs_no_second_provider_call() {
+        let (base, count) = provider(completion("lang: es\n---\nGood morning"), Duration::ZERO);
+        let (mut worker, events, mut commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Buenos días"), None)
+            .unwrap();
+        for request_id in [1u64, 2] {
+            worker
+                .handle_command(Command::TranslateMessage {
+                    request_id,
+                    chat: CHAT.to_owned(),
+                    message: "one".to_owned(),
+                    target_lang: "en".to_owned(),
+                    config: config(&base),
+                })
+                .await;
+            let event = drive_until(&mut worker, &events, &mut commands, &|event| {
+                matches!(event, Event::TranslationDone { request_id: id, .. } if *id == request_id)
+            })
+            .await;
+            assert!(matches!(
+                event,
+                Event::TranslationDone {
+                    result: Ok(ref translation),
+                    ..
+                } if translation.text == "Good morning"
+            ));
+        }
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            1,
+            "one provider call for two asks"
+        );
+        let cached = worker
+            .archive
+            .translation(CHAT, "one", "en", "custom-openai", "modelo-a")
+            .unwrap()
+            .expect("stored");
+        assert_eq!(cached.text, "Good morning");
+    }
+
+    #[tokio::test]
+    async fn a_locked_chat_is_refused_before_any_provider_call() {
+        let (base, count) = provider(completion("lang: es\n---\nGood morning"), Duration::ZERO);
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Buenos días"), None)
+            .unwrap();
+        worker.archive.set_locked_at(CHAT, true, 100).unwrap();
+        worker
+            .handle_command(Command::TranslateMessage {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                message: "one".to_owned(),
+                target_lang: "en".to_owned(),
+                config: config(&base),
+            })
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::TranslationDone {
+                result: Err(AiError::ChatLocked),
+                ..
+            })
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_edit_while_translating_discards_the_answer() {
+        let (base, _count) = provider(completion("lang: es\n---\nGood morning"), Duration::ZERO);
+        let (mut worker, events, mut commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Buenos días"), None)
+            .unwrap();
+        worker
+            .handle_command(Command::TranslateMessage {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                message: "one".to_owned(),
+                target_lang: "en".to_owned(),
+                config: config(&base),
+            })
+            .await;
+        // The message changes while the provider answers.
+        worker
+            .archive
+            .set_edited_content(CHAT, "one", &Content::text("Buenas tardes"), &[])
+            .unwrap();
+        let event = drive_until(&mut worker, &events, &mut commands, &|event| {
+            matches!(event, Event::TranslationDone { .. })
+        })
+        .await;
+        assert!(matches!(
+            event,
+            Event::TranslationDone {
+                result: Err(AiError::InvalidResponse),
+                ..
+            }
+        ));
+        assert!(
+            worker
+                .archive
+                .translation(CHAT, "one", "en", "custom-openai", "modelo-a")
+                .unwrap()
+                .is_none(),
+            "nothing was stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_translation_that_rewrites_a_link_is_refused_and_not_stored() {
+        let (base, _count) = provider(
+            completion("lang: es\n---\nLook at this page"),
+            Duration::ZERO,
+        );
+        let (mut worker, events, mut commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Mira https://exemplo.com/nota"), None)
+            .unwrap();
+        worker
+            .handle_command(Command::TranslateMessage {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                message: "one".to_owned(),
+                target_lang: "en".to_owned(),
+                config: config(&base),
+            })
+            .await;
+        let event = drive_until(&mut worker, &events, &mut commands, &|event| {
+            matches!(event, Event::TranslationDone { .. })
+        })
+        .await;
+        assert!(matches!(
+            event,
+            Event::TranslationDone {
+                result: Err(AiError::InvalidResponse),
+                ..
+            }
+        ));
+        assert!(
+            worker
+                .archive
+                .translation(CHAT, "one", "en", "custom-openai", "modelo-a")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn loading_translations_drops_rows_a_later_edit_made_stale() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Buenos días"), None)
+            .unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("two", "Gracias"), None)
+            .unwrap();
+        let stored = |id: &str, source: &str| crate::model::StoredTranslation {
+            chat: CHAT.into(),
+            message: id.into(),
+            target_lang: "en".into(),
+            provider: "custom-openai".into(),
+            model: "modelo-a".into(),
+            source_lang: "es".into(),
+            source_hash: crate::archive::source_hash(source),
+            text: "translated".into(),
+            created_at: 1,
+        };
+        worker
+            .archive
+            .store_translation(&stored("one", "Buenos días"))
+            .unwrap();
+        worker
+            .archive
+            .store_translation(&stored("two", "Gracias"))
+            .unwrap();
+        worker
+            .archive
+            .set_edited_content(CHAT, "two", &Content::text("Adiós"), &[])
+            .unwrap();
+
+        worker
+            .handle_command(Command::LoadTranslations {
+                chat: CHAT.to_owned(),
+                message_ids: vec!["one".to_owned(), "two".to_owned()],
+                provider: "custom-openai".to_owned(),
+                model: "modelo-a".to_owned(),
+            })
+            .await;
+        match events.try_recv().unwrap() {
+            Event::TranslationsLoaded { entries, .. } => {
+                assert_eq!(entries.len(), 1, "only the unchanged message loads");
+                assert_eq!(entries[0].0, "one");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    /// A translation that rewrites an `@user` mention token is refused
+    /// like one that rewrites a link, and nothing is stored.
+    #[tokio::test]
+    async fn a_translation_that_rewrites_a_mention_token_is_refused() {
+        let (base, _count) = provider(
+            completion("lang: es\n---\nHello, are you coming?"),
+            Duration::ZERO,
+        );
+        let (mut worker, events, mut commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        let mut row = text_message("one", "Hola @5511999, ¿vienes?");
+        row.mentions = vec![MentionRef {
+            user: "5511999".into(),
+            id: "5511999@s.whatsapp.net".into(),
+        }];
+        worker.archive.insert_message(&row, None).unwrap();
+        worker
+            .handle_command(Command::TranslateMessage {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                message: "one".to_owned(),
+                target_lang: "en".to_owned(),
+                config: config(&base),
+            })
+            .await;
+        let event = drive_until(&mut worker, &events, &mut commands, &|event| {
+            matches!(event, Event::TranslationDone { .. })
+        })
+        .await;
+        assert!(matches!(
+            event,
+            Event::TranslationDone {
+                result: Err(AiError::InvalidResponse),
+                ..
+            }
+        ));
+        assert!(
+            worker
+                .archive
+                .translation(CHAT, "one", "en", "custom-openai", "modelo-a")
+                .unwrap()
+                .is_none(),
+            "nothing was stored"
+        );
+    }
+
+    /// Translating the draft text in a locked chat is refused before the
+    /// provider is asked.
+    #[tokio::test]
+    async fn translating_draft_text_in_a_locked_chat_never_reaches_the_provider() {
+        let (base, count) = provider(completion("lang: es\n---\nHello"), Duration::ZERO);
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker.archive.set_locked_at(CHAT, true, 100).unwrap();
+        worker
+            .handle_command(Command::TranslateText {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                text: "Hola".to_owned(),
+                target_lang: "en".to_owned(),
+                config: config(&base),
+            })
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::TranslationDone {
+                message: None,
+                result: Err(AiError::ChatLocked),
+                ..
+            })
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    /// A locked chat's cached translations are not read out at all, though
+    /// the rows stay in the archive for after the unlock.
+    #[tokio::test]
+    async fn loading_translations_in_a_locked_chat_answers_empty() {
+        let (mut worker, events, _commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Buenos días"), None)
+            .unwrap();
+        worker
+            .archive
+            .store_translation(&crate::model::StoredTranslation {
+                chat: CHAT.into(),
+                message: "one".into(),
+                target_lang: "en".into(),
+                provider: "custom-openai".into(),
+                model: "modelo-a".into(),
+                source_lang: "es".into(),
+                source_hash: crate::archive::source_hash("Buenos días"),
+                text: "Good morning".into(),
+                created_at: 1,
+            })
+            .unwrap();
+        worker.archive.set_locked_at(CHAT, true, 100).unwrap();
+        worker
+            .handle_command(Command::LoadTranslations {
+                chat: CHAT.to_owned(),
+                message_ids: vec!["one".to_owned()],
+                provider: "custom-openai".to_owned(),
+                model: "modelo-a".to_owned(),
+            })
+            .await;
+        match events.try_recv().unwrap() {
+            Event::TranslationsLoaded { entries, .. } => {
+                assert!(entries.is_empty(), "a locked chat answers nothing");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert!(
+            worker
+                .archive
+                .translation(CHAT, "one", "en", "custom-openai", "modelo-a")
+                .unwrap()
+                .is_some(),
+            "the row stays for after the unlock"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_translation_aborts_it_before_it_stores() {
+        let (base, _count) = provider(
+            completion("lang: es\n---\nGood morning"),
+            Duration::from_millis(300),
+        );
+        let (mut worker, events, mut commands, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(CHAT, "Ana").unwrap();
+        worker
+            .archive
+            .insert_message(&text_message("one", "Buenos días"), None)
+            .unwrap();
+        worker
+            .handle_command(Command::TranslateMessage {
+                request_id: 1,
+                chat: CHAT.to_owned(),
+                message: "one".to_owned(),
+                target_lang: "en".to_owned(),
+                config: config(&base),
+            })
+            .await;
+        worker
+            .handle_command(Command::AiCancel { request_id: 1 })
+            .await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        while let Ok(command) = commands.try_recv() {
+            worker.handle_command(command).await;
+        }
+        assert!(
+            events.try_recv().is_err(),
+            "a cancelled translation answers nothing"
+        );
+        assert!(
+            worker
+                .archive
+                .translation(CHAT, "one", "en", "custom-openai", "modelo-a")
+                .unwrap()
+                .is_none()
         );
     }
 }

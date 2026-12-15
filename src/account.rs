@@ -111,6 +111,18 @@ pub struct Account {
     /// Voice messages whose cached transcript was already asked for, so the
     /// same page does not ask the worker again.
     pub(crate) ai_transcript_queries: HashSet<(ChatId, String)>,
+    /// What the interface shows for each message's translation, by chat and
+    /// message id. A message without an entry was never translated here.
+    pub ai_translations: HashMap<(ChatId, String), crate::ai::TranslationState>,
+    /// Messages whose cached translation was already asked for, so the
+    /// same page does not ask the worker again.
+    pub(crate) ai_translation_queries: HashSet<(ChatId, String)>,
+    /// Messages showing their translation instead of the original.
+    /// Session state only, never persisted.
+    pub showing_translated: HashSet<(ChatId, String)>,
+    /// The last translation target each chat chose, as the encrypted
+    /// archive stores it.
+    pub chat_translate_prefs: HashMap<ChatId, crate::model::ChatTranslatePrefs>,
     /// How far each downloading attachment has got, by chat and message, as
     /// the worker last said.
     pub download_progress: HashMap<ChatId, HashMap<String, u8>>,
@@ -289,6 +301,10 @@ impl Account {
             ai_transcripts: HashMap::new(),
             ai_pending_download_transcribe: HashSet::new(),
             ai_transcript_queries: HashSet::new(),
+            ai_translations: HashMap::new(),
+            ai_translation_queries: HashSet::new(),
+            showing_translated: HashSet::new(),
+            chat_translate_prefs: HashMap::new(),
             download_progress: HashMap::new(),
             uploads: Vec::new(),
             stickers: Vec::new(),

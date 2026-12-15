@@ -199,6 +199,17 @@ protocol. These notes are for coding agents and new contributors.
   and archive state underneath, counts toward nothing while snoozed, and its
   own messages do not notify until it returns. Locking, clearing, or deleting
   a chat drops its row, and a privacy-id merge moves the later return time.
+- Message translations are derived rows in the encrypted archive
+  (`message_translations` in `src/archive/translations.rs`, keyed by chat,
+  message, target language, provider, and model, with a SHA-256 of the
+  exact source text so an edit invalidates the row; `chat_translation_prefs`
+  remembers each chat's last target and the inert phase-2 auto-translate
+  flag). On demand only: the worker sends only the message text (a caption
+  for media) and the target to the reader's configured provider, with no
+  persona, rules, or chat metadata, refuses locked chats before reading, and
+  validates links and mention tokens before storing. At most 4000
+  characters; longer reads unavailable. Which messages show their
+  translation is session state (`showing_translated`), never persisted.
 - Homophone suggestions are local rules plus counted choices, never an
   auto-replacement: `src/homophones.rs` ranks the spellings of a curated
   Portuguese pair set from the word's neighbours, `Command::RecordHomophone`

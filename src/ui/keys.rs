@@ -342,6 +342,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             app.slash_start = None;
             app.slash_index = 0;
             app.focus_composer = true;
+        } else if app.translate_preview.is_some() {
+            actions.push(Action::DismissTranslatePreview);
         } else if !app.pending.is_empty() {
             actions.push(Action::ClearPending);
         } else if app.editing.is_some() {
@@ -620,7 +622,17 @@ fn message_keys(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> Vec
             actions.push(view::open_reaction_picker_action(chat, id, true));
         } else if take_plain(input, Key::C) {
             let names = |mention: &str| app.mention_name(mention);
-            actions.extend(view::copy_key_action(message, app.locale, &names));
+            let shown = view::shown_translation(
+                message,
+                &app.account().ai_translations,
+                &app.account().showing_translated,
+            );
+            actions.extend(view::copy_key_action(
+                message,
+                app.locale,
+                &names,
+                shown.as_deref(),
+            ));
         } else if take_plain(input, Key::F) {
             if crate::app::can_select(&message.content) {
                 actions.push(view::forward_action(chat, id));

@@ -304,6 +304,34 @@ pub struct SnoozeReturn {
     pub last_message: Option<String>,
 }
 
+/// One cached translation of a message, as the encrypted archive stores it:
+/// keyed by the message, the target language, and the provider and model
+/// that made it, and valid only while `source_hash` matches the message's
+/// current text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredTranslation {
+    pub chat: ChatId,
+    pub message: String,
+    pub target_lang: String,
+    pub provider: String,
+    pub model: String,
+    pub source_lang: String,
+    pub source_hash: String,
+    pub text: String,
+    pub created_at: i64,
+}
+
+/// What one chat remembers about translation: the last target language the
+/// reader picked there, and whether messages arrive already translated
+/// (phase 2; the flag is stored inert for now).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatTranslatePrefs {
+    pub chat: ChatId,
+    pub target_lang: Option<String>,
+    pub auto_translate: bool,
+    pub updated_at: i64,
+}
+
 /// The quick choice a snooze draft came from, kept lit in the dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnoozePreset {
@@ -1961,6 +1989,23 @@ impl Content {
     /// rather than the message's own text.
     pub fn labelled(&self) -> bool {
         !matches!(self, Self::Text { .. } | Self::Interactive { .. })
+    }
+
+    /// The text a translation may carry: a text message's body, or the
+    /// caption of a photo, video (never a round video note), or document.
+    /// Blank text is nothing to translate.
+    pub fn translatable_text(&self) -> Option<&str> {
+        let text = match self {
+            Self::Text { text, .. } => Some(text.as_str()),
+            Self::Image { caption, .. } | Self::Document { caption, .. } => caption.as_deref(),
+            Self::Video {
+                caption,
+                note: false,
+                ..
+            } => caption.as_deref(),
+            _ => None,
+        };
+        text.filter(|text| !text.trim().is_empty())
     }
 
     /// [`Self::summary`] with its content label in `locale`.
@@ -3908,6 +3953,35 @@ pub enum Action {
         message: String,
         force: bool,
     },
+    /// Translates one message of `chat` into the chat's remembered target
+    /// language (or the interface language), showing the result in its
+    /// bubble. A locked chat is refused.
+    TranslateMessage {
+        chat: ChatId,
+        message: String,
+    },
+    /// Flips one message between its translation and its original.
+    ToggleTranslation {
+        chat: ChatId,
+        message: String,
+    },
+    /// Translates the composer text into `target_lang`, previewing the
+    /// result above the composer instead of replacing the draft.
+    TranslateComposer {
+        target_lang: String,
+    },
+    /// Remembers `chat`'s last translation target.
+    SetChatTranslateTarget {
+        chat: ChatId,
+        target_lang: Option<String>,
+    },
+    /// Puts the previewed translation in the composer, one undo away from
+    /// the original wording.
+    UseTranslatePreview,
+    /// Sends the previewed translation through the ordinary send path.
+    SendTranslatePreview,
+    /// Discards the previewed translation, leaving the draft untouched.
+    DismissTranslatePreview,
     /// Opens the attachment picker for the current chat. With `documents`
     /// the picked files go as documents, pictures included.
     Attach {

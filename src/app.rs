@@ -78,6 +78,21 @@ pub struct AiPersonaStatus {
     pub truncated: bool,
 }
 
+/// A translation of the composer text, waiting above the composer: the
+/// reader may use it, send it, or keep the original draft. Memory only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranslatePreview {
+    pub chat: ChatId,
+    pub account: AccountId,
+    pub request_id: u64,
+    /// The composer text the translation was made from. Typing anything
+    /// else over it dismisses the preview.
+    pub source_text: String,
+    pub translated: crate::ai::Translation,
+    /// The reply the composer was quoting when the answer arrived.
+    pub quoting: Option<crate::model::ReplyTarget>,
+}
+
 /// A persona document written from a chat, waiting for review. Memory only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiPersonaPreview {
@@ -800,6 +815,20 @@ pub struct App {
     pub ai_reply_preview: Option<crate::ai::ReplyDraft>,
     /// The chat a reply draft belongs to, for its name.
     pub ai_reply_chat: Option<ChatId>,
+    /// A translation of the composer text, previewed above it.
+    pub translate_preview: Option<TranslatePreview>,
+    /// The composer-translation request in flight: its id, chat and
+    /// account, so a late answer for another chat is dropped.
+    pub translate_text_request: Option<(u64, ChatId, AccountId)>,
+    /// The composer text `translate_text_request` was made from, kept
+    /// beside it so the preview knows what it answers.
+    pub translate_text_source: Option<String>,
+    /// A chat's translation prefs as they stood before the optimistic
+    /// update still being stored, for the rollback when a save is refused.
+    /// One slot per (account, chat): a rapid second pick overwrites the
+    /// first slot, whose rollback is then lost (the newest refused save
+    /// still rolls back to the value before its own pick).
+    translate_prefs_restore: HashMap<(AccountId, ChatId), Option<crate::model::ChatTranslatePrefs>>,
     /// Whether "Use in composer" must be confirmed first.
     pub ai_replace_confirm: bool,
     /// Why the last AI action failed, shown in the popup.
@@ -2369,6 +2398,10 @@ impl App {
             ai_pending: None,
             ai_reply_preview: None,
             ai_reply_chat: None,
+            translate_preview: None,
+            translate_text_request: None,
+            translate_text_source: None,
+            translate_prefs_restore: HashMap::new(),
             ai_replace_confirm: false,
             ai_error: None,
             next_ai_request: 0,
@@ -2795,6 +2828,7 @@ impl App {
         // The account's own cached transcripts show as soon as its chat does.
         if let Some(chat) = self.open_chat.clone() {
             self.load_ai_transcripts(&chat);
+            self.load_ai_translations(&chat);
         }
     }
 
@@ -5422,6 +5456,136 @@ impl App {
                         .or_insert(state);
                 }
             }
+            Event::TranslationDone {
+                request_id,
+                chat,
+                message,
+                result,
+            } => match message {
+                Some(message) => {
+                    let key = (chat.clone(), message);
+                    // A late answer for a superseded request changes
+                    // nothing.
+                    let pending = matches!(
+                        self.account().ai_translations.get(&key),
+                        Some(crate::ai::TranslationState::Pending {
+                            request_id: pending,
+                            ..
+                        }) if *pending == request_id
+                    );
+                    if !pending {
+                        return;
+                    }
+                    if self.app_lock.is_locked() {
+                        self.account_mut().ai_translations.remove(&key);
+                        return;
+                    }
+                    match result {
+                        Ok(translation) => {
+                            self.account_mut().ai_translations.insert(
+                                key.clone(),
+                                crate::ai::TranslationState::Ready(translation),
+                            );
+                            // The reader who asked here sees it at once. An
+                            // account off screen only gains the cached copy:
+                            // showing flips by the reader's toggle, never by
+                            // a hidden event.
+                            if live {
+                                self.account_mut().showing_translated.insert(key);
+                            }
+                        }
+                        Err(crate::ai::AiError::ChatLocked) => {
+                            // The chat locked while the provider answered:
+                            // the pending line goes, with no failure shown
+                            // in the locked chat.
+                            self.account_mut().ai_translations.remove(&key);
+                        }
+                        Err(_) => {
+                            self.account_mut()
+                                .ai_translations
+                                .insert(key, crate::ai::TranslationState::Failed);
+                        }
+                    }
+                }
+                None => {
+                    let account = self.account().id.clone();
+                    let matches = self.translate_text_request.as_ref().is_some_and(|pending| {
+                        pending.0 == request_id && pending.1 == chat && pending.2 == account
+                    });
+                    if !matches {
+                        return;
+                    }
+                    self.translate_text_request = None;
+                    let source_text = self.translate_text_source.take().unwrap_or_default();
+                    if self.app_lock.is_locked() || self.open_chat.as_ref() != Some(&chat) {
+                        return;
+                    }
+                    match result {
+                        Ok(translated) => {
+                            self.translate_preview = Some(TranslatePreview {
+                                chat,
+                                account,
+                                request_id,
+                                source_text,
+                                translated,
+                                quoting: self.reply_to.clone(),
+                            });
+                        }
+                        Err(error) => self.toast_error(error.to_string()),
+                    }
+                }
+            },
+            Event::TranslationsLoaded { chat, entries } => {
+                // A chat locked since the load was asked for takes nothing,
+                // and its queries are forgotten so unlocking and reopening
+                // asks again.
+                if self.chat(&chat).is_some_and(|row| row.locked) {
+                    self.account_mut()
+                        .ai_translation_queries
+                        .retain(|(key_chat, _)| key_chat != &chat);
+                    return;
+                }
+                // Only the target this chat would translate to now takes a
+                // cached copy, and only over no state at all: a request
+                // made meanwhile, or a failure already seen, stays.
+                let target = self.translate_target_for(&chat);
+                for (message, translation) in entries {
+                    if translation.target_lang != target {
+                        continue;
+                    }
+                    self.account_mut()
+                        .ai_translations
+                        .entry((chat.clone(), message))
+                        .or_insert(crate::ai::TranslationState::Ready(translation));
+                }
+            }
+            Event::ChatTranslatePrefsLoaded(prefs) => {
+                self.account_mut().chat_translate_prefs = prefs.into_iter().collect();
+            }
+            Event::ChatTranslatePrefsSaved {
+                chat,
+                prefs,
+                stored,
+            } => {
+                let restore_key = (self.account().id.clone(), chat.clone());
+                if stored {
+                    self.translate_prefs_restore.remove(&restore_key);
+                    self.account_mut().chat_translate_prefs.insert(chat, prefs);
+                } else if let Some(previous) = self.translate_prefs_restore.remove(&restore_key) {
+                    // The archive refused the write: the optimistic choice
+                    // rolls back to what stood before it.
+                    match previous {
+                        Some(previous) => {
+                            self.account_mut()
+                                .chat_translate_prefs
+                                .insert(chat, previous);
+                        }
+                        None => {
+                            self.account_mut().chat_translate_prefs.remove(&chat);
+                        }
+                    }
+                }
+            }
             Event::Blocklist { state, error } => {
                 self.blocklist = state;
                 if !self.events_hidden
@@ -5809,6 +5973,7 @@ impl App {
                     // Voice messages the cache may already know are read
                     // once, whatever page brought them.
                     self.load_ai_transcripts(&chat);
+                    self.load_ai_translations(&chat);
                 }
             }
             Event::ChatShared { request, result } => {
@@ -7071,6 +7236,9 @@ impl App {
                 let account = self.account().id.clone();
                 self.close_pip_for(&account);
                 self.poll_voting.clear();
+                self.ai_translations.clear();
+                self.showing_translated.clear();
+                self.ai_translation_queries.clear();
                 self.interactive_sending.clear();
                 self.poll_creating = false;
                 self.poll_draft = Default::default();
@@ -7119,6 +7287,8 @@ impl App {
                     // persona draft and accept state belonged to the account
                     // that just left.
                     self.cancel_ai();
+                    self.cancel_translate_text();
+                    self.translate_preview = None;
                     self.dismiss_ai_reply();
                     self.reset_ai_test();
                     self.reset_ai_models();
@@ -8447,6 +8617,7 @@ impl App {
         // A voice message transcribed earlier shows its text without asking a
         // provider again.
         self.load_ai_transcripts(&id);
+        self.load_ai_translations(&id);
         // Read again on every open: a pin that expired while the chat was
         // closed leaves the line under the header.
         self.backend.send(Command::LoadPins(id.clone()));
@@ -10622,6 +10793,22 @@ impl App {
                 message,
                 force,
             } => self.start_ai_transcribe(chat, message, force, false),
+            Action::TranslateMessage { chat, message } => {
+                self.start_translate_message(chat, message)
+            }
+            Action::ToggleTranslation { chat, message } => self.toggle_translation(&chat, &message),
+            Action::TranslateComposer { target_lang } => {
+                if self.editing.is_none() {
+                    let text = self.composer.clone();
+                    self.start_translate_text(text, target_lang);
+                }
+            }
+            Action::SetChatTranslateTarget { chat, target_lang } => {
+                self.set_chat_translate_target(chat, target_lang)
+            }
+            Action::UseTranslatePreview => self.use_translate_preview(ctx),
+            Action::SendTranslatePreview => self.send_translate_preview(),
+            Action::DismissTranslatePreview => self.dismiss_translate_preview(),
             Action::ToggleForwardRecipient(id) => {
                 if !matches!(self.dialog, Some(Dialog::Forward { .. }))
                     || self.forward_reviewing
@@ -14991,6 +15178,9 @@ impl App {
         self.settings.ai.direct_base_url = None;
         self.settings.ai.direct_model = None;
         self.mark_settings_dirty();
+        // Cached translations were asked about under the old provider's
+        // label: ask again under the new one.
+        self.account_mut().ai_translation_queries.clear();
         self.cancel_ai();
         self.dismiss_ai_reply();
         self.cancel_ai_persona();
@@ -15194,6 +15384,325 @@ impl App {
             chat: chat.to_owned(),
             message_ids: missing,
         });
+    }
+
+    /// The language a translation for `chat` goes to: the last target the
+    /// reader picked there, else the interface language's code.
+    pub fn translate_target_for(&self, chat: &str) -> String {
+        self.account()
+            .chat_translate_prefs
+            .get(chat)
+            .and_then(|prefs| prefs.target_lang.as_deref())
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.locale.code().to_owned())
+    }
+
+    /// Asks the worker for the translations it already cached for the
+    /// translatable messages of `chat`. Only the ones without a state are
+    /// asked about, and each one only once.
+    pub fn load_ai_translations(&mut self, chat: &str) {
+        if !self.settings.ai.enabled {
+            return;
+        }
+        let provider = self.settings.ai.direct_provider;
+        let model = crate::backend::requested_model_label(
+            provider,
+            self.settings.ai.direct_model.as_deref(),
+        );
+        // A ready copy whose source text changed since (the message was
+        // edited here or elsewhere), or that another provider/model made,
+        // is stale in this session too: drop it and its showing mark, and
+        // let the load below ask again. Pending and failed entries stand.
+        let mut stale: Vec<(ChatId, String)> = Vec::new();
+        if let Some(conversation) = self.conversations.get(chat) {
+            for message in &conversation.messages {
+                let key = (chat.to_owned(), message.id.clone());
+                let Some(crate::ai::TranslationState::Ready(cached)) =
+                    self.account().ai_translations.get(&key)
+                else {
+                    continue;
+                };
+                let current = message.content.translatable_text();
+                let hash_ok = current
+                    .is_some_and(|text| crate::archive::source_hash(text) == cached.source_hash);
+                if !hash_ok || cached.provider != provider.id() || cached.model != model {
+                    stale.push(key);
+                }
+            }
+        }
+        for key in stale {
+            self.account_mut().ai_translations.remove(&key);
+            self.account_mut().showing_translated.remove(&key);
+            self.account_mut().ai_translation_queries.remove(&key);
+        }
+        let mut missing = Vec::new();
+        if let Some(conversation) = self.conversations.get(chat) {
+            for message in &conversation.messages {
+                if message.content.translatable_text().is_none() {
+                    continue;
+                }
+                let key = (chat.to_owned(), message.id.clone());
+                if !self.account().ai_translations.contains_key(&key)
+                    && !self.account().ai_translation_queries.contains(&key)
+                {
+                    missing.push(message.id.clone());
+                }
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        for message in &missing {
+            self.account_mut()
+                .ai_translation_queries
+                .insert((chat.to_owned(), message.clone()));
+        }
+        self.backend.send(Command::LoadTranslations {
+            chat: chat.to_owned(),
+            message_ids: missing,
+            provider: provider.id().to_owned(),
+            model,
+        });
+    }
+
+    /// Asks for one message's translation into `chat`'s remembered target,
+    /// or the interface language. A translation already showing for that
+    /// target is shown again without asking anyone.
+    pub fn start_translate_message(&mut self, chat: ChatId, message: String) {
+        self.start_translate_message_to(chat, message, None);
+    }
+
+    /// As [`Self::start_translate_message`], with an explicit target when
+    /// the reader named one (`/traduzir <language>`).
+    pub fn start_translate_message_to(
+        &mut self,
+        chat: ChatId,
+        message: String,
+        target: Option<String>,
+    ) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        // A locked chat is refused with the assistant's own words, and
+        // nothing is asked of the provider.
+        if self.chat(&chat).is_some_and(|row| row.locked) {
+            self.toast_error(crate::ai::AiError::ChatLocked.to_string());
+            return;
+        }
+        let target = target
+            .filter(|target| !target.trim().is_empty())
+            .unwrap_or_else(|| self.translate_target_for(&chat));
+        let key = (chat.clone(), message.clone());
+        // Known locally and too long, or nothing translatable: failed here,
+        // with no command sent.
+        if let Some(loaded) = self
+            .conversations
+            .get(&chat)
+            .and_then(|conversation| conversation.message(&message))
+        {
+            let too_long = loaded
+                .content
+                .translatable_text()
+                .is_some_and(|text| text.chars().count() > crate::ai::MAX_TRANSLATE_CHARS);
+            if too_long || loaded.content.translatable_text().is_none() {
+                self.account_mut()
+                    .ai_translations
+                    .insert(key, crate::ai::TranslationState::Failed);
+                return;
+            }
+        }
+        match self.account().ai_translations.get(&key) {
+            Some(crate::ai::TranslationState::Pending { .. }) => return,
+            Some(crate::ai::TranslationState::Ready(cached)) if cached.target_lang == target => {
+                self.account_mut().showing_translated.insert(key);
+                return;
+            }
+            _ => {}
+        }
+        let Some(config) = self.ai_backend_config() else {
+            self.account_mut()
+                .ai_translations
+                .insert(key, crate::ai::TranslationState::Failed);
+            return;
+        };
+        let request_id = self.take_ai_request();
+        self.account_mut().ai_translations.insert(
+            key,
+            crate::ai::TranslationState::Pending {
+                request_id,
+                target_lang: target.clone(),
+            },
+        );
+        self.backend.send(Command::TranslateMessage {
+            request_id,
+            chat,
+            message,
+            target_lang: target,
+            config,
+        });
+    }
+
+    /// Flips one message between its translation and its original. Only a
+    /// ready translation can flip.
+    pub fn toggle_translation(&mut self, chat: &str, message: &str) {
+        let key = (chat.to_owned(), message.to_owned());
+        if !matches!(
+            self.account().ai_translations.get(&key),
+            Some(crate::ai::TranslationState::Ready(_))
+        ) {
+            return;
+        }
+        let showing = &mut self.account_mut().showing_translated;
+        if !showing.remove(&key) {
+            showing.insert(key);
+        }
+    }
+
+    /// Asks for a translation of the composer's own text into `target`,
+    /// previewed above the composer. The draft is never replaced here.
+    pub fn start_translate_text(&mut self, source_text: String, target: String) {
+        if self.app_lock.is_locked() || self.translate_text_request.is_some() {
+            return;
+        }
+        let Some(chat) = self.open_chat.clone() else {
+            return;
+        };
+        if self.chat(&chat).is_some_and(|row| row.locked) {
+            self.toast_error(crate::ai::AiError::ChatLocked.to_string());
+            return;
+        }
+        if source_text.trim().is_empty() {
+            return;
+        }
+        if source_text.chars().count() > crate::ai::MAX_TRANSLATE_CHARS {
+            self.toast_error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Too long to translate (maximum 4000 characters).",
+                )
+                .into_owned(),
+            );
+            return;
+        }
+        let Some(config) = self.ai_backend_config() else {
+            self.toast_error(self.ai_missing_config_message());
+            return;
+        };
+        let request_id = self.take_ai_request();
+        let account = self.account().id.clone();
+        self.translate_text_request = Some((request_id, chat.clone(), account));
+        self.translate_text_source = Some(source_text.clone());
+        self.backend.send(Command::TranslateText {
+            request_id,
+            chat,
+            text: source_text,
+            target_lang: target,
+            config,
+        });
+    }
+
+    /// Stops waiting for a composer translation and aborts it there.
+    pub fn cancel_translate_text(&mut self) {
+        if let Some((request_id, _, _)) = self.translate_text_request.take() {
+            self.backend.send(Command::AiCancel { request_id });
+        }
+        self.translate_text_source = None;
+    }
+
+    /// Remembers `chat`'s translation target at once, and asks the worker
+    /// to store it. A refused save rolls the map back (see the
+    /// `ChatTranslatePrefsSaved` event).
+    pub fn set_chat_translate_target(&mut self, chat: ChatId, target_lang: Option<String>) {
+        let account = self.account().id.clone();
+        let previous = self.account().chat_translate_prefs.get(&chat).cloned();
+        self.translate_prefs_restore
+            .insert((account, chat.clone()), previous.clone());
+        let prefs = crate::model::ChatTranslatePrefs {
+            chat: chat.clone(),
+            target_lang: target_lang.clone(),
+            auto_translate: previous
+                .as_ref()
+                .is_some_and(|previous| previous.auto_translate),
+            updated_at: crate::util::now(),
+        };
+        self.account_mut()
+            .chat_translate_prefs
+            .insert(chat.clone(), prefs);
+        // Translations made for the old target no longer answer for the
+        // new one: drop them (and their showing marks), and let the next
+        // load ask the worker's cache again under the new target.
+        let effective = self.translate_target_for(&chat);
+        let outdated: Vec<(ChatId, String)> = self
+            .account()
+            .ai_translations
+            .iter()
+            .filter(|((key_chat, _), state)| {
+                key_chat == &chat
+                    && matches!(state, crate::ai::TranslationState::Ready(cached) if cached.target_lang != effective)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in outdated {
+            self.account_mut().ai_translations.remove(&key);
+            self.account_mut().showing_translated.remove(&key);
+        }
+        self.account_mut()
+            .ai_translation_queries
+            .retain(|(key_chat, _)| key_chat != &chat);
+        self.backend
+            .send(Command::SetChatTranslateTarget { chat, target_lang });
+    }
+
+    /// Puts the previewed translation in the composer, one undo away from
+    /// the source text. A composer that no longer holds that text keeps
+    /// what the reader typed instead, and the preview goes.
+    pub fn use_translate_preview(&mut self, ctx: &egui::Context) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        let Some(preview) = self.translate_preview.take() else {
+            return;
+        };
+        if self.composer != preview.source_text
+            || self.open_chat.as_ref() != Some(&preview.chat)
+            || preview.account != self.account().id
+        {
+            return;
+        }
+        let text = preview.translated.text.clone();
+        self.replace_composer_with_undo(ctx, &text);
+        self.composer_mentions.clear();
+    }
+
+    /// Sends the previewed translation through the ordinary send path.
+    /// Staged attachments and an edit in progress keep it in the preview.
+    pub fn send_translate_preview(&mut self) {
+        if self.app_lock.is_locked() {
+            return;
+        }
+        let Some(preview) = self.translate_preview.clone() else {
+            return;
+        };
+        if self.editing.is_some() || !self.pending.is_empty() {
+            return;
+        }
+        if self.open_chat.as_ref() != Some(&preview.chat) || preview.account != self.account().id {
+            self.translate_preview = None;
+            return;
+        }
+        self.translate_preview = None;
+        self.actions.push(Action::SendText {
+            chat: preview.chat,
+            text: preview.translated.text,
+            quoting: preview.quoting,
+        });
+    }
+
+    /// Drops the previewed translation. The draft is untouched.
+    pub fn dismiss_translate_preview(&mut self) {
+        self.translate_preview = None;
     }
 
     /// Asks for one voice message's transcript. The file is downloaded
@@ -16805,7 +17314,26 @@ impl App {
                 let text = invocation.argument.clone();
                 self.start_slash_ai(chat, invocation, text);
             }
-            "traduzir" | "tom" | "corrigir" => {
+            "traduzir" => {
+                // The received translation, in the bubble itself, when the
+                // chat holds a message to translate; otherwise the
+                // composer's own text, previewed before it replaces
+                // anything.
+                let target = crate::ai::normalize_target_lang(invocation.argument.trim())
+                    .unwrap_or_else(|| self.translate_target_for(&chat));
+                if let Some((message, _)) = self.slash_source_message(&chat) {
+                    self.start_translate_message_to(chat, message, Some(target));
+                } else if !self.composer.trim().is_empty() {
+                    let text = self.composer.clone();
+                    self.start_translate_text(text, target);
+                } else {
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Não há texto nesta conversa para usar no comando.",
+                    ));
+                }
+            }
+            "tom" | "corrigir" => {
                 let Some(source) = self.slash_source_text(&chat) else {
                     self.toast(crate::i18n::gettext(
                         self.locale,
@@ -16882,6 +17410,33 @@ impl App {
             .filter(|message| !message.from_me)
             .find_map(text_of)
             .or_else(|| conversation.messages.iter().rev().find_map(text_of))
+    }
+
+    /// The message `/traduzir` translates with its text: the replied
+    /// message when one is quoted, else the newest incoming translatable
+    /// message, else the newest one. Captioned media counts by its caption.
+    fn slash_source_message(&self, chat: &str) -> Option<(String, String)> {
+        let conversation = self.conversations.get(chat)?;
+        let found = |message: &Message| {
+            message
+                .content
+                .translatable_text()
+                .map(|text| (message.id.clone(), text.to_owned()))
+        };
+        if let Some(target) = &self.reply_to
+            && target.source_chat(chat) == chat
+            && let Some(message) = conversation.message(&target.id)
+            && let Some(found) = found(message)
+        {
+            return Some(found);
+        }
+        conversation
+            .messages
+            .iter()
+            .rev()
+            .filter(|message| !message.from_me)
+            .find_map(found)
+            .or_else(|| conversation.messages.iter().rev().find_map(found))
     }
 
     fn run_slash_audio(&mut self, chat: &str) {
@@ -18751,17 +19306,27 @@ mod tests {
             Action::RunSlashCommand("/traduzir espanhol".into()),
             &egui::Context::default(),
         );
+        // The newest incoming message is translated in its bubble, into
+        // the language the argument names, never through the slash rewrite.
         match commands.try_recv().unwrap() {
-            Command::AiSlashRun {
-                invocation, text, ..
+            Command::TranslateMessage {
+                chat: sent,
+                message,
+                target_lang,
+                ..
             } => {
-                assert_eq!(invocation.command.name, "traduzir");
-                assert_eq!(invocation.argument, "espanhol");
-                assert_eq!(text, "Bom dia");
+                assert_eq!(sent, chat);
+                assert_eq!(message, "incoming");
+                assert_eq!(target_lang, "es");
             }
             other => panic!("unexpected command: {other:?}"),
         }
-        assert!(app.ai_pending.is_some());
+        assert!(matches!(
+            app.account()
+                .ai_translations
+                .get(&(chat.clone(), "incoming".into())),
+            Some(crate::ai::TranslationState::Pending { .. })
+        ));
     }
 
     #[test]
@@ -18869,24 +19434,25 @@ mod tests {
         newer.content = Content::text("Tudo bem?");
         app.conversations.entry(chat.clone()).or_default().messages = vec![older, newer];
 
-        // No language argument: the newest incoming text is what gets
-        // rewritten, and the field stays empty.
+        // No language argument: the newest incoming message is translated
+        // into the interface language, and the field stays empty.
         app.apply(
             Action::RunSlashCommand("/traduzir".into()),
             &egui::Context::default(),
         );
         match commands.try_recv().unwrap() {
-            Command::AiSlashRun {
-                invocation, text, ..
+            Command::TranslateMessage {
+                message,
+                target_lang,
+                ..
             } => {
-                assert_eq!(invocation.command.name, "traduzir");
-                assert_eq!(invocation.argument, "");
-                assert_eq!(text, "Tudo bem?");
+                assert_eq!(message, "newer");
+                assert_eq!(target_lang, app.locale.code());
             }
             other => panic!("unexpected command: {other:?}"),
         }
 
-        // When only our own text exists, that is the text it reads.
+        // When only our own text exists, that is the message it reads.
         let mut ours = message(&chat, "ours", 12);
         ours.from_me = true;
         ours.content = Content::text("Falo depois");
@@ -18896,7 +19462,7 @@ mod tests {
             &egui::Context::default(),
         );
         match commands.try_recv().unwrap() {
-            Command::AiSlashRun { text, .. } => assert_eq!(text, "Falo depois"),
+            Command::TranslateMessage { message, .. } => assert_eq!(message, "ours"),
             other => panic!("unexpected command: {other:?}"),
         }
 
@@ -18923,6 +19489,588 @@ mod tests {
                 .map(|toast| toast.message.as_str())
                 .collect::<Vec<_>>()
         );
+    }
+
+    fn translation(text: &str) -> crate::ai::Translation {
+        crate::ai::Translation {
+            text: text.into(),
+            source_lang: "es".into(),
+            target_lang: "en".into(),
+            provider: "ollama".into(),
+            model: "qwen3".into(),
+            latency_ms: 3,
+            source_hash: crate::archive::source_hash("Buenos días"),
+        }
+    }
+
+    fn preview(chat: &str, source: &str, text: &str) -> TranslatePreview {
+        TranslatePreview {
+            chat: chat.into(),
+            account: AccountId::parse("1").unwrap(),
+            request_id: 9,
+            source_text: source.into(),
+            translated: translation(text),
+            quoting: None,
+        }
+    }
+
+    /// A locked chat refuses a translation with the assistant's own words
+    /// and sends nothing to the worker.
+    #[test]
+    fn a_locked_chat_refuses_a_translation_without_a_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let mut row = Chat::new(chat.clone(), "Ada".into());
+        row.locked = true;
+        app.chats.push(row);
+        app.open_chat = Some(chat.clone());
+        app.conversations.entry(chat.clone()).or_default().messages =
+            vec![message(&chat, "incoming", 10)];
+
+        app.apply(
+            Action::TranslateMessage {
+                chat: chat.clone(),
+                message: "incoming".into(),
+            },
+            &egui::Context::default(),
+        );
+        assert!(commands.try_recv().is_err(), "nothing reaches the worker");
+        assert!(app.account().ai_translations.is_empty());
+        let locked = crate::ai::AiError::ChatLocked.to_string();
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error && toast.message == locked),
+            "{locked:?} is toasted: {:?}",
+            app.toasts
+                .iter()
+                .map(|toast| toast.message.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// A live answer lands ready and showing; the toggle flips it back and
+    /// forth, and a stale answer changes nothing.
+    #[test]
+    fn a_translation_answer_shows_and_toggles() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        let mut incoming = message(&chat, "incoming", 10);
+        incoming.content = Content::text("Buenos días");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![incoming];
+
+        app.apply(
+            Action::TranslateMessage {
+                chat: chat.clone(),
+                message: "incoming".into(),
+            },
+            &egui::Context::default(),
+        );
+        let request_id = match commands.try_recv().unwrap() {
+            Command::TranslateMessage { request_id, .. } => request_id,
+            other => panic!("unexpected command: {other:?}"),
+        };
+        let key = (chat.clone(), "incoming".to_owned());
+        assert!(matches!(
+            app.account().ai_translations.get(&key),
+            Some(crate::ai::TranslationState::Pending { .. })
+        ));
+
+        // A superseded request's answer is dropped.
+        app.apply_backend_event(
+            Event::TranslationDone {
+                request_id: request_id + 1,
+                chat: chat.clone(),
+                message: Some("incoming".into()),
+                result: Ok(translation("Good morning")),
+            },
+            true,
+        );
+        assert!(matches!(
+            app.account().ai_translations.get(&key),
+            Some(crate::ai::TranslationState::Pending { .. })
+        ));
+
+        app.apply_backend_event(
+            Event::TranslationDone {
+                request_id,
+                chat: chat.clone(),
+                message: Some("incoming".into()),
+                result: Ok(translation("Good morning")),
+            },
+            true,
+        );
+        assert!(matches!(
+            app.account().ai_translations.get(&key),
+            Some(crate::ai::TranslationState::Ready(found)) if found.text == "Good morning"
+        ));
+        assert!(app.account().showing_translated.contains(&key));
+
+        app.toggle_translation(&chat, "incoming");
+        assert!(!app.account().showing_translated.contains(&key));
+        app.toggle_translation(&chat, "incoming");
+        assert!(app.account().showing_translated.contains(&key));
+    }
+
+    /// Under the app lock a late answer is dropped and its pending line
+    /// cleared with it.
+    #[test]
+    fn the_app_lock_drops_a_translation_answer_and_clears_pending() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "incoming".to_owned());
+        app.account_mut().ai_translations.insert(
+            key.clone(),
+            crate::ai::TranslationState::Pending {
+                request_id: 4,
+                target_lang: "en".into(),
+            },
+        );
+        app.app_lock.lock();
+        app.apply_backend_event(
+            Event::TranslationDone {
+                request_id: 4,
+                chat: chat.clone(),
+                message: Some("incoming".into()),
+                result: Ok(translation("Good morning")),
+            },
+            true,
+        );
+        assert!(!app.account().ai_translations.contains_key(&key));
+    }
+
+    /// An account off screen gains its ready translation without flipping
+    /// what it shows.
+    #[test]
+    fn a_hidden_account_keeps_its_translation_without_showing_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = two_accounts(directory.path());
+        let chat = "ada@s.whatsapp.net".to_owned();
+        let key = (chat.clone(), "incoming".to_owned());
+        app.active = 1;
+        app.account_mut().ai_translations.insert(
+            key.clone(),
+            crate::ai::TranslationState::Pending {
+                request_id: 5,
+                target_lang: "en".into(),
+            },
+        );
+        app.events_hidden = true;
+        app.apply_backend_event(
+            Event::TranslationDone {
+                request_id: 5,
+                chat: chat.clone(),
+                message: Some("incoming".into()),
+                result: Ok(translation("Good morning")),
+            },
+            false,
+        );
+        app.events_hidden = false;
+        app.active = 0;
+        assert!(matches!(
+            app.accounts[1].ai_translations.get(&key),
+            Some(crate::ai::TranslationState::Ready(_))
+        ));
+        assert!(
+            !app.accounts[1].showing_translated.contains(&key),
+            "a hidden event never flips showing"
+        );
+        assert!(app.accounts[0].ai_translations.is_empty());
+    }
+
+    /// Using the preview puts the translation in the composer with the
+    /// original one undo away; keeping the original leaves the draft
+    /// byte-identical; typing over the source dismisses instead.
+    #[test]
+    fn using_a_translation_preview_keeps_the_original_one_undo_away() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let ctx = egui::Context::default();
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.open_chat = Some(chat.clone());
+        app.composer = "Buenos días, ¿cómo estás?".into();
+        app.translate_preview = Some(preview(
+            &chat,
+            "Buenos días, ¿cómo estás?",
+            "Good morning, how are you?",
+        ));
+
+        app.apply(Action::UseTranslatePreview, &ctx);
+        assert_eq!(app.composer, "Good morning, how are you?");
+        assert!(app.translate_preview.is_none());
+        let state = egui::TextEdit::load_state(&ctx, egui::Id::unique("composer-text")).unwrap();
+        let range = state.cursor.char_range().unwrap();
+        let mut undo = state.undoer();
+        let before = undo.undo(&(range, app.composer.clone())).unwrap().clone();
+        assert_eq!(
+            before.1, "Buenos días, ¿cómo estás?",
+            "undo restores the source"
+        );
+
+        // Keep original: the draft is untouched, byte for byte.
+        app.composer = "Buenos días, ¿cómo estás?".into();
+        app.translate_preview = Some(preview(
+            &chat,
+            "Buenos días, ¿cómo estás?",
+            "Good morning, how are you?",
+        ));
+        app.apply(Action::DismissTranslatePreview, &ctx);
+        assert_eq!(app.composer, "Buenos días, ¿cómo estás?");
+        assert!(app.translate_preview.is_none());
+
+        // Typed over since the preview: using it dismisses instead of
+        // overwriting what the reader wrote.
+        app.composer = "Buenos días, ¿cómo estás? ¡Gracias!".into();
+        app.translate_preview = Some(preview(
+            &chat,
+            "Buenos días, ¿cómo estás?",
+            "Good morning, how are you?",
+        ));
+        app.apply(Action::UseTranslatePreview, &ctx);
+        assert_eq!(app.composer, "Buenos días, ¿cómo estás? ¡Gracias!");
+        assert!(app.translate_preview.is_none());
+    }
+
+    /// Sending the preview goes through the ordinary send path: the
+    /// translated text is commanded and the draft is cleared.
+    #[test]
+    fn sending_a_translation_preview_clears_the_draft() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.composer = "Buenos días".into();
+        app.account_mut()
+            .drafts
+            .insert(chat.clone(), "Buenos días".into());
+        app.translate_preview = Some(preview(&chat, "Buenos días", "Good morning"));
+
+        app.apply(Action::SendTranslatePreview, &ctx);
+        let action = app
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                Action::SendText { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .expect("the ordinary send action is queued");
+        assert_eq!(action, "Good morning");
+        app.actions.clear();
+        app.apply(
+            Action::SendText {
+                chat: chat.clone(),
+                text: "Good morning".into(),
+                quoting: None,
+            },
+            &ctx,
+        );
+        // The send clears the stored draft first; the text goes out after.
+        let mut sent = None;
+        let mut cleared = false;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::SaveDraft { text, .. } if text.is_empty() => cleared = true,
+                Command::SendText { text, .. } => {
+                    sent = Some(text);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(sent.as_deref(), Some("Good morning"));
+        assert!(cleared, "the draft was cleared for the worker to store");
+        assert!(app.translate_preview.is_none());
+    }
+
+    /// `/traduzir` with no message to translate previews the draft text.
+    #[test]
+    fn slash_translate_without_a_message_previews_the_draft() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        app.composer = "Buenos días".into();
+
+        app.apply(
+            Action::RunSlashCommand("/traduzir inglês".into()),
+            &egui::Context::default(),
+        );
+        match commands.try_recv().unwrap() {
+            Command::TranslateText {
+                text, target_lang, ..
+            } => {
+                assert_eq!(text, "Buenos días");
+                assert_eq!(target_lang, "en");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(app.translate_text_request.is_some());
+
+        // Its answer previews over the draft, quoting what the composer
+        // quoted when it arrived.
+        let (request_id, _, _) = app.translate_text_request.clone().unwrap();
+        app.apply_backend_event(
+            Event::TranslationDone {
+                request_id,
+                chat: chat.clone(),
+                message: None,
+                result: Ok(crate::ai::Translation {
+                    text: "Good morning".into(),
+                    source_lang: "es".into(),
+                    target_lang: "en".into(),
+                    provider: "ollama".into(),
+                    model: "qwen3".into(),
+                    latency_ms: 1,
+                    source_hash: crate::archive::source_hash("Buenos días"),
+                }),
+            },
+            true,
+        );
+        let preview = app.translate_preview.as_ref().expect("previewed");
+        assert_eq!(preview.source_text, "Buenos días");
+        assert_eq!(preview.translated.text, "Good morning");
+    }
+
+    /// A refused prefs save rolls the optimistic target back.
+    #[test]
+    fn a_refused_translation_target_save_rolls_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.account_mut().chat_translate_prefs.insert(
+            chat.clone(),
+            crate::model::ChatTranslatePrefs {
+                chat: chat.clone(),
+                target_lang: Some("es".into()),
+                auto_translate: false,
+                updated_at: 10,
+            },
+        );
+
+        app.apply(
+            Action::SetChatTranslateTarget {
+                chat: chat.clone(),
+                target_lang: Some("de".into()),
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.account().chat_translate_prefs[&chat]
+                .target_lang
+                .as_deref(),
+            Some("de"),
+            "optimistic"
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SetChatTranslateTarget { .. })
+        ));
+
+        app.apply_backend_event(
+            Event::ChatTranslatePrefsSaved {
+                chat: chat.clone(),
+                prefs: crate::model::ChatTranslatePrefs {
+                    chat: chat.clone(),
+                    target_lang: Some("de".into()),
+                    auto_translate: false,
+                    updated_at: 20,
+                },
+                stored: false,
+            },
+            true,
+        );
+        assert_eq!(
+            app.account().chat_translate_prefs[&chat]
+                .target_lang
+                .as_deref(),
+            Some("es"),
+            "rolled back"
+        );
+        assert_eq!(app.account().chat_translate_prefs[&chat].updated_at, 10);
+    }
+
+    /// An edit in session makes the showing translation stale: the next
+    /// load drops it, shows the (new) original, and asks the worker again.
+    #[test]
+    fn an_edit_drops_the_showing_translation_in_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        app.settings.ai.direct_model = Some("qwen3".into());
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        let mut incoming = message(&chat, "incoming", 10);
+        incoming.content = Content::text("Buenos días");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![incoming];
+        let key = (chat.clone(), "incoming".to_owned());
+        app.account_mut().ai_translations.insert(
+            key.clone(),
+            crate::ai::TranslationState::Ready(translation("Good morning")),
+        );
+        app.account_mut().showing_translated.insert(key.clone());
+        app.account_mut().ai_translation_queries.insert(key.clone());
+
+        // The sender edits the message: the in-memory content is replaced,
+        // as an edit event leaves it.
+        let edited = app
+            .conversations
+            .get_mut(&chat)
+            .and_then(|conversation| conversation.message_mut("incoming"))
+            .expect("loaded");
+        edited.content = Content::text("Buenas tardes");
+
+        app.load_ai_translations(&chat);
+        assert!(
+            !app.account().ai_translations.contains_key(&key),
+            "the stale ready copy is gone"
+        );
+        assert!(!app.account().showing_translated.contains(&key));
+        let shown = crate::ui::conversation::shown_translation(
+            app.conversations[&chat].message("incoming").unwrap(),
+            &app.account().ai_translations,
+            &app.account().showing_translated,
+        );
+        assert_eq!(shown.as_deref(), Some("Buenas tardes"), "original shows");
+        // The worker is asked again (its hash check misses, so a fresh
+        // translation is made rather than the stale copy revived).
+        let mut asked = false;
+        while let Ok(command) = commands.try_recv() {
+            if let Command::LoadTranslations { message_ids, .. } = command
+                && message_ids.iter().any(|id| id == "incoming")
+            {
+                asked = true;
+            }
+        }
+        assert!(asked, "LoadTranslations re-asked for the edited message");
+    }
+
+    /// Switching a chat's target drops the old target's ready copies (and
+    /// their showing marks) and lets the next load ask again.
+    #[test]
+    fn a_target_switch_drops_the_old_target_translation() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        app.settings.ai.direct_model = Some("qwen3".into());
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        let mut incoming = message(&chat, "incoming", 10);
+        incoming.content = Content::text("Buenos días");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![incoming];
+        let key = (chat.clone(), "incoming".to_owned());
+        app.account_mut().ai_translations.insert(
+            key.clone(),
+            crate::ai::TranslationState::Ready(translation("Good morning")),
+        );
+        app.account_mut().showing_translated.insert(key.clone());
+        app.account_mut().ai_translation_queries.insert(key.clone());
+
+        app.apply(
+            Action::SetChatTranslateTarget {
+                chat: chat.clone(),
+                target_lang: Some("de".into()),
+            },
+            &egui::Context::default(),
+        );
+        assert!(!app.account().ai_translations.contains_key(&key));
+        assert!(!app.account().showing_translated.contains(&key));
+        assert!(!app.account().ai_translation_queries.contains(&key));
+        assert_eq!(
+            app.account().chat_translate_prefs[&chat]
+                .target_lang
+                .as_deref(),
+            Some("de")
+        );
+        let _ = commands.try_recv();
+
+        // The automatic reload path asks the worker again, whose cache (or
+        // a fresh provider call on its miss) answers under the new target.
+        app.load_ai_translations(&chat);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::LoadTranslations { .. })
+        ));
+    }
+
+    /// A provider change forgets the load queries, and a model whose label
+    /// no longer matches evicts the ready copies it can no longer vouch
+    /// for, so the next load asks under the new label.
+    #[test]
+    fn a_provider_or_model_change_reasks_translations() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        direct_ai_ready(&mut app);
+        app.settings.ai.direct_model = Some("qwen3".into());
+        let chat = "ada@s.whatsapp.net".to_owned();
+        app.chats.push(Chat::new(chat.clone(), "Ada".into()));
+        app.open_chat = Some(chat.clone());
+        let mut incoming = message(&chat, "incoming", 10);
+        incoming.content = Content::text("Buenos días");
+        app.conversations.entry(chat.clone()).or_default().messages = vec![incoming];
+        let key = (chat.clone(), "incoming".to_owned());
+        app.account_mut().ai_translation_queries.insert(key.clone());
+
+        app.set_ai_direct_provider(crate::settings::DirectProviderKind::OpenAi);
+        assert!(
+            app.account().ai_translation_queries.is_empty(),
+            "the provider switch forgets the queries"
+        );
+
+        // Back on Ollama with a ready copy from the old model: loading
+        // evicts it and asks again under the new label.
+        app.settings.ai.direct_provider = crate::settings::DirectProviderKind::Ollama;
+        app.settings.ai.direct_model = Some("llama3".into());
+        app.account_mut().ai_translations.insert(
+            key.clone(),
+            crate::ai::TranslationState::Ready(translation("Good morning")),
+        );
+        app.account_mut().ai_translation_queries.insert(key.clone());
+        app.load_ai_translations(&chat);
+        assert!(
+            !app.account().ai_translations.contains_key(&key),
+            "the old model's copy is evicted"
+        );
+        let mut asked = false;
+        while let Ok(command) = commands.try_recv() {
+            if let Command::LoadTranslations {
+                provider, model, ..
+            } = command
+            {
+                asked = true;
+                assert_eq!(provider, "ollama");
+                assert_eq!(model, "llama3");
+            }
+        }
+        assert!(asked, "LoadTranslations re-sent under the new model");
     }
 
     #[test]

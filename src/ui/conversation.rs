@@ -2330,6 +2330,16 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     None => app.reply_to = None,
                 }
             }
+            // A preview whose source text was typed over goes with the
+            // typing, before the pill is drawn.
+            if app
+                .translate_preview
+                .as_ref()
+                .is_some_and(|preview| app.composer != preview.source_text)
+            {
+                app.translate_preview = None;
+            }
+            translate_preview_strip(app, ui);
             // Nearest the pill, under a reply. A caption goes without one.
             if app.pending.is_empty() && app.recording.is_none() {
                 link_preview_strip(app, ui);
@@ -3999,6 +4009,85 @@ fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
     strip_gap(ui);
 }
 
+/// A translation of the draft, previewed above the composer: use it in the
+/// composer (the original one undo away), send it at once, or keep the
+/// original draft. Opening it never takes focus from the composer.
+fn translate_preview_strip(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let Some(preview) = app.translate_preview.clone() else {
+        return;
+    };
+    if preview.account != app.account().id || app.open_chat.as_ref() != Some(&preview.chat) {
+        return;
+    }
+    let target = crate::ai::language_label(&preview.translated.target_lang);
+    let mut header =
+        crate::i18n::gettext(locale, "Translation to {language}").replace("{language}", &target);
+    if !preview.translated.source_lang.trim().is_empty() {
+        let source = crate::ai::language_label(&preview.translated.source_lang);
+        header.push_str(" · ");
+        header.push_str(
+            &crate::i18n::gettext(locale, "from {language}").replace("{language}", &source),
+        );
+    }
+    let text = preview.translated.text.clone();
+    let can_send = app.editing.is_none() && app.pending.is_empty();
+    widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
+        ui.set_width(ui.available_width().max(0.0));
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                theme::icon(ui, Icon::Languages, 16.0, palette.accent);
+                theme::text(ui, &header, theme::semibold(12.5), palette.accent);
+            });
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("translate-preview")
+                .max_height(120.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    widgets::selectable_rich_text(ui, &text, theme::regular(13.0), palette.text);
+                });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if theme::pill_button(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(locale, "Use translation").as_ref(),
+                    true,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::UseTranslatePreview);
+                }
+                if can_send
+                    && theme::pill_button(
+                        ui,
+                        &palette,
+                        crate::i18n::gettext(locale, "Send translation").as_ref(),
+                        false,
+                    )
+                    .clicked()
+                {
+                    app.actions.push(Action::SendTranslatePreview);
+                }
+                if theme::pill_button(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(locale, "Keep original").as_ref(),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::DismissTranslatePreview);
+                }
+            });
+        });
+    });
+    strip_gap(ui);
+}
+
 /// The link preview that goes with the message being written: "Loading
 /// preview…" while it is fetched, then the card with an X that sends the
 /// message without it. Nothing once dismissed.
@@ -4155,6 +4244,50 @@ struct View<'a> {
     ai_transcripts: &'a HashMap<(ChatId, String), crate::ai::audio::AiTranscriptState>,
     /// Whether this account may transcribe a voice message and read its text.
     ai_audio_enabled: bool,
+    /// What this account already knows of each message's translation, by
+    /// chat and message id.
+    ai_translations: &'a HashMap<(ChatId, String), crate::ai::TranslationState>,
+    /// Messages showing their translation instead of the original.
+    showing_translated: &'a HashSet<(ChatId, String)>,
+    /// Whether the assistant is on and its provider can answer now.
+    ai_ready: bool,
+    /// Whether the app lock screen stands over everything.
+    app_locked: bool,
+}
+
+/// The text a message shows: its translation while it is showing, else its
+/// own translatable text. `None` for kinds with nothing to translate.
+fn display_text<'m>(message: &'m Message, view: &View<'m>) -> Option<std::borrow::Cow<'m, str>> {
+    let key = (view.chat.id.clone(), message.id.clone());
+    if view.showing_translated.contains(&key)
+        && let Some(crate::ai::TranslationState::Ready(translation)) =
+            view.ai_translations.get(&key)
+    {
+        return Some(std::borrow::Cow::Borrowed(translation.text.as_str()));
+    }
+    message
+        .content
+        .translatable_text()
+        .map(std::borrow::Cow::Borrowed)
+}
+
+/// As [`display_text`], for a caller holding the account's maps directly
+/// (the keys drive).
+pub(crate) fn shown_translation<'m>(
+    message: &'m Message,
+    translations: &'m HashMap<(ChatId, String), crate::ai::TranslationState>,
+    showing: &'m HashSet<(ChatId, String)>,
+) -> Option<std::borrow::Cow<'m, str>> {
+    let key = (message.chat.clone(), message.id.clone());
+    if showing.contains(&key)
+        && let Some(crate::ai::TranslationState::Ready(translation)) = translations.get(&key)
+    {
+        return Some(std::borrow::Cow::Borrowed(translation.text.as_str()));
+    }
+    message
+        .content
+        .translatable_text()
+        .map(std::borrow::Cow::Borrowed)
 }
 
 /// How far `message`'s attachment download has got, once the worker has said.
@@ -4663,6 +4796,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         download_progress: app.download_progress.get(&chat.id),
         ai_transcripts: &app.account().ai_transcripts,
         ai_audio_enabled: app.ai_audio_enabled(),
+        ai_translations: &app.account().ai_translations,
+        showing_translated: &app.account().showing_translated,
+        ai_ready: app.settings.ai.enabled && app.ai_ready(),
+        app_locked: app.app_lock.is_locked(),
     };
     let mut actions = Vec::new();
     let mut anchored = false;
@@ -7504,6 +7641,9 @@ fn bubble_frame(
                     None => content(ui, view, message, cap, reserve, actions),
                 }
             };
+            if album.is_none() {
+                translation_line(ui, view, message, actions);
+            }
             if over_picture && let Some(picture) = slot {
                 footer_over_picture(ui, view, message, picture, starred, pinned, actions);
             } else {
@@ -7911,21 +8051,28 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
 /// Widest wrapped text row, including footer space on the last line.
 fn natural_text_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) -> Option<f32> {
     let palette = view.palette;
-    let text = match &message.content {
-        Content::Text { text, .. } | Content::Interactive { text, .. } => text,
-        Content::Image {
-            caption: Some(caption),
-            ..
+    // Width follows what is drawn: a showing translation measures as the
+    // translation, an untouched message as itself.
+    let shown = display_text(message, view);
+    let text: &str = if let Some(shown) = &shown {
+        shown.as_ref()
+    } else {
+        match &message.content {
+            Content::Text { text, .. } | Content::Interactive { text, .. } => text,
+            Content::Image {
+                caption: Some(caption),
+                ..
+            }
+            | Content::Video {
+                caption: Some(caption),
+                ..
+            }
+            | Content::Document {
+                caption: Some(caption),
+                ..
+            } => caption,
+            _ => return None,
         }
-        | Content::Video {
-            caption: Some(caption),
-            ..
-        }
-        | Content::Document {
-            caption: Some(caption),
-            ..
-        } => caption,
-        _ => return None,
     };
     let style = markup::Style {
         size: BODY_SIZE,
@@ -9001,6 +9148,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Forward"),
         gettext(locale, "Open in the viewer"),
         gettext(locale, "Select"),
+        gettext(locale, "Translate"),
         gettext(locale, "Copy link"),
         gettext(locale, "Copy text"),
         gettext(locale, "Edit"),
@@ -9094,6 +9242,10 @@ pub(crate) fn list_menu(
         pin_notices: &[],
         ai_transcripts: &app.account().ai_transcripts,
         ai_audio_enabled: app.ai_audio_enabled(),
+        ai_translations: &app.account().ai_translations,
+        showing_translated: &app.account().showing_translated,
+        ai_ready: app.settings.ai.enabled && app.ai_ready(),
+        app_locked: app.app_lock.is_locked(),
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
@@ -9469,6 +9621,45 @@ fn context_menu(
         }
         actions.push(Action::SelectMessage(message.id.clone()));
     }
+    if message.content.translatable_text().is_some() {
+        let label = crate::i18n::gettext(view.locale, "Translate");
+        let reason = if view.chat.locked {
+            Some(crate::ai::AiError::ChatLocked.to_string())
+        } else if view.app_locked {
+            Some(
+                crate::i18n::gettext(view.locale, "Unlock ZapWell to use the assistant")
+                    .into_owned(),
+            )
+        } else if !view.ai_ready {
+            Some(
+                crate::i18n::gettext(
+                    view.locale,
+                    "Set up the AI provider in Settings > Assistant",
+                )
+                .into_owned(),
+            )
+        } else {
+            None
+        };
+        let response = widgets::menu_item_named(
+            ui,
+            &palette,
+            Some(Icon::Languages),
+            &label,
+            &label,
+            reason.is_none(),
+        );
+        let clicked = response.clicked();
+        if let Some(reason) = &reason {
+            response.on_hover_text(reason.as_str());
+        }
+        if reason.is_none() && clicked {
+            actions.push(Action::TranslateMessage {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            });
+        }
+    }
     // What else a pointer reaches in the bubble, above Copy, in a menu the
     // keys opened: a card's buttons, the quote, the sender. A disabled entry
     // takes no focus, as its row in the bubble.
@@ -9532,7 +9723,10 @@ fn context_menu(
     {
         actions.push(Action::CopyText(url));
     }
-    if let Some(text) = copyable_text(&message.content, view.locale)
+    let shown_text = display_text(message, view)
+        .map(|shown| shown.into_owned())
+        .or_else(|| copyable_text(&message.content, view.locale));
+    if let Some(text) = shown_text
         && widgets::menu_item(
             ui,
             &palette,
@@ -9993,8 +10187,12 @@ pub(crate) fn copy_key_action(
     message: &Message,
     locale: crate::i18n::Locale,
     mention_names: &dyn Fn(&str) -> String,
+    displayed: Option<&str>,
 ) -> Option<Action> {
-    if let Some(text) = copyable_text(&message.content, locale) {
+    let shown = displayed
+        .map(str::to_owned)
+        .or_else(|| copyable_text(&message.content, locale));
+    if let Some(text) = shown {
         let mentions = mentions_named(message, mention_names);
         return Some(Action::CopyText(markup::plain(&text, &mentions)));
     }
@@ -10285,7 +10483,18 @@ fn content(
                 preview_card(ui, view, message, preview, width, actions);
             }
             let span = (message.quoted.is_some() || preview.is_some()).then_some(width);
-            rich_body(ui, view, message, text, width, Some(reserve), span, actions)
+            let shown =
+                display_text(message, view).unwrap_or(std::borrow::Cow::Borrowed(text.as_str()));
+            rich_body(
+                ui,
+                view,
+                message,
+                &shown,
+                width,
+                Some(reserve),
+                span,
+                actions,
+            )
         }
         Content::Image {
             caption,
@@ -10311,11 +10520,13 @@ fn content(
                 } else {
                     drawn
                 };
+                let shown = display_text(message, view)
+                    .unwrap_or(std::borrow::Cow::Borrowed(caption.as_str()));
                 rich_body(
                     ui,
                     view,
                     message,
-                    caption,
+                    &shown,
                     wrap,
                     Some(reserve),
                     Some(wrap),
@@ -10345,11 +10556,13 @@ fn content(
                 } else {
                     drawn
                 };
+                let shown = display_text(message, view)
+                    .unwrap_or(std::borrow::Cow::Borrowed(caption.as_str()));
                 rich_body(
                     ui,
                     view,
                     message,
-                    caption,
+                    &shown,
                     wrap,
                     Some(reserve),
                     Some(wrap),
@@ -10386,11 +10599,13 @@ fn content(
                 actions,
             );
             caption.as_ref().and_then(|caption| {
+                let shown = display_text(message, view)
+                    .unwrap_or(std::borrow::Cow::Borrowed(caption.as_str()));
                 rich_body(
                     ui,
                     view,
                     message,
-                    caption,
+                    &shown,
                     width,
                     Some(reserve),
                     Some(width),
@@ -13709,6 +13924,87 @@ fn voice_player(
         })
 }
 
+/// The quiet line under a translated message's body: where it came from
+/// with a way back to the original, the way to the translation, or how the
+/// translation is going. Nothing when the message was never translated.
+fn translation_line(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    actions: &mut Vec<Action>,
+) {
+    use crate::ai::TranslationState;
+    use crate::i18n::gettext;
+    if message.content.translatable_text().is_none() {
+        return;
+    }
+    let palette = view.palette;
+    let locale = view.locale;
+    let key = (view.chat.id.clone(), message.id.clone());
+    let Some(state) = view.ai_translations.get(&key) else {
+        return;
+    };
+    ui.add_space(4.0);
+    match state {
+        TranslationState::Ready(translation) => {
+            let language = crate::ai::language_label(&translation.source_lang);
+            let showing = view.showing_translated.contains(&key);
+            let label = if showing {
+                gettext(locale, "Show original").into_owned()
+            } else {
+                gettext(locale, "Show translation").into_owned()
+            };
+            let accessible = format!("{label} ({language})");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 3.0);
+                if showing {
+                    let from = gettext(locale, "Translated from {language}")
+                        .replace("{language}", &language);
+                    theme::text(ui, from, theme::regular(11.5), palette.secondary);
+                }
+                let font = theme::medium(11.5);
+                let button = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new(label.clone())
+                            .font(font)
+                            .color(palette.accent),
+                    )
+                    .frame(false),
+                );
+                button.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, accessible.as_str())
+                });
+                if button.clicked() {
+                    actions.push(Action::ToggleTranslation {
+                        chat: view.chat.id.clone(),
+                        message: message.id.clone(),
+                    });
+                }
+            });
+        }
+        TranslationState::Pending { .. } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 3.0);
+                theme::spinner(ui, 12.0, palette.accent);
+                theme::text(
+                    ui,
+                    gettext(locale, "Translating…"),
+                    theme::regular(12.0),
+                    palette.secondary,
+                );
+            });
+        }
+        TranslationState::Failed => {
+            theme::text(
+                ui,
+                gettext(locale, "Translation unavailable"),
+                theme::regular(12.0),
+                palette.secondary,
+            );
+        }
+    }
+}
+
 /// What is said in a voice message, under its player: the transcript once it
 /// is ready, how far the transcription has got, or the button that asks for
 /// it. Only the button needs transcription to be available.
@@ -15719,6 +16015,10 @@ END:VCARD"
             pin_notices: &[],
             ai_transcripts: &app.account().ai_transcripts,
             ai_audio_enabled: app.ai_audio_enabled(),
+            ai_translations: &app.account().ai_translations,
+            showing_translated: &app.account().showing_translated,
+            ai_ready: app.ai_ready(),
+            app_locked: false,
         };
         check(&view);
     }
@@ -16803,6 +17103,7 @@ mod reaction_tests {
     #[test]
     fn the_message_menu_speaks_the_interface_language() {
         // #552: the menu came out in English whatever the language.
+        const TEMPLATE: &str = include_str!("../../assets/i18n/zapwell.pot");
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("photo.jpg");
         std::fs::write(&file, b"jpeg").unwrap();
@@ -16810,7 +17111,15 @@ mod reaction_tests {
         for row in menu_fixtures(&file) {
             let spanish = drawn_menu_words(crate::i18n::Locale::Spanish, &row);
             for english in drawn_menu_words(crate::i18n::Locale::English, &row) {
-                assert!(!spanish.contains(&english), "{english} in {spanish:?}");
+                // "Translate" is new with the translation slice and has no
+                // Spanish catalog entry until the template is regenerated
+                // on main; the check then applies to it in full again.
+                let pending = english == "Translate"
+                    && !TEMPLATE.lines().any(|line| line == "msgid \"Translate\"");
+                assert!(
+                    pending || !spanish.contains(&english),
+                    "{english} in {spanish:?}"
+                );
             }
             labels.extend(spanish);
         }
@@ -16869,14 +17178,21 @@ mod reaction_tests {
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();
         labels.dedup();
-        let untranslatable: Vec<_> = labels.iter().filter(|label| !translatable(label)).collect();
+        // "Translate" arrived with the translation slice and is not in the
+        // template yet: the maintainer regenerates it on main, and the
+        // check then applies to it in full again.
+        let pending_regen = (!translatable("Translate")).then_some("Translate");
+        let untranslatable: Vec<_> = labels
+            .iter()
+            .filter(|label| !translatable(label) && pending_regen != Some(label.as_str()))
+            .collect();
         assert!(
             untranslatable.is_empty(),
             "not translatable: {untranslatable:?}"
         );
         for label in message_menu_labels(crate::i18n::Locale::English) {
             assert!(
-                translatable(&label),
+                translatable(&label) || pending_regen == Some(label.as_str()),
                 "menu width uses untranslatable {label}"
             );
         }

@@ -261,6 +261,44 @@ impl DirectClient {
         })
     }
 
+    /// Translates `text` into `target_lang` with no persona, no rules, and
+    /// no chat or sender metadata: the request carries only the text, in
+    /// `<texto>`, and the instruction to answer with the detected source
+    /// language, a `---` line, and then only the translation. A text over
+    /// [`crate::ai::MAX_TRANSLATE_CHARS`] is refused before anything is
+    /// cleaned or sent.
+    pub async fn translate(
+        &self,
+        text: &str,
+        target_lang: &str,
+    ) -> Result<crate::ai::Translation, AiError> {
+        if text.trim().is_empty() || text.chars().count() > crate::ai::MAX_TRANSLATE_CHARS {
+            return Err(AiError::Validation);
+        }
+        let language =
+            label(Some(target_lang), MAX_LANG_CHARS).unwrap_or_else(|| "inglês".to_owned());
+        let task = format!(
+            "Traduza apenas o texto dentro de <texto> para {language}, mantendo o sentido e um registro natural de conversa. \
+             Primeiro detecte a língua do texto. Devolva exatamente neste formato: na primeira linha, `lang: <código BCP 47 da língua de origem>`; \
+             na segunda linha, `---`; depois, somente a tradução, sem comentários, aspas ou explicações. \
+             Preserve verbatim os tokens @usuário, URLs, números, emojis, quebras de linha e a marcação *negrito* e _itálico_. \
+             Não traduza nomes dentro de tokens @."
+        );
+        let system = crate::ai::persona::build_system_prompt(&[], None, &task);
+        let user = format!(
+            "<texto>\n{}\n</texto>",
+            clean_text(text, crate::ai::MAX_TRANSLATE_CHARS)
+        );
+        let (reply, model, latency_ms) = self.request_text(system, user, None).await?;
+        parse_translation_reply(
+            &reply,
+            target_lang,
+            self.provider.id(),
+            model.unwrap_or_else(|| self.provider.id().to_owned()),
+            latency_ms,
+        )
+    }
+
     /// Drafts a reply to the conversation named by `chat_name`.
     pub async fn reply(
         &self,
@@ -1900,6 +1938,92 @@ fn assist_user_prompt(
     prompt
 }
 
+/// Reads one translation answer: the first non-empty line names the source
+/// language (`lang: <code>`, case-insensitive), an optional `---` line
+/// follows, and the rest, trimmed, is the translation. A missing header, an
+/// overlong or empty code, or an empty translation is
+/// [`AiError::InvalidResponse`].
+fn parse_translation_reply(
+    reply: &str,
+    target_lang: &str,
+    provider: &str,
+    model: String,
+    latency_ms: u64,
+) -> Result<crate::ai::Translation, AiError> {
+    let mut lines = reply.lines();
+    let header = loop {
+        match lines.next() {
+            Some(line) if !line.trim().is_empty() => break line.trim(),
+            Some(_) => continue,
+            None => return Err(AiError::InvalidResponse),
+        }
+    };
+    let Some(source) = header.strip_prefix("lang:").or_else(|| {
+        header
+            .get(..5)
+            .filter(|prefix| prefix.eq_ignore_ascii_case("lang:"))
+            .map(|_| header[5..].trim())
+    }) else {
+        return Err(AiError::InvalidResponse);
+    };
+    let source = source.trim();
+    if source.is_empty() || source.chars().count() > MAX_LANG_CHARS {
+        return Err(AiError::InvalidResponse);
+    }
+    let rest: Vec<&str> = lines.collect();
+    let mut start = 0;
+    while start < rest.len() && rest[start].trim().is_empty() {
+        start += 1;
+    }
+    if rest.get(start).is_some_and(|line| line.trim() == "---") {
+        start += 1;
+    }
+    let text = rest[start..].join("\n").trim().to_owned();
+    if text.is_empty() {
+        return Err(AiError::InvalidResponse);
+    }
+    Ok(crate::ai::Translation {
+        text,
+        source_lang: normalize_source_lang(source),
+        target_lang: target_lang.trim().to_owned(),
+        provider: provider.to_owned(),
+        model,
+        latency_ms,
+        source_hash: String::new(),
+    })
+}
+
+/// A detected source code as a canonical-ish BCP 47 tag: the primary subtag
+/// lowercased, a four-letter script titlecased, a two-letter or three-digit
+/// region uppercased, anything else lowercased.
+fn normalize_source_lang(source: &str) -> String {
+    let source = source.trim();
+    let mut parts = source.split('-');
+    let mut normalized = parts
+        .next()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    for part in parts {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        normalized.push('-');
+        if part.len() == 4 && part.chars().all(|c| c.is_ascii_alphabetic()) {
+            let mut lower = part.to_ascii_lowercase();
+            lower.replace_range(..1, &lower[..1].to_ascii_uppercase());
+            normalized.push_str(&lower);
+        } else if (part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
+            || (part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit()))
+        {
+            normalized.push_str(&part.to_ascii_uppercase());
+        } else {
+            normalized.push_str(&part.to_ascii_lowercase());
+        }
+    }
+    normalized
+}
+
 /// A web context as the model may read it: the block the app already built,
 /// or the same content wrapped and escaped here. Anything that does not parse
 /// as one or more whole blocks is treated as raw text, so a page cannot close
@@ -3160,6 +3284,106 @@ exit 0
         assert!(system.contains("Revise o texto"), "{system}");
         let user = body["messages"][1]["content"].as_str().unwrap();
         assert!(user.contains("texto do compositor"), "{user}");
+    }
+
+    /// A translation carries only the text and the target instruction: a
+    /// persona file and permanent rules planted in the config, and any chat
+    /// name, never reach the provider.
+    #[tokio::test]
+    async fn a_translation_sends_only_the_text_to_the_target_language() {
+        let (base, requests, server) = serve(
+            200,
+            r#"{"choices":[{"message":{"content":"lang: en\n---\nHello @5511999, see https://exemplo.com!"}}]}"#,
+        );
+        let persona = std::env::temp_dir().join(format!(
+            "zapwell-translate-persona-{}.md",
+            std::process::id()
+        ));
+        std::fs::write(&persona, "CANARY_PERSONA_TEXT").unwrap();
+        let mut ai = config(
+            DirectProviderKind::CustomOpenAi,
+            Some(&format!("{base}/v1")),
+        );
+        ai.persona_path = Some(persona.clone());
+        ai.rules = vec!["CANARY_RULE_TEXT".into()];
+        let client = DirectClient::new(ai).unwrap();
+        let translation = client
+            .translate("Olá @5511999, veja https://exemplo.com!", "en")
+            .await
+            .unwrap();
+        let _ = std::fs::remove_file(&persona);
+        assert_eq!(translation.text, "Hello @5511999, see https://exemplo.com!");
+        assert_eq!(translation.source_lang, "en");
+        assert_eq!(translation.target_lang, "en");
+        assert_eq!(translation.provider, "custom-openai");
+        assert_eq!(translation.model, "modelo-a");
+        let request = requests.recv().unwrap();
+        server.join().unwrap();
+        let body = request.json();
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        assert!(system.contains("`lang:"), "{system}");
+        assert!(system.contains("para en"), "{system}");
+        assert!(!system.contains("CANARY_PERSONA_TEXT"), "{system}");
+        assert!(!system.contains("CANARY_RULE_TEXT"), "{system}");
+        assert!(user.contains("<texto>"), "{user}");
+        assert!(user.contains("Olá @5511999"), "{user}");
+        assert!(!user.contains("CANARY"), "{user}");
+    }
+
+    #[test]
+    fn a_translation_reply_needs_its_language_header_and_text() {
+        let parse =
+            |reply: &str| parse_translation_reply(reply, "pt-BR", "ollama", "modelo-a".into(), 7);
+        let ok = parse("lang: en\n---\nHello!").unwrap();
+        assert_eq!(ok.text, "Hello!");
+        assert_eq!(ok.source_lang, "en");
+        assert_eq!(ok.latency_ms, 7);
+        // Case-insensitive header, no separator line, script casing fixed.
+        let ok = parse("\nLANG: ZH-hans\n你好").unwrap();
+        assert_eq!(ok.source_lang, "zh-Hans");
+        assert_eq!(ok.text, "你好");
+        // Blank lines around the separator are tolerated.
+        let ok = parse("lang: pt\n\n---\n\nOi!").unwrap();
+        assert_eq!(ok.text, "Oi!");
+        for refused in [
+            "Hello!",
+            "",
+            "lang:\n---\nHello!",
+            "lang: en\n---\n",
+            "lang: en\n---\n   ",
+            "language: en\nHello!",
+        ] {
+            assert_eq!(parse(refused), Err(AiError::InvalidResponse), "{refused:?}");
+        }
+    }
+
+    /// An overlong text is refused before any request is made.
+    #[tokio::test]
+    async fn an_overlong_translation_is_refused_before_any_request() {
+        let (base, requests, _server) = serve_many(Vec::new());
+        let client = client(DirectProviderKind::CustomOpenAi, &format!("{base}/v1"));
+        let long = "a".repeat(crate::ai::MAX_TRANSLATE_CHARS + 1);
+        assert_eq!(
+            client.translate(&long, "en").await,
+            Err(AiError::Validation)
+        );
+        assert!(
+            !requests.try_recv().is_ok(),
+            "no request reached the provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_translation_provider_refusal_keeps_its_kind() {
+        for status in [401, 429] {
+            let (base, requests, server) = serve(status, r#"{"error":{"message":"recusado"}}"#);
+            let client = client(DirectProviderKind::CustomOpenAi, &format!("{base}/v1"));
+            let error = client.translate("Olá", "en").await.unwrap_err();
+            assert_eq!(error.status(), Some(status), "{error:?}");
+            assert!(requests.recv().is_ok());
+            server.join().unwrap();
+        }
     }
 
     #[test]

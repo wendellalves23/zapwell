@@ -1571,6 +1571,54 @@ pub enum Command {
         chat: ChatId,
         message_ids: Vec<String>,
     },
+    /// Translates one message of `chat` into `target_lang` on demand. The
+    /// worker reads the message from the archive, answers from its cache
+    /// when the text is unchanged, and refuses a locked chat without
+    /// reading it. Answered by `Event::TranslationDone` with
+    /// `message: Some(..)`, and cancellable with `AiCancel`.
+    TranslateMessage {
+        request_id: u64,
+        chat: ChatId,
+        message: String,
+        target_lang: String,
+        config: crate::ai::DirectAiConfig,
+    },
+    /// Translates `text` the reader wrote into `target_lang`. Nothing is
+    /// read from or written to the archive; a locked chat is still refused.
+    /// Answered by `Event::TranslationDone` with `message: None`.
+    TranslateText {
+        request_id: u64,
+        chat: ChatId,
+        text: String,
+        target_lang: String,
+        config: crate::ai::DirectAiConfig,
+    },
+    /// Reads the cached translations `provider` and `model` made for the
+    /// named messages of `chat`, answering `Event::TranslationsLoaded`.
+    /// Only rows whose stored hash still matches each message appear.
+    LoadTranslations {
+        chat: ChatId,
+        message_ids: Vec<String>,
+        provider: String,
+        model: String,
+    },
+    /// Remembers `chat`'s last translation target in the encrypted archive.
+    SetChatTranslateTarget {
+        chat: ChatId,
+        target_lang: Option<String>,
+    },
+    /// Internal: the translation `request_id` finished being made, so the
+    /// worker can check, store, and answer it on its own archive.
+    TranslationReady {
+        request_id: u64,
+        chat: ChatId,
+        message: String,
+        target_lang: String,
+        provider: String,
+        model: String,
+        source_hash: String,
+        result: Result<crate::ai::Translation, crate::ai::AiError>,
+    },
     /// Probes this computer for the direct-mode providers. Answered by
     /// `Event::AiLocalDetected`; nothing is saved.
     AiDetectLocal {
@@ -2001,6 +2049,30 @@ pub enum Event {
     AiCachedTranscripts {
         chat: ChatId,
         entries: Vec<(String, crate::ai::audio::AiTranscriptState)>,
+    },
+    /// One translation, answering `Command::TranslateMessage` (`message`
+    /// names the archived message) or `Command::TranslateText` (`None`).
+    TranslationDone {
+        request_id: u64,
+        chat: ChatId,
+        message: Option<String>,
+        result: Result<crate::ai::Translation, crate::ai::AiError>,
+    },
+    /// The translations this account already cached for `chat`, answering
+    /// `Command::LoadTranslations`; only rows still valid appear.
+    TranslationsLoaded {
+        chat: ChatId,
+        entries: Vec<(String, crate::ai::Translation)>,
+    },
+    /// Every stored per-chat translation preference, sent at startup and
+    /// after a privacy-id merge.
+    ChatTranslatePrefsLoaded(Vec<(ChatId, crate::model::ChatTranslatePrefs)>),
+    /// A chat's translation target finished being stored here. `stored` is
+    /// false when the archive refused it and the account must roll back.
+    ChatTranslatePrefsSaved {
+        chat: ChatId,
+        prefs: crate::model::ChatTranslatePrefs,
+        stored: bool,
     },
     /// A model test, answering `Command::AiTest`.
     AiTestResult {
@@ -2517,6 +2589,20 @@ pub struct Backend {
     demo_events: Option<std::sync::mpsc::Sender<Event>>,
     #[cfg(any(test, feature = "demo"))]
     demo_waker: Waker,
+}
+
+/// The model label a translation cache key carries for one provider: the
+/// model the reader chose, trimmed, or the provider's own id when none was.
+/// The window asks with it and the worker stores with it, so the two agree.
+pub fn requested_model_label(
+    provider: crate::settings::DirectProviderKind,
+    model: Option<&str>,
+) -> String {
+    model
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| provider.id().to_owned())
 }
 
 impl Backend {

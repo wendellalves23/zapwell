@@ -87,6 +87,29 @@ impl Locale {
         }
     }
 
+    /// The BCP 47 code this locale carries in settings, the same string its
+    /// serde rename writes, so a stored translation target can name the
+    /// interface language without a second table.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::PortugueseBrazil => "pt-BR",
+            Self::PortuguesePortugal => "pt-PT",
+            Self::German => "de",
+            Self::Spanish => "es",
+            Self::Italian => "it",
+            Self::French => "fr",
+            Self::Russian => "ru",
+            Self::ChineseSimplified => "zh-Hans",
+            Self::ChineseTraditional => "zh-Hant",
+            Self::Turkish => "tr",
+            Self::Indonesian => "id",
+            Self::Javanese => "jv",
+            Self::Dutch => "nl",
+            Self::Polish => "pl",
+        }
+    }
+
     /// The spoken language code a transcription engine should be told to
     /// expect, when the interface language hints one.
     ///
@@ -210,6 +233,21 @@ pub fn resolve(interface_language: Option<Locale>) -> Locale {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The code a locale reports is the string its settings rename writes,
+    /// for every variant, so the two never drift apart.
+    #[test]
+    fn every_locale_code_round_trips_through_serde() {
+        for locale in Locale::ALL {
+            let written = serde_json::to_string(&locale).unwrap();
+            assert_eq!(written, format!("\"{}\"", locale.code()), "{locale:?}");
+            assert_eq!(
+                serde_json::from_str::<Locale>(&written).unwrap(),
+                locale,
+                "{locale:?}"
+            );
+        }
+    }
 
     #[test]
     fn dutch_is_detected_and_preserved_as_a_language_choice() {

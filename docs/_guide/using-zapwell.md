@@ -803,6 +803,39 @@ line breaks and lists. ZapWell leaves a chat or sender name that is a phone
 number, or contains a long run of digits, out of the context it sends to the
 AI.
 
+### Translating messages
+
+A message in another language can be translated in place: open its menu and
+choose **Translate**, or run `/traduzir` in the chat. The bubble keeps the
+original and gains one quiet line under the body, **Translated from
+{language}**, with a **Show original** button; pressing it again shows
+**Show translation**. Copying a message that is showing its translation
+copies the translation. A failed translation says **Translation
+unavailable** in the bubble instead, and the menu item can be used again
+to retry.
+
+Your own draft can be translated before it is sent: in the assistant popup,
+**Translate** previews the translation above the composer instead of
+replacing the draft. **Use translation** puts it in the composer (the
+original wording is one undo away), **Send translation** sends it through
+the ordinary send path, and **Keep original** dismisses the preview with
+the draft untouched. Typing over the draft dismisses the preview. The
+language picker beside the row remembers the target per chat, as chat
+state rather than a new setting; `/traduzir <language>` names one for that
+run, translating the quoted or newest message when the chat has one and
+the draft otherwise.
+
+Translation sends only the message text (for a photo, video, or document,
+only its caption) to the provider you configured, with the target
+language. It does not send the chat or sender name, your persona, or your
+rules, and a locked chat is refused before anything is read, exactly like
+the other assistant actions. Results are cached in the encrypted archive
+under the provider and model that made them, so reopening the chat shows
+them again without another request; editing the message invalidates its
+cached translation, and the next translation replaces the older
+generation. Texts
+over 4000 characters report unavailable instead of being cut.
+
 ### Writing a persona from a chat
 
 **Gerar da conversa**, in the **Personalidade (.md)** block under
