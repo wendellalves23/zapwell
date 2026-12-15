@@ -81,6 +81,16 @@ suggestions.
 everyone suggestion at the top of the composer list.
 Use `--demo-page blocked` to preview a blocked conversation, `blocked-contacts`
 for the privacy list, or `block-confirm` for its confirmation.
+Use `--demo-page status` for the status list (own status pinned above your
+contacts' updates, ringed while unseen), `status-unseen` with the ring lit,
+`status-viewer` for the viewer on a photo status, `status-compose` for the
+new-status composer on styled text with its background colours and no audience
+chosen yet, `status-compose-media` with a picked photo and caption,
+`status-compose-video` with a picked clip (its play badge and file name stand
+in for the picture), `status-audience` composing to a picked "Only share
+with" list, `status-mine` for your own live posts with seen counts and
+delete, `status-viewers` for who saw your text post, and `status-viewers-empty`
+for a post nobody has seen yet.
 Use `--demo-page chat-menu` to preview the compact chat context menu,
 `--demo-page archive-failed` to simulate a failed archive request while
 keeping the chat open and showing the retry error,

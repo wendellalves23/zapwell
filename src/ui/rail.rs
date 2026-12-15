@@ -125,7 +125,15 @@ impl Destination {
         match self {
             Self::Unified => super::unified::available(app),
             Self::Status => {
+                // A linked account can post its own status, so the page is
+                // offered while linked and while our own posts are live,
+                // not only while a contact's update is.
                 app.show_status
+                    || app.me.is_some()
+                    || app
+                        .my_statuses
+                        .iter()
+                        .any(|mine| !mine.status.is_expired(crate::util::now()))
                     || app
                         .statuses
                         .iter()
@@ -772,6 +780,42 @@ mod tests {
         app.accounts[1].scheduled = vec![scheduled_row("other", 0, ScheduledStatus::Queued)];
         assert!(!Destination::Scheduled.offered(&app));
         assert_eq!(super::super::schedule::waiting_count(&app), 0);
+    }
+
+    /// Status is offered to a linked account (it can post its own) and
+    /// while our own posts are live, even with no contact status at all;
+    /// its badge still counts only unseen received posters.
+    #[test]
+    fn status_is_offered_once_linked_or_own_posts_exist() {
+        let (_root, mut app) = app();
+        assert!(!Destination::Status.offered(&app));
+        app.me = Some("15550001111@s.whatsapp.net".into());
+        assert!(Destination::Status.offered(&app), "linked, so it can post");
+        app.me = None;
+        assert!(!Destination::Status.offered(&app));
+        let now = crate::util::now();
+        app.my_statuses = vec![crate::model::MyStatus {
+            status: crate::model::Status {
+                id: "mine".into(),
+                sender: "15550001111@s.whatsapp.net".into(),
+                sender_name: None,
+                timestamp: now,
+                expires_at: now + crate::model::STATUS_TTL_SECS,
+                content: crate::model::Content::text("mine"),
+                thumbnail: None,
+                seen: true,
+                background_argb: None,
+                font: None,
+            },
+            recipients: vec![],
+            viewers: vec![],
+        }];
+        assert!(Destination::Status.offered(&app), "our own post is live");
+        app.my_statuses[0].status.expires_at = now - 1;
+        assert!(
+            !Destination::Status.offered(&app),
+            "an expired own post alone offers nothing, as for received ones"
+        );
     }
 
     #[test]

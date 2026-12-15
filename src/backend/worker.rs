@@ -12500,6 +12500,52 @@ impl Worker {
         if id.is_empty() {
             return Err(unavailable);
         }
+        if source == "status@broadcast" {
+            // A reply to a status in the poster's own chat: the poster is
+            // the destination, and the quote names the broadcast list as
+            // its chat, as WhatsApp's own status replies do. An expired or
+            // missing status (or its raw protobuf) refuses, like any
+            // missing original.
+            let poster = chat;
+            let status = self
+                .archive
+                .status(poster, id)
+                .map_err(|_| unavailable)?
+                .ok_or(unavailable)?;
+            if status.is_expired(crate::util::now()) {
+                return Err(unavailable);
+            }
+            let raw = self
+                .archive
+                .status_raw(poster, id)
+                .map_err(|_| unavailable)?
+                .ok_or(unavailable)?;
+            let original = wa::Message::decode_from_slice(&raw).map_err(|_| unavailable)?;
+            let jid = Self::jid_of(chat).ok_or(unavailable)?;
+            let poster_jid = Self::jid_of(&status.sender).ok_or(unavailable)?;
+            let broadcast_jid = Self::jid_of("status@broadcast").ok_or(unavailable)?;
+            let mut context = whatsapp_rust::wacore::proto_helpers::build_quote_context_with_info(
+                status.id.clone(),
+                &poster_jid,
+                &broadcast_jid,
+                &jid,
+                &original,
+            );
+            silence_everyone(&mut context);
+            let shown = Quoted {
+                labelled: Some(status.content.labelled()),
+                chat: Some("status@broadcast".to_owned()),
+                mentions: Vec::new(),
+                id: status.id.clone(),
+                sender_name: status
+                    .sender_name
+                    .clone()
+                    .or_else(|| self.name_for(&status.sender)),
+                sender: status.sender.clone(),
+                summary: status.content.summary(),
+            };
+            return Ok(Some((context, shown)));
+        }
         let row = self
             .archive
             .message(source, id)
@@ -29656,6 +29702,149 @@ mod receipt_tests {
         worker.archive.insert_message(&original, None).unwrap();
         assert_eq!(
             worker.quote_target(PEER, Some(&target)).map(|_| ()),
+            Err(Refusal::QuoteUnavailable)
+        );
+    }
+
+    /// A reply to a status quotes the status under the broadcast list, in
+    /// the poster's chat; an expired status, one without its raw protobuf,
+    /// and a status of somebody else all refuse as missing originals.
+    #[test]
+    fn a_status_reply_quotes_the_status_under_the_broadcast_list() {
+        let (worker, _, _, _) = worker();
+        let now = crate::util::now();
+        let mut status = crate::model::Status {
+            id: "theirs".into(),
+            sender: PEER.into(),
+            sender_name: Some("Ada".into()),
+            timestamp: now - 60,
+            expires_at: now + 3600,
+            content: Content::text("theirs"),
+            thumbnail: None,
+            seen: false,
+            background_argb: None,
+            font: None,
+        };
+        worker
+            .archive
+            .insert_status(&status, Some(&wa::Message::text("theirs").encode_to_vec()))
+            .unwrap();
+        let target = crate::model::ReplyTarget {
+            id: "theirs".into(),
+            chat: Some("status@broadcast".into()),
+        };
+        let (context, shown) = worker.quote_target(PEER, Some(&target)).unwrap().unwrap();
+        assert_eq!(context.remote_jid.as_deref(), Some("status@broadcast"));
+        assert_eq!(context.participant.as_deref(), Some(PEER));
+        assert_eq!(context.stanza_id.as_deref(), Some("theirs"));
+        assert_eq!(
+            context.quoted_message.as_option().unwrap().text_content(),
+            Some("theirs")
+        );
+        assert_eq!(shown.chat.as_deref(), Some("status@broadcast"));
+        assert_eq!(shown.sender, PEER);
+        assert_eq!(shown.summary, "theirs");
+        // The filed reply parses back to a status quote.
+        let mut reply = wa::Message::text("reply");
+        attach_quote(&mut reply, Some((context, shown.clone()))).unwrap();
+        assert_eq!(
+            worker.quoted_of(&reply).unwrap().chat.as_deref(),
+            Some("status@broadcast")
+        );
+        // A photo status quotes the same shape, with its picture as the
+        // quoted message.
+        let mut photo_message = wa::Message::default();
+        photo_message.image_message = MessageField::some({
+            let mut image = wa::message::ImageMessage::default();
+            image.mimetype = Some("image/jpeg".into());
+            image.caption = Some("engine room".into());
+            image
+        });
+        let photo = crate::model::Status {
+            id: "photo".into(),
+            sender: PEER.into(),
+            sender_name: None,
+            timestamp: now - 30,
+            expires_at: now + 3600,
+            content: Content::Image {
+                caption: Some("engine room".into()),
+                media: crate::model::Media {
+                    mime: "image/jpeg".into(),
+                    size: 0,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: None,
+                    state: crate::model::MediaState::Idle,
+                },
+                motion: None,
+            },
+            thumbnail: None,
+            seen: false,
+            background_argb: None,
+            font: None,
+        };
+        worker
+            .archive
+            .insert_status(&photo, Some(&photo_message.encode_to_vec()))
+            .unwrap();
+        let photo_target = crate::model::ReplyTarget {
+            id: "photo".into(),
+            chat: Some("status@broadcast".into()),
+        };
+        let (context, shown) = worker
+            .quote_target(PEER, Some(&photo_target))
+            .unwrap()
+            .unwrap();
+        assert_eq!(context.remote_jid.as_deref(), Some("status@broadcast"));
+        assert_eq!(context.participant.as_deref(), Some(PEER));
+        assert_eq!(context.stanza_id.as_deref(), Some("photo"));
+        assert_eq!(
+            context
+                .quoted_message
+                .as_option()
+                .unwrap()
+                .image_message
+                .as_option()
+                .unwrap()
+                .caption
+                .as_deref(),
+            Some("engine room")
+        );
+        assert_eq!(shown.chat.as_deref(), Some("status@broadcast"));
+        assert_eq!(shown.sender, PEER);
+        assert_eq!(shown.summary, "Photo: engine room");
+        // Somebody else's chat holds no such status.
+        assert_eq!(
+            worker
+                .quote_target("someone-else@s.whatsapp.net", Some(&target))
+                .map(|_| ()),
+            Err(Refusal::QuoteUnavailable)
+        );
+        // Expired, and raw-less, statuses refuse.
+        status.id = "gone".into();
+        status.expires_at = now - 1;
+        worker
+            .archive
+            .insert_status(&status, Some(&wa::Message::text("gone").encode_to_vec()))
+            .unwrap();
+        let gone = crate::model::ReplyTarget {
+            id: "gone".into(),
+            chat: Some("status@broadcast".into()),
+        };
+        assert_eq!(
+            worker.quote_target(PEER, Some(&gone)).map(|_| ()),
+            Err(Refusal::QuoteUnavailable)
+        );
+        status.id = "noraw".into();
+        status.expires_at = now + 3600;
+        worker.archive.insert_status(&status, None).unwrap();
+        let noraw = crate::model::ReplyTarget {
+            id: "noraw".into(),
+            chat: Some("status@broadcast".into()),
+        };
+        assert_eq!(
+            worker.quote_target(PEER, Some(&noraw)).map(|_| ()),
             Err(Refusal::QuoteUnavailable)
         );
     }

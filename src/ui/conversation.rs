@@ -2294,6 +2294,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             if app.editing.is_some() {
                 edit_strip(app, ui);
             } else if let Some(reply_id) = app.reply_to.clone() {
+                if reply_id.chat.as_deref() == Some("status@broadcast") {
+                    // A reply to a status: its source is no chat page, so the
+                    // strip names the poster and the status itself.
+                    status_reply_strip(app, ui, &reply_id, &chat.id);
+                } else {
                 let quoted = app.reply_preview(&reply_id, &chat.id).cloned();
                 match quoted {
                     Some(quoted) => reply_strip(app, ui, &quoted),
@@ -2328,6 +2333,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         strip_gap(ui);
                     }
                     None => app.reply_to = None,
+                }
                 }
             }
             // A preview whose source text was typed over goes with the
@@ -3987,6 +3993,75 @@ fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
                     palette.accent,
                 );
                 widgets::rich_text(ui, &summary, theme::regular(12.5), palette.secondary);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if theme::icon_button(
+                    ui,
+                    Icon::X,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(app.locale, "Cancel reply (Esc)").as_ref(),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::CancelReply);
+                }
+            });
+        });
+    });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(reply_strip_id(), strip.response.rect));
+    strip_gap(ui);
+}
+
+/// The reply strip for a reply to a status: the poster's name, that it is a
+/// status update, and its words; gone or expired, it says the original
+/// status is unavailable instead of sending the reader to a group. The
+/// worker refuses the send then, as it refuses any missing original.
+fn status_reply_strip(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    target: &crate::model::ReplyTarget,
+    chat: &str,
+) {
+    let palette = app.palette;
+    let now = crate::util::now();
+    let status = app
+        .statuses
+        .iter()
+        .find(|status| status.sender == chat && status.id == target.id && !status.is_expired(now))
+        .cloned();
+    let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
+        ui.set_width(ui.available_width().max(0.0));
+        ui.horizontal(|ui| {
+            let (bar, _) = ui.allocate_exact_size(vec2(3.0, 34.0), Sense::hover());
+            ui.painter().rect_filled(bar, 2.0, palette.accent);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.set_max_width((ui.available_width() - 40.0).max(0.0));
+                match &status {
+                    Some(status) => {
+                        let who = app.display_name_or(chat, status.sender_name.as_deref());
+                        let summary = markup::plain(&status.summary(), &[]);
+                        widgets::rich_text(ui, &who, theme::semibold(12.5), palette.accent);
+                        widgets::rich_text(
+                            ui,
+                            &crate::i18n::gettext(app.locale, "Status update"),
+                            theme::semibold(12.5),
+                            palette.accent,
+                        );
+                        widgets::rich_text(ui, &summary, theme::regular(12.5), palette.secondary);
+                    }
+                    None => {
+                        widgets::rich_text(
+                            ui,
+                            &crate::i18n::gettext(app.locale, "Original status unavailable"),
+                            theme::regular(12.5),
+                            palette.secondary,
+                        );
+                    }
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if theme::icon_button(
@@ -10207,6 +10282,11 @@ pub(crate) fn copy_key_action(
 /// quotes a message of another chat, which opens at it.
 pub(crate) fn quote_jump_action(quoted: &crate::model::Quoted) -> Action {
     match &quoted.chat {
+        // A status quote's source is the broadcast list, never a chat page:
+        // its poster is the sender, and the jump opens their viewer.
+        Some(chat) if chat == "status@broadcast" => Action::OpenStatusViewer {
+            sender: quoted.sender.clone(),
+        },
         Some(chat) => Action::OpenMessage {
             chat: chat.clone(),
             message: quoted.id.clone(),
@@ -16799,6 +16879,26 @@ mod reaction_tests {
             assert_eq!((own.name, own.bar), (tint, tint));
             assert_eq!(own.fill, palette.window.gamma_multiply(0.35));
         }
+    }
+
+    /// A status quote jumps to the poster's viewer, by pointer and by key
+    /// alike; an ordinary cross-chat quote still opens its message.
+    #[test]
+    fn a_status_quote_jumps_to_the_poster_viewer() {
+        let quoted = crate::model::Quoted {
+            chat: Some("status@broadcast".into()),
+            id: "theirs".into(),
+            sender: "15550002222@s.whatsapp.net".into(),
+            sender_name: None,
+            summary: "theirs".into(),
+            labelled: None,
+            mentions: vec![],
+        };
+        let expected = Action::OpenStatusViewer {
+            sender: "15550002222@s.whatsapp.net".into(),
+        };
+        assert_eq!(quote_jump_action(&quoted), expected);
+        assert_eq!(quote_key_action(&quoted), expected);
     }
 
     #[test]

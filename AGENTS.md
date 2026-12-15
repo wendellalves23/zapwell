@@ -104,7 +104,10 @@ protocol. These notes are for coding agents and new contributors.
   the account's `show_scheduled` flag) lists that account's scheduled batches
   soonest first in the list column (`ui::schedule::list_column`), read from
   memory with no command sent on opening, and its clock is the rail's only
-  clock: Status wears `CircleDashed`. Its badge counts Queued parts. While the list is hidden the
+  clock: Status wears `CircleDashed`. Its badge counts Queued parts. Status
+  is offered while the account on screen is linked (it can post its own) or
+  any received or own status is live, and its badge counts only unseen
+  received posters. While the list is hidden the
   chats' avatars fill it between the two (`chats::compact_list`); beside the
   list they would only repeat it. On macOS the traffic lights reach
   past it over the header beside it, which leaves `rail::lights_overhang`
@@ -474,15 +477,43 @@ protocol. These notes are for coding agents and new contributors.
   the poster (`source.sender`, canonicalized), rejects our own, and computes
   `expires_at` as the post time plus 24 hours (`model::STATUS_TTL_SECS`). The
   rows live in the encrypted archive's `statuses` table (`archive/statuses.rs`),
-  keyed by sender and id, with the raw protobuf only for media so a click can
-  download the file into the media cache. A replay keeps the local seen mark
+  keyed by sender and id, with its raw protobuf, which a media download and a
+  status reply quote both need. A replay keeps the local seen mark
   and a downloaded path. Statuses never become messages, chats, unread counts,
   notifications, history-prefetch targets, search hits, or receipts. Expired
   rows are swept hourly and on each arrival; the window also drops them at
   their expiry. A privacy-id merge rekeys statuses onto the phone number and
   republishes the list. `src/status.rs` orders posters newest first and each
   poster's updates oldest first for `ui/status.rs`, which draws the list
-  column and a modal viewer (Left/Right, Space, Escape). While privacy
+  column and a modal viewer (Left/Right, Space, Escape). Marking a received
+  status seen stays local to this device: no receipt is sent, so a poster
+  never sees a ZapWell viewer of theirs yet. Our own posts are filed beside
+  theirs once WhatsApp accepts them (`insert_published_status`: recipients in
+  `status_recipients`, raw kept for media, none for text), with viewers
+  recorded oldest first from the status read receipts WhatsApp sends for them
+  (`record_status_viewer`) and shown in the My Status and Viewers surfaces;
+  deleting one asks once and removes the row, its audience and viewers, and
+  its cached file only once WhatsApp accepts the revoke. Publishing resolves
+  its audience with `status::resolve_audience` over the archive's contacts,
+  the known blocklist, and our own ids in all or either identity form, refuses
+  an audience of nobody and, for a picked file, anything past
+  `ATTACHMENT_DOWNLOAD_LIMIT` before the file is read whole, and sends through
+  the library's status send with the post's privacy mode; the composer
+  (`Account::status_draft`) writes its own fields in the view, as the schedule
+  draft does, and lives only in the session. The account's status privacy is
+  the `status_privacy` app-state value (RegularHigh, `archive/status_privacy.rs`):
+  one snapshot read and one write at a time, the effective setting published to
+  the window, a saved default queued only after a post succeeds, and a draft
+  with no chosen audience preselected from it on arrival (an unsupported mode,
+  such as a phone custom list, preselects nothing and the composer says so).
+  A viewer Reply opens the poster's chat with `ReplyTarget { chat:
+  Some("status@broadcast") }` (a locked destination refuses with a toast);
+  `quote_target` then builds the quote from the archived status and its raw
+  protobuf under the broadcast list, an expired or raw-less status refusing
+  as any missing original, the composer chip shows the poster and "Status
+  update" (or "Original status unavailable"), and clicking a filed status
+  quote opens the poster viewer instead of a chat message. Statuses posted
+  on the phone are not listed as our own yet. While privacy
   recovery runs, the statuses events are withheld like other private content.
 - Chat ids are canonical strings: a chat behind a privacy id (`@lid`) is
   filed under its phone number once the mapping is known. Use

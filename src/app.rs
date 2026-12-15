@@ -7481,7 +7481,11 @@ impl App {
 
     /// Rechecks source-chat authorization for every retained private quote.
     fn reply_source_visible(&self, target: &crate::model::ReplyTarget, destination: &str) -> bool {
-        target.chat.is_none()
+        // A status quote's source is the broadcast list, never a chat a
+        // reader can open or lock: the worker refuses it once the status
+        // itself is gone, so the send is allowed to reach it.
+        target.chat.as_deref() == Some("status@broadcast")
+            || target.chat.is_none()
             || self
                 .chat(target.source_chat(destination))
                 .is_some_and(|chat| !chat.locked || self.locked_folder_open())
@@ -12402,6 +12406,101 @@ impl App {
                 if let Some(draft) = &mut self.status_draft {
                     draft.media = false;
                     draft.media_path = None;
+                }
+            }
+            Action::OpenStatusComposer => {
+                if self.status_draft.is_none() {
+                    // A fresh draft takes the known privacy setting as its
+                    // audience; a kept one resumes exactly as it was left.
+                    let mut draft =
+                        crate::model::StatusDraft::from_privacy(self.status_privacy.as_ref());
+                    draft.background_argb = crate::ui::status::BACKGROUNDS[0];
+                    draft.font = 0;
+                    self.status_draft = Some(draft);
+                }
+                self.account_mut().status_surface = Some(crate::model::StatusSurface::Compose);
+            }
+            Action::CloseStatusComposer => {
+                if matches!(
+                    self.account().status_surface,
+                    Some(crate::model::StatusSurface::Compose)
+                ) {
+                    self.account_mut().status_surface = None;
+                }
+            }
+            Action::OpenMyStatus => {
+                self.account_mut().status_surface = Some(crate::model::StatusSurface::Mine);
+            }
+            Action::CloseMyStatus => {
+                if matches!(
+                    self.account().status_surface,
+                    Some(crate::model::StatusSurface::Mine)
+                ) {
+                    self.account_mut().status_surface = None;
+                }
+            }
+            Action::OpenStatusViewers { id } => {
+                if self
+                    .my_statuses
+                    .iter()
+                    .any(|mine| mine.status.id == id && !mine.viewers.is_empty())
+                {
+                    self.account_mut().status_surface =
+                        Some(crate::model::StatusSurface::Viewers(id));
+                }
+            }
+            Action::CloseStatusViewers => {
+                if matches!(
+                    self.status_surface,
+                    Some(crate::model::StatusSurface::Viewers(_))
+                ) {
+                    self.account_mut().status_surface = Some(crate::model::StatusSurface::Mine);
+                }
+            }
+            Action::AskDeleteStatus { id } => {
+                self.account_mut().status_surface =
+                    Some(crate::model::StatusSurface::ConfirmDelete(id));
+            }
+            Action::CancelDeleteStatus => {
+                if matches!(
+                    self.status_surface,
+                    Some(crate::model::StatusSurface::ConfirmDelete(_))
+                ) {
+                    self.account_mut().status_surface = Some(crate::model::StatusSurface::Mine);
+                }
+            }
+            Action::StatusReply { sender, id } => {
+                let Some(status) = self
+                    .statuses
+                    .iter()
+                    .find(|status| status.sender == sender && status.id == id)
+                    .cloned()
+                else {
+                    return;
+                };
+                if self
+                    .chat(&sender)
+                    .is_some_and(|chat| chat.locked && !self.locked_folder_open())
+                {
+                    self.toast_error(crate::i18n::gettext(self.locale, "Locked chat"));
+                    return;
+                }
+                let name = self.display_name_or(&sender, status.sender_name.as_deref());
+                self.close_status_view();
+                self.apply(
+                    Action::StartChat {
+                        id: sender.clone(),
+                        name,
+                        dismiss_dialog: true,
+                    },
+                    ctx,
+                );
+                if self.open_chat.as_deref() == Some(sender.as_str()) {
+                    self.reply_to = Some(crate::model::ReplyTarget {
+                        id,
+                        chat: Some("status@broadcast".into()),
+                    });
+                    self.focus_composer = true;
                 }
             }
             Action::PlayStatusVideo { sender, id } => {
@@ -23232,6 +23331,29 @@ mod tests {
     }
 
     #[test]
+    fn viewers_of_a_status_nobody_saw_do_not_open() {
+        let (mut app, _commands) = status_app();
+        app.my_statuses = vec![my_status("mine")];
+        app.account_mut().status_surface = Some(crate::model::StatusSurface::Mine);
+        let ctx = egui::Context::default();
+        app.apply(Action::OpenStatusViewers { id: "mine".into() }, &ctx);
+        assert_eq!(
+            app.account().status_surface,
+            Some(crate::model::StatusSurface::Mine),
+            "nobody saw it, so its viewers stay shut"
+        );
+        app.my_statuses[0].viewers.push(crate::model::StatusViewer {
+            id: "15550002222@s.whatsapp.net".into(),
+            viewed_at: crate::util::now(),
+        });
+        app.apply(Action::OpenStatusViewers { id: "mine".into() }, &ctx);
+        assert_eq!(
+            app.account().status_surface,
+            Some(crate::model::StatusSurface::Viewers("mine".into()))
+        );
+    }
+
+    #[test]
     fn status_post_actions_stay_off_while_locked() {
         assert!(!allowed_while_locked(&Action::PublishStatus));
         assert!(!allowed_while_locked(&Action::RevokeStatus {
@@ -23243,6 +23365,131 @@ mod tests {
         }));
         assert!(!allowed_while_locked(&Action::PickStatusMedia));
         assert!(!allowed_while_locked(&Action::ClearStatusMedia));
+        assert!(!allowed_while_locked(&Action::OpenStatusComposer));
+        assert!(!allowed_while_locked(&Action::CloseStatusComposer));
+        assert!(!allowed_while_locked(&Action::OpenMyStatus));
+        assert!(!allowed_while_locked(&Action::CloseMyStatus));
+        assert!(!allowed_while_locked(&Action::OpenStatusViewers {
+            id: "mine".into()
+        }));
+        assert!(!allowed_while_locked(&Action::CloseStatusViewers));
+        assert!(!allowed_while_locked(&Action::AskDeleteStatus {
+            id: "mine".into()
+        }));
+        assert!(!allowed_while_locked(&Action::CancelDeleteStatus));
+        assert!(!allowed_while_locked(&Action::StatusReply {
+            sender: "15550002222@s.whatsapp.net".into(),
+            id: "theirs".into(),
+        }));
+    }
+
+    #[test]
+    fn opening_the_status_composer_resumes_a_kept_draft_and_closing_keeps_it() {
+        use crate::model::{StatusPrivacy, StatusPrivacyMode};
+        let (mut app, _commands) = status_app();
+        app.status_privacy = Some(StatusPrivacy {
+            mode: StatusPrivacyMode::Contacts,
+            users: vec![],
+        });
+        let ctx = egui::Context::default();
+        app.apply(Action::OpenStatusComposer, &ctx);
+        assert_eq!(
+            app.account().status_surface,
+            Some(crate::model::StatusSurface::Compose)
+        );
+        let draft = app.status_draft.as_ref().expect("a draft is created");
+        assert_eq!(draft.mode, Some(StatusPrivacyMode::Contacts));
+        assert_eq!(draft.background_argb, crate::ui::status::BACKGROUNDS[0]);
+        app.status_draft.as_mut().unwrap().text = "kept".into();
+        app.apply(Action::CloseStatusComposer, &ctx);
+        assert_eq!(app.account().status_surface, None);
+        app.apply(Action::OpenStatusComposer, &ctx);
+        assert_eq!(
+            app.status_draft.as_ref().unwrap().text,
+            "kept",
+            "the kept draft resumes as it was left"
+        );
+    }
+
+    #[test]
+    fn replying_to_a_status_opens_the_poster_chat_with_the_status_quote() {
+        let (mut app, _commands) = status_app();
+        let poster = "15550002222@s.whatsapp.net";
+        let now = crate::util::now();
+        app.statuses = vec![crate::model::Status {
+            id: "theirs".into(),
+            sender: poster.into(),
+            sender_name: Some("Ada".into()),
+            timestamp: now - 60,
+            expires_at: now + 3600,
+            content: crate::model::Content::text("theirs"),
+            thumbnail: None,
+            seen: true,
+            background_argb: None,
+            font: None,
+        }];
+        app.status_view = Some(crate::status::StatusView::new(poster, "theirs"));
+        app.chats
+            .push(crate::model::Chat::new(poster.into(), "Ada".into()));
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::StatusReply {
+                sender: poster.into(),
+                id: "theirs".into(),
+            },
+            &ctx,
+        );
+        assert!(app.status_view.is_none(), "the viewer closes");
+        assert_eq!(app.open_chat.as_deref(), Some(poster));
+        assert_eq!(
+            app.reply_to,
+            Some(crate::model::ReplyTarget {
+                id: "theirs".into(),
+                chat: Some("status@broadcast".into()),
+            })
+        );
+        assert!(app.focus_composer);
+    }
+
+    #[test]
+    fn replying_to_a_status_in_a_locked_chat_is_refused_with_a_toast() {
+        let (mut app, _commands) = status_app();
+        let poster = "15550002222@s.whatsapp.net";
+        let now = crate::util::now();
+        app.statuses = vec![crate::model::Status {
+            id: "theirs".into(),
+            sender: poster.into(),
+            sender_name: Some("Ada".into()),
+            timestamp: now - 60,
+            expires_at: now + 3600,
+            content: crate::model::Content::text("theirs"),
+            thumbnail: None,
+            seen: true,
+            background_argb: None,
+            font: None,
+        }];
+        app.status_view = Some(crate::status::StatusView::new(poster, "theirs"));
+        let mut chat = crate::model::Chat::new(poster.into(), "Ada".into());
+        chat.locked = true;
+        app.chats.push(chat);
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::StatusReply {
+                sender: poster.into(),
+                id: "theirs".into(),
+            },
+            &ctx,
+        );
+        assert!(app.status_view.is_some(), "the viewer stays open");
+        assert_eq!(app.reply_to, None);
+        assert_eq!(app.open_chat, None);
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error && toast.message == "Locked chat"),
+            "refused with a toast: {:?}",
+            app.toasts
+        );
     }
 
     #[test]

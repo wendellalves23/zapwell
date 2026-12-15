@@ -2678,6 +2678,17 @@ pub struct StatusDraft {
     pub sending: bool,
 }
 
+/// Which status surface, if any, covers the window for one account: the
+/// composer, our own posts, who saw one of them, or the confirmation that
+/// deletes one. Session state only, never persisted.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StatusSurface {
+    Compose,
+    Mine,
+    Viewers(String),
+    ConfirmDelete(String),
+}
+
 impl StatusDraft {
     /// A fresh draft preselected from the account's known status privacy.
     /// Only the modes a composer can offer preselect; an unknown setting
@@ -4391,6 +4402,31 @@ pub enum Action {
     PickStatusMedia,
     /// Takes the picked file back off a status draft.
     ClearStatusMedia,
+    /// Opens the status composer, resuming its draft when one is kept.
+    OpenStatusComposer,
+    /// Closes the status composer, keeping its draft for next time.
+    CloseStatusComposer,
+    /// Opens our own live statuses.
+    OpenMyStatus,
+    /// Closes our own live statuses.
+    CloseMyStatus,
+    /// Opens who has seen one of our own statuses.
+    OpenStatusViewers {
+        id: String,
+    },
+    /// Closes the viewers of our own status, back to our own statuses.
+    CloseStatusViewers,
+    /// Asks before deleting one of our own statuses.
+    AskDeleteStatus {
+        id: String,
+    },
+    /// Keeps our own status, back from its delete confirmation.
+    CancelDeleteStatus,
+    /// Replies in the poster's chat to the status being viewed.
+    StatusReply {
+        sender: String,
+        id: String,
+    },
     /// Mutes (`true`) or unmutes every followed channel.
     MuteAllChannels(bool),
     /// Joins the group of the invite being previewed.

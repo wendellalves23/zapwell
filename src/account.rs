@@ -198,6 +198,9 @@ pub struct Account {
     pub status_draft: Option<crate::model::StatusDraft>,
     /// Our own status whose deletion is on its way to WhatsApp.
     pub status_deleting: Option<String>,
+    /// Which status surface (composer, our posts, viewers, or a delete
+    /// confirmation) covers the window for this account, if any.
+    pub status_surface: Option<crate::model::StatusSurface>,
     /// How far each status's photo or video download has got, by sender and id.
     pub status_media_progress: HashMap<(String, String), u8>,
     /// Shows the status updates in the list column instead of the chats.
@@ -361,6 +364,7 @@ impl Account {
             status_privacy: None,
             status_draft: None,
             status_deleting: None,
+            status_surface: None,
             status_media_progress: HashMap::new(),
             show_status: false,
             stars: HashMap::new(),

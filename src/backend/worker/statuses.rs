@@ -459,6 +459,15 @@ impl Worker {
             self.emit(Event::StatusPublishFailed(STATUS_NO_ONE.to_owned()));
             return;
         }
+        // A picked file is measured before it is read whole into the post:
+        // past the chat attachment limit it refuses as any failed post, so
+        // the draft is kept and nothing is read.
+        if let StatusPublishKind::Media { path, .. } = &kind
+            && std::fs::metadata(path).is_ok_and(|meta| meta.len() > ATTACHMENT_DOWNLOAD_LIMIT)
+        {
+            self.emit(Event::StatusPublishFailed(STATUS_POST_FAILED.to_owned()));
+            return;
+        }
         let Some(client) = self.connected_client() else {
             self.emit(Event::StatusPublishFailed(STATUS_NOT_CONNECTED.to_owned()));
             return;
@@ -1332,6 +1341,42 @@ mod tests {
                 .is_empty()
         );
         assert!(inbox.try_recv().is_err(), "nothing was sent");
+    }
+
+    /// A picked file past the attachment limit refuses before it is read,
+    /// with the generic failure, even before any connection is offered.
+    #[test]
+    fn an_oversized_picked_file_is_refused_before_it_is_read() {
+        let (mut worker, events, mut inbox, _wa) = super::super::receipt_tests::worker();
+        ready_to_post(&mut worker);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.jpg");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(crate::model::ATTACHMENT_DOWNLOAD_LIMIT + 1)
+            .unwrap();
+        drop(file);
+        worker.publish_status(
+            StatusPublishKind::Media {
+                path,
+                caption: None,
+            },
+            StatusPrivacyMode::Contacts,
+            vec![],
+            false,
+        );
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            Event::StatusPublishFailed(ref error) if error == STATUS_POST_FAILED
+        ));
+        assert!(inbox.try_recv().is_err(), "nothing was sent");
+        assert!(
+            worker
+                .archive
+                .my_statuses(OWN_ME, crate::util::now())
+                .unwrap()
+                .is_empty(),
+            "nothing was filed"
+        );
     }
 
     fn text_kind() -> StatusPublishKind {

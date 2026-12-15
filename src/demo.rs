@@ -2308,6 +2308,9 @@ fn wallpaper_image_sample(app: &mut App) {
 fn status_sample(app: &mut App, page: &str) {
     let now = crate::util::now();
     let (photo, _) = sample_files(app);
+    // A clip that need not decode: its name is what the video placeholder shows.
+    let clip = app.dirs.media_cache_dir().join("clip.mp4");
+    let _ = std::fs::write(&clip, b"synthetic clip");
     let ada = SAMPLES[0].id;
     let jonas = JONAS;
     app.page = Page::Chats;
@@ -2347,7 +2350,7 @@ fn status_sample(app: &mut App, page: &str) {
                     width: None,
                     height: None,
                     album: None,
-                    path: Some(photo),
+                    path: Some(photo.clone()),
                     state: crate::model::MediaState::Idle,
                 },
                 motion: None,
@@ -2382,6 +2385,149 @@ fn status_sample(app: &mut App, page: &str) {
             font: None,
         },
     ];
+    // Our own live posts: a text one two viewers have seen, and a photo one
+    // nobody has, with the phone's plain contacts-only privacy setting.
+    app.my_statuses = vec![
+        crate::model::MyStatus {
+            status: crate::model::Status {
+                id: "mine-photo".into(),
+                sender: ME.into(),
+                sender_name: None,
+                timestamp: now - 5 * 60 * 60,
+                expires_at: now + 19 * 60 * 60,
+                content: Content::Image {
+                    caption: Some("Morning light in the studio.".into()),
+                    media: Media {
+                        mime: "image/jpeg".into(),
+                        size: 0,
+                        width: None,
+                        height: None,
+                        album: None,
+                        path: Some(photo.clone()),
+                        state: crate::model::MediaState::Idle,
+                    },
+                    motion: None,
+                },
+                thumbnail: Some(sample_thumbnail(3)),
+                seen: true,
+                background_argb: None,
+                font: None,
+            },
+            recipients: vec![ada.into(), jonas.into()],
+            viewers: vec![],
+        },
+        crate::model::MyStatus {
+            status: crate::model::Status {
+                id: "mine-text".into(),
+                sender: ME.into(),
+                sender_name: None,
+                timestamp: now - 2 * 60 * 60,
+                expires_at: now + 22 * 60 * 60,
+                content: Content::text("Studio notes, before the long way home."),
+                thumbnail: None,
+                seen: true,
+                background_argb: Some(0xff1e6e4f),
+                font: Some(0),
+            },
+            recipients: vec![ada.into(), jonas.into(), SAMPLES[2].id.into()],
+            viewers: vec![
+                crate::model::StatusViewer {
+                    id: ada.into(),
+                    viewed_at: now - 90 * 60,
+                },
+                crate::model::StatusViewer {
+                    id: SAMPLES[2].id.into(),
+                    viewed_at: now - 80 * 60,
+                },
+            ],
+        },
+        crate::model::MyStatus {
+            status: crate::model::Status {
+                id: "mine-video".into(),
+                sender: ME.into(),
+                sender_name: None,
+                timestamp: now - 8 * 60 * 60,
+                expires_at: now + 16 * 60 * 60,
+                content: Content::Video {
+                    caption: Some("Studio walkthrough.".into()),
+                    media: Media {
+                        mime: "video/mp4".into(),
+                        size: 0,
+                        width: None,
+                        height: None,
+                        album: None,
+                        path: Some(clip.clone()),
+                        state: crate::model::MediaState::Idle,
+                    },
+                    seconds: Some(12),
+                    gif: false,
+                    note: false,
+                },
+                thumbnail: None,
+                seen: true,
+                background_argb: None,
+                font: None,
+            },
+            recipients: vec![ada.into()],
+            viewers: vec![],
+        },
+    ];
+    app.status_privacy = Some(crate::model::StatusPrivacy {
+        mode: crate::model::StatusPrivacyMode::Contacts,
+        users: vec![],
+    });
+    match page {
+        "status-compose" => {
+            app.status_draft = Some(crate::model::StatusDraft {
+                text: "A quiet morning in the studio.".into(),
+                background_argb: crate::ui::status::BACKGROUNDS[0],
+                ..Default::default()
+            });
+            app.account_mut().status_surface = Some(crate::model::StatusSurface::Compose);
+        }
+        "status-compose-media" => {
+            app.status_draft = Some(crate::model::StatusDraft {
+                media: true,
+                media_path: Some(photo),
+                caption: "Morning light in the studio.".into(),
+                mode: Some(crate::model::StatusPrivacyMode::Contacts),
+                ..Default::default()
+            });
+            app.account_mut().status_surface = Some(crate::model::StatusSurface::Compose);
+        }
+        "status-compose-video" => {
+            app.status_draft = Some(crate::model::StatusDraft {
+                media: true,
+                media_path: Some(clip),
+                caption: "Studio walkthrough.".into(),
+                mode: Some(crate::model::StatusPrivacyMode::Contacts),
+                ..Default::default()
+            });
+            app.account_mut().status_surface = Some(crate::model::StatusSurface::Compose);
+        }
+        "status-audience" => {
+            app.status_draft = Some(crate::model::StatusDraft {
+                text: "only the people picked".into(),
+                background_argb: crate::ui::status::BACKGROUNDS[0],
+                mode: Some(crate::model::StatusPrivacyMode::AllowList),
+                picks: vec![ada.into()],
+                ..Default::default()
+            });
+            app.account_mut().status_surface = Some(crate::model::StatusSurface::Compose);
+        }
+        "status-mine" => {
+            app.account_mut().status_surface = Some(crate::model::StatusSurface::Mine);
+        }
+        "status-viewers" => {
+            app.account_mut().status_surface =
+                Some(crate::model::StatusSurface::Viewers("mine-text".into()));
+        }
+        "status-viewers-empty" => {
+            app.account_mut().status_surface =
+                Some(crate::model::StatusSurface::Viewers("mine-photo".into()));
+        }
+        _ => {}
+    }
     if page == "status-viewer" {
         app.status_view = Some(crate::status::StatusView::new(ada, "status-photo"));
     }
@@ -5471,7 +5617,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "starred" => starred_sample(app, None),
             "star-menu" => starred_sample(app, Some("ada-link")),
-            "status" | "status-unseen" | "status-viewer" => status_sample(app, part),
+            "status"
+            | "status-unseen"
+            | "status-viewer"
+            | "status-compose"
+            | "status-compose-media"
+            | "status-compose-video"
+            | "status-audience"
+            | "status-mine"
+            | "status-viewers"
+            | "status-viewers-empty" => status_sample(app, part),
             "react-picker" => {
                 let chat = SAMPLES[0].id.to_owned();
                 app.reaction_target = Some((chat, "ada-link".into()));
@@ -11656,6 +11811,13 @@ mod tests {
             "status",
             "status-unseen",
             "status-viewer",
+            "status-compose",
+            "status-compose-media",
+            "status-compose-video",
+            "status-audience",
+            "status-mine",
+            "status-viewers",
+            "status-viewers-empty",
             "star-menu",
             "react-picker",
             "react-picker-empty",
@@ -14036,6 +14198,24 @@ mod tests {
             ("status-unseen", narrow),
             ("status-viewer", wide),
             ("status-viewer", narrow),
+            ("status-compose", wide),
+            ("status-compose", narrow),
+            ("status-compose", egui::vec2(400.0, 300.0)),
+            ("status-compose-media", wide),
+            ("status-compose-media", narrow),
+            ("status-compose-media", egui::vec2(400.0, 300.0)),
+            ("status-compose-video", wide),
+            ("status-compose-video", narrow),
+            ("status-audience", wide),
+            ("status-audience", narrow),
+            ("status-audience", egui::vec2(400.0, 300.0)),
+            ("status-mine", wide),
+            ("status-mine", narrow),
+            ("status-mine", egui::vec2(400.0, 300.0)),
+            ("status-viewers", wide),
+            ("status-viewers", narrow),
+            ("status-viewers", egui::vec2(400.0, 300.0)),
+            ("status-viewers-empty", wide),
         ] {
             let mut app = app();
             let ctx = egui::Context::default();
@@ -14076,6 +14256,407 @@ mod tests {
                 .any(|command| matches!(command, crate::backend::Command::DownloadStatus { .. })),
             "clicking the photo asks the worker for it"
         );
+    }
+
+    /// Clicks the centre of `rect` over two frames and settles, as a
+    /// reader's click would leave the window.
+    fn click_rect(app: &mut App, ctx: &egui::Context, rect: egui::Rect) {
+        let down = egui::Event::PointerButton {
+            pos: rect.center(),
+            pressed: true,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let up = egui::Event::PointerButton {
+            pos: rect.center(),
+            pressed: false,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            app,
+            ctx,
+            vec![egui::Event::PointerMoved(rect.center()), down],
+        );
+        frame_with(app, ctx, vec![up]);
+        render(app, ctx);
+    }
+
+    fn temp_rect(ctx: &egui::Context, id: egui::Id) -> egui::Rect {
+        ctx.data(|data| data.get_temp::<egui::Rect>(id))
+            .unwrap_or_else(|| panic!("no rect laid out for {id:?}"))
+    }
+
+    /// A text status's stage is painted in the colour it was posted with.
+    #[test]
+    fn a_text_status_stage_paints_its_posted_background() {
+        let mut app = app();
+        apply_flags(&mut app, Some("status"));
+        app.status_view = Some(crate::status::StatusView::new(JONAS, "status-text"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        // Let the viewer's fade-in finish, as a reader's eye would.
+        for _ in 0..8 {
+            render(&mut app, &ctx);
+        }
+        let clipped = frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let mut rects = Vec::new();
+        fn flatten(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.into_iter().for_each(|s| flatten(s, out)),
+                shape => out.push(shape),
+            }
+        }
+        for shape in clipped {
+            flatten(shape.shape, &mut rects);
+        }
+        let green = egui::Color32::from_rgba_unmultiplied(0x1e, 0x6e, 0x4f, 255);
+        assert!(
+            rects
+                .iter()
+                .any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == green)),
+            "no stage rect filled {green:?}; fills: {:?}",
+            rects
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect) => Some(rect.fill),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// The composer starts quiet: no audience, no post; a ground, an
+    /// audience mode and a pick each land on the draft, and only then does
+    /// Post go out. Escape closes it and keeps the draft.
+    #[test]
+    fn the_status_composer_picks_an_audience_before_it_can_post() {
+        use crate::model::{StatusPrivacyMode, StatusSurface};
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("status-compose"));
+        render(&mut app, &ctx);
+        let _ = app.backend.take_demo_commands();
+        let draft = app.status_draft.clone().expect("the composer has a draft");
+        assert_eq!(draft.mode, None, "the quiet start chooses nobody");
+        assert!(!crate::ui::status::can_post(&draft, 0, true));
+        // Post while quiet sends nothing.
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::post_button_id()),
+        );
+        assert!(
+            !app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::PublishStatus { .. })),
+            "no audience, no post"
+        );
+        // A ground lands on the draft.
+        let blue = crate::ui::status::BACKGROUNDS[3];
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::background_swatch_id(blue)),
+        );
+        assert_eq!(app.status_draft.as_ref().unwrap().background_argb, blue);
+        // "Only share with" opens the checklist; a pick resolves to them.
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::audience_mode_id(2)),
+        );
+        assert_eq!(
+            app.status_draft.as_ref().unwrap().mode,
+            Some(StatusPrivacyMode::AllowList)
+        );
+        assert_eq!(
+            crate::ui::status::audience_count(&app, app.status_draft.as_ref().unwrap()),
+            0,
+            "nobody picked yet"
+        );
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        // The first laid-out checklist row (a push name sorts by its "~").
+        let ada = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Dorothy Vaughan")
+            .map(|(_, _, centre)| *centre)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no checklist row for Dorothy among: {:?}",
+                    nodes
+                        .iter()
+                        .map(|(label, _, _)| label.as_str())
+                        .collect::<Vec<_>>()
+                )
+            });
+        click_rect(
+            &mut app,
+            &ctx,
+            egui::Rect::from_center_size(ada, egui::Vec2::splat(20.0)),
+        );
+        let draft = app.status_draft.as_ref().unwrap().clone();
+        assert_eq!(draft.picks, [DOROTHY]);
+        let resolved = crate::ui::status::audience_count(&app, &draft);
+        assert_eq!(resolved, 1);
+        assert!(crate::ui::status::can_post(&draft, resolved, true));
+        // Now Post goes out with the draft as composed.
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::post_button_id()),
+        );
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    crate::backend::Command::PublishStatus {
+                        mode: StatusPrivacyMode::AllowList,
+                        ..
+                    }
+                )),
+            "the post went out to the picked audience"
+        );
+        // Escape closes the composer and keeps what was written, even
+        // from inside its text field, as with every dialog.
+        let field = ctx
+            .read_response(egui::Id::unique("status-compose-text"))
+            .expect("the text field is laid out");
+        click_rect(&mut app, &ctx, field.rect);
+        assert!(
+            ctx.memory(|memory| memory.has_focus(field.id)),
+            "the text field has focus"
+        );
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.account().status_surface, None, "Escape closed it");
+        assert!(
+            app.status_draft.is_some(),
+            "the draft is kept for next time"
+        );
+        assert_eq!(
+            app.account().status_surface,
+            None::<StatusSurface>,
+            "still closed"
+        );
+    }
+
+    /// Our own statuses list their viewers oldest first, and a delete goes
+    /// behind its one-line confirmation before anything is revoked.
+    #[test]
+    fn my_statuses_open_their_viewers_and_delete_behind_a_confirmation() {
+        use crate::model::StatusSurface;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("status-mine"));
+        render(&mut app, &ctx);
+        let _ = app.backend.take_demo_commands();
+        // Our own clip shows its name under its play badge, not a blank picture.
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text == "clip.mp4"),
+            "the video thumb names its file: {texts:?}"
+        );
+        // The viewers button on the seen post opens its viewers.
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let viewers = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Viewers")
+            .map(|(_, _, centre)| *centre)
+            .expect("the seen post offers Viewers");
+        click_rect(
+            &mut app,
+            &ctx,
+            egui::Rect::from_center_size(viewers, egui::Vec2::splat(20.0)),
+        );
+        assert_eq!(
+            app.account().status_surface,
+            Some(StatusSurface::Viewers("mine-text".into()))
+        );
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(texts.iter().any(|text| text == "Ada Lovelace"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "Grace Hopper"), "{texts:?}");
+        assert!(
+            !texts.iter().any(|text| text == "No viewers yet"),
+            "{texts:?}"
+        );
+        // Escape returns to our posts, and Delete asks first.
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        assert_eq!(
+            app.account().status_surface,
+            Some(StatusSurface::Mine),
+            "viewers close back to our posts"
+        );
+        render(&mut app, &ctx);
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::my_status_delete_id("mine-text")),
+        );
+        assert_eq!(
+            app.account().status_surface,
+            Some(StatusSurface::ConfirmDelete("mine-text".into()))
+        );
+        assert!(
+            !app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::RevokeStatus { .. })),
+            "asking deletes nothing"
+        );
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::confirm_delete_button_id()),
+        );
+        assert_eq!(app.status_deleting.as_deref(), Some("mine-text"));
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    crate::backend::Command::RevokeStatus { id } if id == "mine-text"
+                )),
+            "confirming revokes the post"
+        );
+        assert_eq!(
+            app.account().status_surface,
+            Some(StatusSurface::Mine),
+            "back to our posts while WhatsApp answers"
+        );
+        // A second post while one is live goes through New status here.
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::new_status_button_id()),
+        );
+        assert_eq!(
+            app.account().status_surface,
+            Some(StatusSurface::Compose),
+            "New status opens the composer over our posts"
+        );
+        assert!(app.status_draft.is_some(), "the composer has its draft");
+    }
+
+    /// A picked clip in the composer shows its play badge and file name in
+    /// the picture's box, where the image loader would draw nothing.
+    #[test]
+    fn a_picked_clip_shows_its_name_in_the_composer() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("status-compose-video"));
+        render(&mut app, &ctx);
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text == "clip.mp4"),
+            "the clip preview names its file: {texts:?}"
+        );
+    }
+
+    /// Replying from the viewer opens the poster's chat quoting the status:
+    /// the chip names the poster and the update, and once the status is
+    /// gone it says so instead.
+    #[test]
+    fn replying_to_a_status_quotes_it_in_the_poster_chat() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("status-viewer"));
+        render(&mut app, &ctx);
+        click_rect(
+            &mut app,
+            &ctx,
+            temp_rect(&ctx, crate::ui::status::reply_button_id()),
+        );
+        assert!(app.status_view.is_none(), "the viewer closed");
+        assert_eq!(app.open_chat.as_deref(), Some(SAMPLES[0].id));
+        assert_eq!(
+            app.reply_to,
+            Some(crate::model::ReplyTarget {
+                id: "status-photo".into(),
+                chat: Some("status@broadcast".into()),
+            })
+        );
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        for wanted in [
+            "Ada Lovelace",
+            "Status update",
+            "Photo: The engine room, finally quiet.",
+        ] {
+            assert!(
+                texts.iter().any(|text| text == wanted),
+                "{wanted:?} in {texts:?}"
+            );
+        }
+        // Once the status has expired the chip says it is unavailable.
+        let now = crate::util::now();
+        for status in &mut app.statuses {
+            if status.id == "status-photo" {
+                status.expires_at = now - 1;
+            }
+        }
+        render(&mut app, &ctx);
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "Original status unavailable"),
+            "{texts:?}"
+        );
+    }
+
+    /// The status surfaces' new words are not in the pt-BR catalog yet, so
+    /// they read in English there until the maintainer regenerates it.
+    #[test]
+    fn new_status_words_are_not_in_the_portuguese_catalog_yet() {
+        for label in [
+            "New status",
+            "Photo or video",
+            "Exclude contacts",
+            "Only share with",
+            "Who can see this status",
+            "Use as my default for new statuses",
+            "{count} will see this status",
+            "My status",
+            "Add a status update",
+            "Write a status update",
+            "Choose photo or video",
+            "Change photo or video",
+            "Delete this status update?",
+            "People who received it will no longer see it.",
+            "No viewers yet",
+            "You have no live status updates",
+            "Original status unavailable",
+            "Status update",
+            "{} hour left",
+            "{} hours left",
+            "{} minute left",
+            "{} minutes left",
+            "Choose who can see this status",
+            "Seen by {count}",
+            "Your phone's custom status list is not supported here. You can still choose who sees this post.",
+        ] {
+            assert!(
+                !crate::i18n::Locale::PortugueseBrazil.translates(label),
+                "{label:?} is in the pt-BR catalog already; strengthen this check"
+            );
+        }
     }
 
     /// The quick switcher fits a wide window and a narrow one: the search
@@ -28708,6 +29289,7 @@ mod tests {
                     Stop::Chats,
                     Stop::Calls,
                     Stop::Starred,
+                    Stop::Status,
                     Stop::Archived,
                     Stop::Locked,
                     Stop::Settings,
@@ -28827,6 +29409,7 @@ mod tests {
                         Stop::Chats,
                         Stop::Calls,
                         Stop::Starred,
+                        Stop::Status,
                         Stop::Archived,
                         Stop::Locked,
                         Stop::Settings,
@@ -32060,13 +32643,21 @@ mod rail_tests {
                 assert!(rail.contains_rect(*rect), "{macos}: {rect:?} in {rail:?}");
             }
             assert!(top[0].bottom() <= top[1].top());
-            // Starred heads the bottom group, a plate and a gap above
-            // Archived, or Settings when nothing is archived or locked.
-            let below = if Destination::Archived.offered(&app) {
-                destination_rect(&ctx, Destination::Archived)
-            } else {
-                settings
-            };
+            // Starred heads the bottom group, a plate and a gap above the
+            // next bottom button the rail offers (Status while linked,
+            // then Archived, Snoozed, Scheduled and Locked, or Settings
+            // when none of them is offered).
+            let below = [
+                Destination::Status,
+                Destination::Archived,
+                Destination::Snoozed,
+                Destination::Scheduled,
+                Destination::Locked,
+            ]
+            .into_iter()
+            .find(|destination| destination.offered(&app))
+            .map(|destination| destination_rect(&ctx, destination))
+            .unwrap_or(settings);
             assert!(
                 (below.top() - starred.bottom() - 8.0).abs() < 0.5,
                 "{macos}: Starred directly above the next bottom button: {starred:?} {below:?}"

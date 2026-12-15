@@ -316,21 +316,52 @@ Click **Chats** in the rail, or press Escape, to go back to the chats.
 
 ## Status updates
 
-**Development builds** show the status updates your contacts post. While a
-status is live, **Status** in the rail on the left of the chat list, under
-**Starred**, lists one row per contact with their picture, the time of their
-latest update, and how many updates they posted. A ring around a picture and
-the count in the rail mark a contact whose updates this computer has not shown
-yet; that mark is local and nothing is sent to WhatsApp. Clicking a row opens
-the viewer, where Left and Right step through the updates, Space advances a
-text or photo (and plays or pauses a video), and Escape closes it. Text shows
-in full, photos and videos fill the stage, and a clip plays inside the viewer.
+**Development builds** show the status updates your contacts post, and post
+your own. **Status** in the rail on the left of the chat list, under
+**Starred**, is there while your account is linked (so you can post) and while
+any status is live. **My status** sits at the top of its list: with nothing of
+yours live, it invites you to add one; with a post of yours live, it shows
+your picture ringed, your latest update, how long it has left, and how many
+people have seen it. Under it, one row per contact lists their picture, the
+time of their latest update, and how many updates they posted. A ring around
+a contact's picture and the count in the rail mark updates this computer has
+not shown yet; that mark is local and nothing is sent to WhatsApp. Clicking a
+row opens the viewer, where Left and Right step through the updates, Space
+advances a text or photo (and plays or pauses a video), and **Reply** opens
+that contact's chat with the status quoted in the composer, so your answer
+replies to the update itself. Escape closes the viewer. Text shows in full on
+the colour it was posted with, photos and videos fill the stage, and a clip
+plays inside the viewer.
 
-A status disappears 24 hours after it was posted, from the list, the viewer,
-and this computer's encrypted archive. Status updates never appear in the chat
-list, the unread count, search, notifications, or read receipts, and they are
-not replied to. ZapWell does not post status updates or mention groups in one;
-use WhatsApp Web or your phone for those.
+To post, click **My status** when nothing of yours is live. The composer
+posts styled text on a chosen background colour, or a photo or video with an
+optional caption. **Who can see this status** offers **All contacts**,
+**Exclude contacts**, and **Only share with** (a searchable checklist);
+nothing is preselected until you choose or your phone's known status privacy
+setting supplies the choice, people you have blocked are never included, and
+the count under the choice is who ZapWell resolved as the audience: delivery
+to someone WhatsApp cannot reach from that choice (for example a contact
+known only by a privacy id) can still fail, and the post goes to everyone
+else. Tick **Use as my default for new statuses** to save the choice as your
+status privacy setting, which syncs with your phone over WhatsApp's usual
+setting sync. A custom list set on your phone is not supported here: the
+composer says so, and the choice you make for the post still works. A status
+disappears 24 hours after it was posted, from the list, the viewer, and this
+computer's encrypted archive.
+
+Clicking **My status** with a post of yours live lists your own updates,
+newest first, each with when it was posted and how long it has left. **Seen
+by** and **Viewers** name the people WhatsApp recorded as seeing it, oldest
+view first. **Delete** asks once ("People who received it will no longer see
+it") before taking the update down on WhatsApp; until WhatsApp accepts, the
+post stays. Statuses posted from your phone are not listed under **My status**
+yet; only ones posted from ZapWell are.
+
+Seeing a contact's status in ZapWell stays on this computer: no receipt goes
+to them, so they will not see you in their viewers from ZapWell yet. Status
+updates never appear in the chat list, the unread count, search, or
+notifications. A reply whose quoted status has expired is refused, with the
+composer saying the original status is unavailable.
 
 ## Pinned messages
 

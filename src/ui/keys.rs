@@ -40,6 +40,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         editor_keys(app, ctx);
         return;
     }
+    if app.account().status_surface.is_some() {
+        status_surface_keys(app, ctx);
+        return;
+    }
     if app.status_view.is_some() {
         status_keys(app, ctx);
         return;
@@ -804,6 +808,30 @@ pub(crate) fn take_exact(input: &mut egui::InputState, modifiers: Modifiers, key
 /// key acting on each repeat.
 fn take_space_or_enter(input: &mut egui::InputState) -> bool {
     take_plain(input, Key::Space) || take_plain(input, Key::Enter)
+}
+
+/// Handles keys while a status surface (the composer, our own posts, their
+/// viewers, or deleting one) is open: Escape closes the one on screen, as
+/// with every dialog, fields included, and no other shortcut reaches the
+/// chats behind it. Typing is left to the composer's own fields.
+fn status_surface_keys(app: &mut App, ctx: &egui::Context) {
+    let close = match app.account().status_surface.clone() {
+        Some(crate::model::StatusSurface::Compose) => Some(Action::CloseStatusComposer),
+        Some(crate::model::StatusSurface::Mine) => Some(Action::CloseMyStatus),
+        Some(crate::model::StatusSurface::Viewers(_)) => Some(Action::CloseStatusViewers),
+        Some(crate::model::StatusSurface::ConfirmDelete(_)) => Some(Action::CancelDeleteStatus),
+        None => None,
+    };
+    let Some(close) = close else {
+        return;
+    };
+    let mut actions = Vec::new();
+    ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Escape) {
+            actions.push(close);
+        }
+    });
+    app.actions.extend(actions);
 }
 
 /// Handles keys while the status viewer is open: Escape closes it, Left and
