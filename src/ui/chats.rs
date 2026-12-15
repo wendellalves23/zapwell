@@ -1673,6 +1673,45 @@ pub(super) fn contact_row(app: &mut App, ui: &mut egui::Ui, contact: &Contact, s
     }
 }
 
+/// The row New chat offers for a typed number that parses valid and
+/// matches no contact or chat: the phone icon on the accent colour
+/// where a photo would be, and the full `Message {number}` label as its
+/// accessible name. Clicking it starts the chat by number; no contact
+/// is saved. Drawn like an action row, highlighted like a person row
+/// when it is the entry Enter would take.
+pub(super) fn message_number_row(
+    app: &App,
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let response = action_row(app, ui, Icon::Phone, label, selected);
+    // The typed row is what Enter activates, so when it is the selected
+    // entry it scrolls into view once, like person_row's highlight: if
+    // the list was scrolled down, the Enter target must become visible.
+    let revealed = revealed_row_id();
+    if selected {
+        if ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(revealed))
+            .as_deref()
+            != Some(label)
+        {
+            response.scroll_to_me(Some(egui::Align::Center));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(revealed, label.to_owned()));
+        }
+    } else if ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(revealed))
+        .as_deref()
+        == Some(label)
+    {
+        ui.ctx().data_mut(|data| data.remove::<String>(revealed));
+    }
+    response
+}
+
 /// Offers the chat with ourselves, as "Name (You)" over "Message yourself".
 pub(super) fn self_row(app: &mut App, ui: &mut egui::Ui) {
     let Some(me) = app.me.clone() else {
@@ -1693,7 +1732,13 @@ pub(super) fn revealed_row_id() -> egui::Id {
 /// A row that starts something, drawn like a person's: an icon on the
 /// accent colour where the photo would be. New chat's New group and Add
 /// contact.
-pub(super) fn action_row(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+pub(super) fn action_row(
+    app: &App,
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
     let palette = app.palette;
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::ROW_HEIGHT),
@@ -1702,7 +1747,9 @@ pub(super) fn action_row(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) 
     theme::reveal_focus(&response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if ui.is_rect_visible(rect) {
-        if response.hovered() || response.has_focus() {
+        if selected {
+            widgets::row_highlight(ui, &palette, rect, palette.surface_active);
+        } else if response.hovered() || response.has_focus() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
         let circle =

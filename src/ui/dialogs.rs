@@ -642,27 +642,57 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     if ui.memory(|memory| memory.focused().is_none()) {
         search.request_focus();
     }
+    // The typed-number row (#27): the search text parsed against the
+    // field's default country, cached in temp data per exact text and
+    // country because this dialog redraws every frame and a parse
+    // costs milliseconds. A mostly-digits near miss shows the one
+    // quiet hint under the field.
+    let default_country = crate::phone_input::default_country_cached(
+        ui.ctx(),
+        app.last_phone_country,
+        app.me.as_deref(),
+        app.locale,
+    );
+    let typed = typed_number_cached(ui.ctx(), &app.new_chat_search, default_country);
+    if matches!(typed, crate::phone_input::TypedNumber::MostlyDigits) {
+        theme::text(
+            ui,
+            crate::i18n::gettext(app.locale, "Include the country code, for example +{dial}")
+                .replace("{dial}", &default_country.dial.to_string()),
+            theme::regular(12.5),
+            palette.secondary,
+        );
+    }
     let needle = crate::util::search_key(app.new_chat_search.trim());
     let contacts = contact_choices(app, &needle);
     let offer_self = app.offers_self(&needle);
-    if let Some(contact) = contacts
-        .first()
-        .filter(|_| open_first && !needle.is_empty())
-    {
-        let name = app.display_name(&contact.id);
-        app.actions.push(Action::StartChat {
-            id: contact.id.clone(),
-            name,
-            dismiss_dialog: true,
-        });
+    let typed_offer = typed_offer(app, &contacts, &typed);
+    // Enter opens the typed row when one is offered (a full valid number
+    // typed is unambiguous intent); otherwise the first contact, exactly
+    // as before.
+    if open_first {
+        if let Some((id, e164)) = &typed_offer {
+            app.actions.push(Action::StartChat {
+                id: id.clone(),
+                name: crate::util::phone(e164),
+                dismiss_dialog: true,
+            });
+        } else if let Some(contact) = contacts.first().filter(|_| !needle.is_empty()) {
+            let name = app.display_name(&contact.id);
+            app.actions.push(Action::StartChat {
+                id: contact.id.clone(),
+                name,
+                dismiss_dialog: true,
+            });
+        }
     }
     // The list is as tall as its rows, up to the space the dialog has, so a
     // search with few matches gives a short list and many give a full one.
     // Its height comes from this frame's rows, not last frame's size.
-    let listed = if contacts.is_empty() && !offer_self {
+    let listed = if contacts.is_empty() && !offer_self && typed_offer.is_none() {
         1
     } else {
-        contacts.len() + usize::from(offer_self)
+        contacts.len() + usize::from(offer_self) + usize::from(typed_offer.is_some())
     };
     let rows = 2 + listed;
     let spacing = ui.spacing().item_spacing.y;
@@ -677,17 +707,28 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
             // New group and Add contact head the list, then "Message
             // yourself", as on the phone.
             let new_group = crate::i18n::gettext(app.locale, "New group");
-            if super::chats::action_row(app, ui, Icon::Users, &new_group).clicked() {
+            if super::chats::action_row(app, ui, Icon::Users, &new_group, false).clicked() {
                 app.actions.push(Action::StartNewGroup);
             }
             let add_contact = crate::i18n::gettext(app.locale, "Add contact");
-            if super::chats::action_row(app, ui, Icon::Plus, &add_contact).clicked() {
+            if super::chats::action_row(app, ui, Icon::Plus, &add_contact, false).clicked() {
                 app.actions.push(Action::ShowDialog(Dialog::NewContact));
             }
             if offer_self {
                 super::chats::self_row(app, ui);
             }
-            if contacts.is_empty() && !offer_self {
+            if let Some((id, e164)) = &typed_offer {
+                let label = crate::i18n::gettext(app.locale, "Message {number}")
+                    .replace("{number}", &crate::util::phone(e164));
+                if super::chats::message_number_row(app, ui, &label, true).clicked() {
+                    app.actions.push(Action::StartChat {
+                        id: id.clone(),
+                        name: crate::util::phone(e164),
+                        dismiss_dialog: true,
+                    });
+                }
+            }
+            if contacts.is_empty() && !offer_self && typed_offer.is_none() {
                 // No row is drawn to forget the one scrolled into view last.
                 ui.ctx()
                     .data_mut(|data| data.remove::<String>(super::chats::revealed_row_id()));
@@ -699,12 +740,67 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
             for (index, contact) in contacts.into_iter().enumerate() {
-                let selected = index == 0 && !needle.is_empty();
+                let selected = index == 0 && !needle.is_empty() && typed_offer.is_none();
                 ui.push_id(&contact.id, |ui| {
                     super::chats::contact_row(app, ui, &contact, selected)
                 });
             }
         });
+}
+
+/// The temp-data key the typed-number parse for one exact search text
+/// under one default country is cached under.
+pub(crate) fn typed_number_cache_id(text: &str, default: &crate::phone_input::Country) -> egui::Id {
+    egui::Id::unique((
+        "new-chat-typed-number",
+        text.to_owned(),
+        default.id.as_ref().to_owned(),
+    ))
+}
+
+/// The parse of the New chat search `text` under `default`, cached in
+/// temp data: the dialog redraws every frame and a parse costs
+/// milliseconds, while the text only changes on a keystroke.
+fn typed_number_cached(
+    ctx: &egui::Context,
+    text: &str,
+    default: &'static crate::phone_input::Country,
+) -> crate::phone_input::TypedNumber {
+    let key = typed_number_cache_id(text, default);
+    if let Some(cached) = ctx.data(|data| data.get_temp(key)) {
+        return cached;
+    }
+    let parsed = crate::phone_input::parse_typed_number(text, default);
+    ctx.data_mut(|data| data.insert_temp(key, parsed.clone()));
+    parsed
+}
+
+/// The typed number New chat offers beside its contacts, when the search
+/// text parses valid and matches no saved contact, no listed choice and
+/// no existing chat -- and is not our own number (that stays with the
+/// Message yourself row and its locked-self protections, never this
+/// row). Returns the canonical chat id and the E.164 digits.
+fn typed_offer(
+    app: &App,
+    contacts: &[crate::model::Contact],
+    typed: &crate::phone_input::TypedNumber,
+) -> Option<(String, String)> {
+    let crate::phone_input::TypedNumber::Valid { e164, .. } = typed else {
+        return None;
+    };
+    if app.me.as_deref().and_then(crate::model::phone_of) == Some(e164.as_str()) {
+        return None;
+    }
+    let canonical = format!("{e164}@s.whatsapp.net");
+    let already_offered = app.contacts.contains_key(&canonical)
+        || contacts
+            .iter()
+            .any(|contact| crate::model::phone_of(&contact.id) == Some(e164.as_str()))
+        || app
+            .chats
+            .iter()
+            .any(|chat| chat.phone() == Some(e164.as_str()));
+    (!already_offered).then(|| (canonical, e164.clone()))
 }
 
 /// The people New chat and New call offer, by name: the contacts and the
@@ -723,6 +819,11 @@ pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Cont
                 });
         }
     }
+    // Number matching also compares the needle's digits alone (when it
+    // has no letters), so a saved contact is found when the reader types
+    // its number spaced or punctuated ("+55 11 98765-4321" against the
+    // stored digits).
+    let needle_digits = crate::phone_input::needle_digits(needle);
     let mut contacts: Vec<_> = contacts
         .into_values()
         .filter(|contact| {
@@ -734,8 +835,10 @@ pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Cont
                         &crate::util::search_key(&app.display_name(&contact.id)),
                         needle,
                     )
-                    || crate::model::phone_of(&contact.id)
-                        .is_some_and(|phone| phone.contains(needle)))
+                    || crate::model::phone_of(&contact.id).is_some_and(|phone| {
+                        phone.contains(needle)
+                            || (!needle_digits.is_empty() && phone.contains(&needle_digits))
+                    }))
         })
         .collect();
     contacts.sort_by_key(|contact| crate::util::search_key(&app.display_name(&contact.id)));

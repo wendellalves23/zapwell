@@ -655,6 +655,25 @@ fn strip_trunk(country: &Country, digits: &str) -> String {
     digits.to_owned()
 }
 
+/// The ASCII digits of `text`, everything else dropped. Search code
+/// compares these against stored numbers so a spaced or punctuated
+/// number typed by the reader still finds its contact.
+pub fn digits_only(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_digit()).collect()
+}
+
+/// The digits of a search needle, for comparing against stored numbers:
+/// only when the needle carries no letters. A needle like `maria11`
+/// must not phone-match every number containing `11`; spaced or
+/// punctuated numbers and plain digit fragments (no letters) still do.
+pub fn needle_digits(needle: &str) -> String {
+    if needle.chars().any(char::is_alphabetic) {
+        String::new()
+    } else {
+        digits_only(needle)
+    }
+}
+
 /// Parses free text from the New chat search field (#27) into a number, a
 /// mostly-digits near miss, or nothing. A leading `+` must pass the
 /// `international_phone` gate and parse valid outside `001`; without one, a
@@ -2115,6 +2134,22 @@ mod tests {
             default_country(None, Some("not-a-number"), Locale::German).id,
             Id::DE
         );
+    }
+
+    #[test]
+    fn digits_only_drops_everything_but_ascii_digits() {
+        assert_eq!(digits_only("+55 11 98765-4321"), "5511987654321");
+        assert_eq!(digits_only("(11) 9"), "119");
+        assert_eq!(digits_only("ada"), "");
+        assert_eq!(digits_only(""), "");
+    }
+
+    #[test]
+    fn needle_digits_gate_on_letters() {
+        assert_eq!(needle_digits("+55 11 98765-4321"), "5511987654321");
+        assert_eq!(needle_digits("1199"), "1199");
+        assert_eq!(needle_digits("maria11"), "", "letters stop phone matching");
+        assert_eq!(needle_digits("ada"), "");
     }
 
     #[test]

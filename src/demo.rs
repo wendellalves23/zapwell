@@ -3104,6 +3104,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.app_lock.form = Some(form);
             }
             "new-chat" => app.dialog = Some(crate::model::Dialog::NewChat),
+            // A full international number with no such contact: the
+            // dialog offers to message it beside the contacts (#27).
+            "new-chat-number" => {
+                app.dialog = Some(crate::model::Dialog::NewChat);
+                app.new_chat_search = "+55 11 98765-4321".into();
+            }
             // New group: two people picked and a third being looked for,
             // then the group being named.
             "new-group" | "new-group-name" | "new-group-creating" => {
@@ -11267,6 +11273,7 @@ mod tests {
             "app-lock-settings",
             "app-lock-setup",
             "new-chat",
+            "new-chat-number",
             "new-group",
             "new-group-name",
             "new-group-creating",
@@ -12881,6 +12888,364 @@ mod tests {
             .data(|data| data.get_temp::<egui::Rect>(crate::ui::new_group::member_row_id(id)))
             .unwrap_or_else(|| panic!("{id} has no row"));
         press_at(app, ctx, rect.center());
+    }
+
+    /// The New chat dialog over a typed search text, settled and with
+    /// its recording backend cleared of opening commands.
+    fn typed_number_dialog(text: &str) -> (App, egui::Context) {
+        let mut app = app();
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("new-chat"));
+        app.new_chat_search = text.to_owned();
+        for _ in 0..8 {
+            render(&mut app, &ctx);
+        }
+        app.backend.take_demo_commands();
+        (app, ctx)
+    }
+
+    const TYPED_UNKNOWN: &str = "+55 11 98765-4321";
+    const TYPED_UNKNOWN_ID: &str = "5511987654321@s.whatsapp.net";
+    const TYPED_UNKNOWN_LABEL: &str = "Message +55 11 98765-4321";
+
+    /// Typing an unknown international number offers Message, and Enter
+    /// opens it by number alone: an EnsureChat for the canonical id, no
+    /// NewContact or SaveContact anywhere, and no contact record.
+    #[test]
+    fn typing_an_unknown_number_offers_message_and_enter_opens_it_unsaved() {
+        let (mut app, ctx) = typed_number_dialog(TYPED_UNKNOWN);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label == TYPED_UNKNOWN_LABEL),
+            "the typed row is offered: {labels:?}"
+        );
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-chat-search")));
+        render(&mut app, &ctx);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        let commands = app.backend.take_demo_commands();
+        assert!(
+            commands.iter().any(|command| matches!(command,
+                crate::backend::Command::EnsureChat { chat, .. } if chat == TYPED_UNKNOWN_ID)),
+            "Enter ensured the canonical chat: {commands:?}"
+        );
+        assert!(
+            !commands.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::NewContact { .. }
+                    | crate::backend::Command::SaveContact { .. }
+            )),
+            "no contact was written: {commands:?}"
+        );
+        assert_eq!(app.open_chat.as_deref(), Some(TYPED_UNKNOWN_ID));
+        assert_eq!(
+            app.dialog, None,
+            "the dialog dismissed like the contact path"
+        );
+        assert!(
+            !app.contacts.contains_key(TYPED_UNKNOWN_ID),
+            "no contact record appeared"
+        );
+    }
+
+    /// The same unknown number, opened by clicking its row instead.
+    #[test]
+    fn clicking_the_typed_number_row_opens_it_unsaved() {
+        use egui::accesskit::Role;
+        let (mut app, ctx) = typed_number_dialog(TYPED_UNKNOWN);
+        press_labelled(&mut app, &ctx, TYPED_UNKNOWN_LABEL, Role::Button);
+        render(&mut app, &ctx);
+        let commands = app.backend.take_demo_commands();
+        assert!(
+            commands.iter().any(|command| matches!(command,
+                crate::backend::Command::EnsureChat { chat, .. } if chat == TYPED_UNKNOWN_ID)),
+            "the click ensured the canonical chat: {commands:?}"
+        );
+        assert!(
+            !commands.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::NewContact { .. }
+                    | crate::backend::Command::SaveContact { .. }
+            )),
+            "no contact was written: {commands:?}"
+        );
+        assert_eq!(app.open_chat.as_deref(), Some(TYPED_UNKNOWN_ID));
+        assert_eq!(
+            app.dialog, None,
+            "the dialog dismissed like the contact path"
+        );
+        assert!(!app.contacts.contains_key(TYPED_UNKNOWN_ID));
+    }
+
+    /// The same number saved as a contact, typed with different
+    /// spacing: only the contact row shows (digits-only phone matching
+    /// finds it), and Enter opens the contact's chat.
+    #[test]
+    fn a_saved_contact_number_shows_only_its_contact_row() {
+        let (mut app, ctx) = typed_number_dialog("+55 (11) 98765-4321");
+        app.contacts.insert(
+            TYPED_UNKNOWN_ID.to_owned(),
+            crate::model::Contact {
+                id: TYPED_UNKNOWN_ID.to_owned(),
+                full_name: Some("Gabriel Prado".into()),
+                first_name: None,
+                push_name: None,
+            },
+        );
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label == "Gabriel Prado"),
+            "the spaced number found the saved contact: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == TYPED_UNKNOWN_LABEL),
+            "no duplicate typed row: {labels:?}"
+        );
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-chat-search")));
+        render(&mut app, &ctx);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(TYPED_UNKNOWN_ID));
+    }
+
+    /// A number with a chat but no contact: the chat-derived row is
+    /// already offered, so no typed row duplicates it, and opening it
+    /// sends no second EnsureChat (the StartChat handler skips chats
+    /// that already exist).
+    #[test]
+    fn a_number_with_a_chat_opens_it_without_a_second_ensure() {
+        let (mut app, ctx) = typed_number_dialog(TYPED_UNKNOWN);
+        app.chats.push(crate::model::Chat::new(
+            TYPED_UNKNOWN_ID.to_owned(),
+            crate::util::phone("5511987654321"),
+        ));
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            !labels.iter().any(|label| label == TYPED_UNKNOWN_LABEL),
+            "the existing chat already offers the number: {labels:?}"
+        );
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-chat-search")));
+        render(&mut app, &ctx);
+        app.backend.take_demo_commands();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(TYPED_UNKNOWN_ID));
+        let commands = app.backend.take_demo_commands();
+        assert!(
+            !commands.iter().any(|command| matches!(
+                command,
+                crate::backend::Command::EnsureChat { .. }
+                    | crate::backend::Command::NewContact { .. }
+            )),
+            "the existing chat needed no ensure: {commands:?}"
+        );
+    }
+
+    /// Letters, a short fragment, a misplaced `+` and an extension show
+    /// no typed row; only the mostly-digits shapes show the hint, with
+    /// the default country's dial code (the demo number is US).
+    #[test]
+    fn invalid_typed_numbers_show_no_row_and_hint_only_when_mostly_digits() {
+        let hint = "Include the country code, for example +1";
+        for (text, hint_shown) in [
+            ("call me maybe", false),
+            ("1199", false),
+            ("+1 (555) 010-4477", true),
+            ("55+11987654321", true),
+            ("+55 11 98765-4321 ext. 89", true),
+        ] {
+            let (mut app, ctx) = typed_number_dialog(text);
+            let labels = accessible_labels(&mut app, &ctx);
+            assert!(
+                !labels.iter().any(|label| label.starts_with("Message +")),
+                "{text:?} offers no typed row: {labels:?}"
+            );
+            let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+            assert_eq!(
+                texts.iter().any(|drawn| drawn == hint),
+                hint_shown,
+                "{text:?} hint visibility: {texts:?}"
+            );
+        }
+        // A short digit fragment still finds contacts by substring.
+        let (mut app, ctx) = typed_number_dialog("3933");
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label == "Ada Lovelace"),
+            "the fragment still matches Ada by number: {labels:?}"
+        );
+        // An empty search shows no hint either.
+        let (mut app, ctx) = typed_number_dialog("");
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            !texts.iter().any(|drawn| drawn == hint),
+            "no hint on an empty search: {texts:?}"
+        );
+    }
+
+    /// Our own number typed in full shows no typed row (the self row
+    /// keeps its protections); a plain-digit fragment of it still
+    /// offers Message yourself through the existing path.
+    #[test]
+    fn own_number_typed_in_full_shows_no_typed_row() {
+        let (mut app, ctx) = typed_number_dialog(TYPED_UNKNOWN);
+        app.me = Some(TYPED_UNKNOWN_ID.to_owned());
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            !labels.iter().any(|label| label == TYPED_UNKNOWN_LABEL),
+            "own number gets no typed row: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|label| label.contains("(You)")),
+            "the full spaced form still offers ourselves by digits: {labels:?}"
+        );
+        // The fragment half starts from a fresh dialog so its scroll
+        // area sits at the top, as it does typing the fragment live.
+        let (mut app, ctx) = typed_number_dialog("5511987");
+        app.me = Some(TYPED_UNKNOWN_ID.to_owned());
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label.contains("(You)")),
+            "the fragment still offers ourselves: {labels:?}"
+        );
+    }
+
+    /// A needle mixing letters and digits matches names only: `maria11`
+    /// must not phone-match contacts whose numbers contain `11`, and
+    /// Enter must not open the first of those strangers.
+    #[test]
+    fn letters_in_the_search_never_phone_match() {
+        let (mut app, ctx) = typed_number_dialog("maria11");
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|drawn| drawn == "No matching contacts"),
+            "no contact is offered for maria11: {texts:?}"
+        );
+        let before = app.open_chat.clone();
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-chat-search")));
+        render(&mut app, &ctx);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat, before, "Enter opened no stranger");
+        assert_eq!(app.dialog, Some(Dialog::NewChat));
+    }
+
+    /// Both valid spellings offer the row with no hint: a bare
+    /// international number without `+`, and a national number for the
+    /// default country (a GB number typed with its trunk, on a GB
+    /// demo account).
+    #[test]
+    fn bare_and_national_valid_numbers_offer_the_row_without_a_hint() {
+        let (mut app, ctx) = typed_number_dialog("5511987654321");
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|row| row == "Message +55 11 98765-4321"),
+            "the bare international offers its typed row: {labels:?}"
+        );
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            !texts
+                .iter()
+                .any(|drawn| drawn.starts_with("Include the country code")),
+            "no hint for the bare international: {texts:?}"
+        );
+
+        let (mut app, ctx) = typed_number_dialog("020 7946 0018");
+        app.me = Some("447000000000@s.whatsapp.net".to_owned());
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|row| row == "Message +44 20 7946 0018"),
+            "the national number offers its typed row: {labels:?}"
+        );
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            !texts
+                .iter()
+                .any(|drawn| drawn.starts_with("Include the country code")),
+            "no hint for the national number: {texts:?}"
+        );
+    }
+
+    /// The parse is cached in temp data under the exact text and
+    /// country: a poisoned cache entry is trusted without reparsing,
+    /// and clearing it lets the real parse offer the row again.
+    #[test]
+    fn the_typed_number_parse_is_cached_per_text_and_country() {
+        let (mut app, ctx) = typed_number_dialog(TYPED_UNKNOWN);
+        let country = crate::phone_input::default_country_cached(
+            &ctx,
+            app.last_phone_country,
+            app.me.as_deref(),
+            app.locale,
+        );
+        let key = crate::ui::dialogs::typed_number_cache_id(TYPED_UNKNOWN, country);
+        ctx.data_mut(|data| data.insert_temp(key, crate::phone_input::TypedNumber::NotNumber));
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            !labels.iter().any(|label| label == TYPED_UNKNOWN_LABEL),
+            "the cached parse was reused, not recomputed: {labels:?}"
+        );
+        ctx.data_mut(|data| data.remove::<crate::phone_input::TypedNumber>(key));
+        render(&mut app, &ctx);
+        let labels = accessible_labels(&mut app, &ctx);
+        assert!(
+            labels.iter().any(|label| label == TYPED_UNKNOWN_LABEL),
+            "uncached, the same text parses and offers: {labels:?}"
+        );
+    }
+
+    /// The typed-number page lays out wide and narrow with its row, in
+    /// English, and its two new labels fall back in pt-BR until the
+    /// catalogs are regenerated (the dialog's older strings already
+    /// translate; these assertions strengthen after the regen).
+    #[test]
+    fn new_chat_number_page_lays_out_wide_and_narrow() {
+        for size in [egui::vec2(1180.0, 780.0), egui::vec2(480.0, 720.0)] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("new-chat-number"));
+            render_sized(&mut app, &ctx, size);
+            let labels = accessible_labels_sized(&mut app, &ctx, size);
+            assert!(
+                labels.iter().any(|label| label.starts_with("Message +55")),
+                "{size:?} offers the typed row: {labels:?}"
+            );
+        }
+        let pt = crate::i18n::Locale::PortugueseBrazil;
+        assert!(pt.translates("Search contacts"), "existing dialog string");
+        assert!(pt.translates("New chat"), "existing dialog string");
+        for msgid in [
+            "Message {number}",
+            "Include the country code, for example +{dial}",
+        ] {
+            assert!(!pt.translates(msgid), "{msgid:?} still falls back");
+        }
     }
 
     /// New chat's New group row gives the contacts check boxes; picked people

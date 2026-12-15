@@ -990,7 +990,11 @@ word you type matches the start of a word in the name, in order: `will shak`
 finds William Shakespeare, and `j d` finds John Doe. A plain part of the name
 also works, such as `liam`. The first match is highlighted; press Enter to open
 its chat. The list is only as tall as its matches, up to the space the window
-leaves.
+leaves. Typing a number that parses valid, international or national for your
+country, offers **Message +...** beside the contacts, opening the conversation
+without saving a contact. Mostly-digits input that is not acceptable,
+including a `+` number that does not validate, shows a hint to include the
+country code.
 
 Connection and history-sync notices appear below the open chat’s header,
 leaving the chat list in place. In a narrow window showing only the list,

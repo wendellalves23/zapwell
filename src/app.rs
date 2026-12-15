@@ -4492,7 +4492,14 @@ impl App {
         ]
         .iter()
         .any(|text| crate::util::search_matches(&crate::util::search_key(text), needle))
-            || crate::model::phone_of(me).is_some_and(|phone| phone.contains(needle))
+            || crate::model::phone_of(me).is_some_and(|phone| {
+                phone.contains(needle) || {
+                    // A spaced or punctuated own number finds the self
+                    // row by its digits, when the needle has no letters.
+                    let digits = crate::phone_input::needle_digits(needle);
+                    !digits.is_empty() && phone.contains(&digits)
+                }
+            })
     }
 
     fn person_name(&self, id: &str, hint: Option<&str>) -> String {
