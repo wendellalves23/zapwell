@@ -199,6 +199,17 @@ protocol. These notes are for coding agents and new contributors.
   and archive state underneath, counts toward nothing while snoozed, and its
   own messages do not notify until it returns. Locking, clearing, or deleting
   a chat drops its row, and a privacy-id merge moves the later return time.
+- Homophone suggestions are local rules plus counted choices, never an
+  auto-replacement: `src/homophones.rs` ranks the spellings of a curated
+  Portuguese pair set from the word's neighbours, `Command::RecordHomophone`
+  counts a pick or a deliberate dismissal in the encrypted archive's
+  `homophone_stats` table (a new setting is never added for it; it follows
+  the autocorrect opt-in, and turning that off forgets every count on every
+  account), and the key is a hash of the pair and previous word, never the
+  words themselves. The passive balloon never takes focus or the Enter key;
+  only a deliberate opening (clicking the dotted underline, or Shift+F10 in
+  the word) holds the arrows and Enter, and its Escape counts a dismissal
+  and returns focus to the composer.
 - `src/model.rs` holds the app's own types. Views never touch a protobuf;
   the worker translates in `classify()` and `parse_conversation()`.
 - A motion photo is a photo plus a short clip sent as a second message in an

@@ -51,6 +51,23 @@ word, leaving the rest of the draft as it was. Pasted text and text still
 being composed with an input method are not corrected. The table is local:
 it is not a dictionary, it uses no AI, network, or telemetry, and nothing you
 write leaves the app. It is Portuguese (pt-BR) only and off by default.
+With the same opt-in on, words whose spelling depends on context (`e`/`é`,
+`a`/`à`, `esta`/`está`, `tem`/`têm`, `vem`/`vêm`, `mal`/`mau`,
+`por`/`porque`/`por que`/`por quê`/`porquê`, `concerto`/`conserto`,
+`sessão`/`seção`) get a dotted underline when the surrounding words suggest
+the other spelling, and finishing such a word with a strong suggestion shows
+a small chooser instead of changing anything. The chooser never changes the
+word on its own: click an option to use it, click the dotted word or press
+Shift+F10 with the caret in it to open it deliberately, then use the arrow
+keys and Enter to choose and Escape to put it away and return to the message
+field. Typing on, or pressing Escape on a passive chooser, dismisses it and
+remembers the dismissal for that session. Which option you pick, and a
+deliberate dismissal (Escape on a deliberately opened chooser), are counted
+by pair and previous word, hashed, in the encrypted archive, so
+your usual choice in the same context is offered first next time; turning
+**Autocorrect Portuguese** off forgets those counts. This is separate from the
+Hunspell underline below, which is always available and only marks words the
+dictionary does not know.
 Words the message field does not recognise are underlined as you type, using
 the Hunspell dictionary this computer already has for the interface language.
 Right-click an underlined word, or press Shift+F10 while the field is focused,

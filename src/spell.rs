@@ -375,6 +375,13 @@ pub fn case_like(typed: &str, suggestion: &str) -> String {
 /// `mentions` are the display names chosen in this draft; each `@Name` is
 /// skipped whole, spaces included.
 pub fn words(text: &str, mentions: &[String]) -> Vec<Range<usize>> {
+    ordinary_ranges(text, mentions, 2)
+}
+
+/// Every ordinary word in `text` with at least `min_letters` letters, as
+/// character ranges. The spell checker uses two; the homophone chooser uses
+/// one, because `e` and `a` are single letters.
+pub fn ordinary_ranges(text: &str, mentions: &[String], min_letters: usize) -> Vec<Range<usize>> {
     let chars: Vec<char> = text.chars().take(MAX_TEXT_CHARS).collect();
     let excluded = excluded_ranges(&chars, mentions);
     let mut found = Vec::new();
@@ -393,7 +400,7 @@ pub fn words(text: &str, mentions: &[String]) -> Vec<Range<usize>> {
             .any(|range| ranges_overlap(range, &(start..end)))
             && !skipped_token(&chars[start..end])
         {
-            token_words(&chars[start..end], start, &mut found);
+            token_words(&chars[start..end], start, min_letters, &mut found);
         }
         start = end;
     }
@@ -435,7 +442,7 @@ pub fn marks(text: &str, dictionary: &Dictionary, mentions: &[String]) -> Vec<Ra
     found
 }
 
-fn token_words(token: &[char], offset: usize, out: &mut Vec<Range<usize>>) {
+fn token_words(token: &[char], offset: usize, min_letters: usize, out: &mut Vec<Range<usize>>) {
     struct Unit {
         start: usize,
         len: usize,
@@ -476,7 +483,7 @@ fn token_words(token: &[char], offset: usize, out: &mut Vec<Range<usize>>) {
                 break;
             }
         }
-        if letters >= 2 {
+        if letters >= min_letters {
             let first = &units[start];
             let last = &units[end - 1];
             out.push(first.start..last.start + last.len);
@@ -785,6 +792,20 @@ mod tests {
             words(&text(&chars), &[]).is_empty(),
             "single letters stay alone"
         );
+    }
+
+    #[test]
+    fn ordinary_ranges_with_one_letter_find_e_and_a() {
+        let source = "ele e bom, fui a casa";
+        let chars: Vec<char> = source.chars().collect();
+        let slice = |range: &Range<usize>| text(&chars[range.clone()]);
+        let singles: Vec<String> = ordinary_ranges(source, &[], 1).iter().map(slice).collect();
+        assert!(singles.contains(&"e".to_owned()));
+        assert!(singles.contains(&"a".to_owned()));
+        let doubles: Vec<String> = words(source, &[]).iter().map(slice).collect();
+        assert!(!doubles.contains(&"e".to_owned()));
+        assert!(!doubles.contains(&"a".to_owned()));
+        assert_eq!(doubles, vec!["ele", "bom", "fui", "casa"]);
     }
 
     #[test]

@@ -1552,6 +1552,52 @@ fn take_plain_key(ui: &mut egui::Ui, key: Key) -> bool {
     })
 }
 
+/// The deliberate homophone balloon's keys, before the send key is worked
+/// out below: arrows move its selection and plain Enter or Tab chooses, as
+/// the emoji suggestions do. A passive balloon never takes a key, so Enter
+/// still sends while it merely shows.
+fn homophone_deliberate_keys(app: &mut App, ui: &mut egui::Ui) {
+    if !app.settings.autocorrect || app.ime_composing {
+        return;
+    }
+    let Some(target) = app.homophone.clone() else {
+        return;
+    };
+    if !target.deliberate || target.options.is_empty() {
+        return;
+    }
+    let down = take_plain_key(ui, Key::ArrowDown);
+    let up = take_plain_key(ui, Key::ArrowUp);
+    if (down || up)
+        && let Some(current) = app.homophone.as_mut()
+    {
+        let len = current.options.len();
+        current.selected = if down {
+            (current.selected + 1) % len
+        } else {
+            (current.selected + len - 1) % len
+        };
+    }
+    let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
+    if submit
+        && let Some(current) = app.homophone.as_ref()
+        && let Some((cased, canonical, _)) = current.options.get(current.selected)
+    {
+        let (cased, canonical) = (cased.clone(), *canonical);
+        app.homophone = None;
+        super::homophone::close(ui.ctx());
+        app.actions.push(Action::ChooseHomophone {
+            start: target.start,
+            end: target.end,
+            typed: target.typed.clone(),
+            replacement: cased,
+            pair: target.pair.to_owned(),
+            context: target.context_hash.clone(),
+            option: canonical.to_owned(),
+        });
+    }
+}
+
 /// Slack-style emoji suggestions above the composer. The composer keeps
 /// focus, so ordinary typing continues refining the query.
 fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
@@ -2307,6 +2353,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 });
                 return;
             }
+            homophone_deliberate_keys(app, ui);
             emoji_suggestions(app, ui, id);
             mention_picker(app, ui, chat, id);
             slash_suggestions(app, ui, id);
@@ -2644,6 +2691,24 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                                     .then_some('\n')
                                             })
                                     });
+                                    // Typing on past a passive balloon dismisses
+                                    // it for the session, with no counted choice:
+                                    // continuing the sentence is not a verdict.
+                                    let inserted = typed.is_some()
+                                        || ui.input(|input| {
+                                            input.events.iter().any(|event| {
+                                                matches!(event, egui::Event::Paste(_))
+                                            })
+                                        });
+                                    if inserted
+                                        && let Some(current) = app.homophone.clone()
+                                        && !current.deliberate
+                                    {
+                                        app.homophone_ignored.insert(current.session_key());
+                                        app.homophone = None;
+                                        super::homophone::close(ui.ctx());
+                                    }
+                                    let mut corrected = false;
                                     if let Some(range) = output
                                         .cursor_range
                                         .as_ref()
@@ -2655,6 +2720,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                                 typed,
                                             )
                                     {
+                                        corrected = true;
                                         let before = (*range, app.composer.clone());
                                         let mut state = output.state.clone();
                                         let mut undo = state.undoer();
@@ -2685,6 +2751,80 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         // text this frame does not paint yet.
                                         // Draw the accent in the next frame.
                                         ui.ctx().request_repaint();
+                                    }
+                                    // A finished context word offers its likely
+                                    // spelling passively, but only on a Strong or
+                                    // Personal ranking, never one the table just
+                                    // corrected, and never under a composition.
+                                    if !corrected
+                                        && typed.is_some()
+                                        && !app.ime_composing
+                                        && let Some(range) = output
+                                            .cursor_range
+                                            .as_ref()
+                                            .filter(|range| range.is_empty())
+                                    {
+                                        let caret = range.primary.index.0;
+                                        let stats = &app.account().homophone_stats;
+                                        let mentions_now = app.composer_mention_names();
+                                        let finished =
+                                            crate::homophones::finished(&app.composer, caret, typed);
+                                        let hit = finished
+                                            .and_then(|candidate| {
+                                                crate::homophones::at(
+                                                    &app.composer,
+                                                    candidate.start,
+                                                    &mentions_now,
+                                                )
+                                                .filter(|hit| {
+                                                    hit.start == candidate.start
+                                                        && hit.end == candidate.end
+                                                })
+                                            });
+                                        if let Some(hit) = hit {
+                                            let ranked = crate::homophones::rank(&hit, stats);
+                                            let top_differs = ranked.first().is_some_and(|top| {
+                                                top.option != hit.typed_lower
+                                                    && matches!(
+                                                        top.tier,
+                                                        crate::homophones::Confidence::Strong
+                                                            | crate::homophones::Confidence::Personal
+                                                    )
+                                            });
+                                            let typed_text: String = app
+                                                .composer
+                                                .chars()
+                                                .skip(hit.start)
+                                                .take(hit.end - hit.start)
+                                                .collect();
+                                            let ignored = app.homophone_ignored.contains(&(
+                                                app.account().id.clone(),
+                                                hit.pair.to_owned(),
+                                                hit.context.prev.clone().unwrap_or_default(),
+                                                hit.typed_lower.clone(),
+                                            ));
+                                            if top_differs
+                                                && !ignored
+                                                && crate::homophones::case_acceptable(
+                                                    &typed_text,
+                                                )
+                                                && let Some(target) =
+                                                    super::homophone::target_for_hit(
+                                                        app.account().id.clone(),
+                                                        chat.id.clone(),
+                                                        &app.composer,
+                                                        &hit,
+                                                        stats,
+                                                        false,
+                                                    )
+                                            {
+                                                app.homophone = Some(target);
+                                                egui::Popup::open_id(
+                                                    ui.ctx(),
+                                                    super::homophone::balloon_id(),
+                                                );
+                                            }
+                                        }
                                     }
                                 }
                                 for (start, length, cluster) in &clusters {
@@ -2727,6 +2867,146 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     &marks,
                                     palette.warning,
                                 );
+                                // Context words whose other spelling ranks first
+                                // get a dotted line, except where the spell
+                                // squiggle already claims the word. Last frame's
+                                // rects are read before this frame paints over
+                                // them, for the clicks below.
+                                let previous_homophone_rects: Vec<(
+                                    std::ops::Range<usize>,
+                                    Rect,
+                                )> = ui
+                                    .ctx()
+                                    .data(|data| {
+                                        data.get_temp::<Vec<(std::ops::Range<usize>, Rect)>>(
+                                            super::homophone::marks_id(),
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                let previous_balloon_rect: Option<Rect> = ui.ctx().data(|data| {
+                                    data.get_temp::<Rect>(super::homophone::balloon_rect_id())
+                                });
+                                let homophone_hits: Vec<crate::homophones::HomophoneHit> =
+                                    if app.settings.autocorrect && !app.ime_composing {
+                                        crate::homophones::marks(
+                                            &app.composer,
+                                            &mentions,
+                                            &app.account().homophone_stats,
+                                        )
+                                        .into_iter()
+                                        .filter(|hit| {
+                                            !marks.iter().any(|spell| {
+                                                hit.start < spell.end && spell.start < hit.end
+                                            })
+                                        })
+                                        .collect()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                let homophone_ranges: Vec<std::ops::Range<usize>> =
+                                    homophone_hits
+                                        .iter()
+                                        .map(|hit| hit.start..hit.end)
+                                        .collect();
+                                super::homophone::paint_dotted_marks(
+                                    ui,
+                                    &output.galley,
+                                    output.galley_pos,
+                                    &homophone_ranges,
+                                    palette.dim,
+                                );
+                                // A primary click on a dotted word opens its
+                                // balloon deliberately; one back into the text
+                                // otherwise dismisses a passive balloon for the
+                                // session. A press on the balloon itself is the
+                                // popup's own business.
+                                if app.settings.autocorrect && !app.ime_composing {
+                                    let press_at = ui.input(|input| {
+                                        input
+                                            .pointer
+                                            .button_pressed(egui::PointerButton::Primary)
+                                            .then(|| input.pointer.interact_pos())
+                                            .flatten()
+                                    });
+                                    if let Some(at_pos) = press_at
+                                        && !previous_balloon_rect
+                                            .is_some_and(|rect| rect.contains(at_pos))
+                                    {
+                                        let dotted = previous_homophone_rects
+                                            .iter()
+                                            .find(|(_, rect)| rect.contains(at_pos))
+                                            .map(|(range, _)| range.clone());
+                                        if let Some(range) = dotted {
+                                            let stats = &app.account().homophone_stats;
+                                            let hit = homophone_hits
+                                                .iter()
+                                                .find(|hit| {
+                                                    hit.start == range.start
+                                                        && hit.end == range.end
+                                                })
+                                                .cloned()
+                                                .or_else(|| {
+                                                    crate::homophones::at(
+                                                        &app.composer,
+                                                        range.start,
+                                                        &mentions,
+                                                    )
+                                                });
+                                            if let Some(hit) = hit
+                                                && let Some(target) =
+                                                    super::homophone::target_for_hit(
+                                                        app.account().id.clone(),
+                                                        chat.id.clone(),
+                                                        &app.composer,
+                                                        &hit,
+                                                        stats,
+                                                        true,
+                                                    )
+                                            {
+                                                app.homophone = Some(target);
+                                                egui::Popup::open_id(
+                                                    ui.ctx(),
+                                                    super::homophone::balloon_id(),
+                                                );
+                                            }
+                                        } else if let Some(current) = app.homophone.clone()
+                                            && !current.deliberate
+                                            && output.response.response.rect.contains(at_pos)
+                                        {
+                                            app.homophone_ignored
+                                                .insert(current.session_key());
+                                            app.homophone = None;
+                                            super::homophone::close(ui.ctx());
+                                        }
+                                    }
+                                    // The press on a dotted word closed the popup
+                                    // as an outside click at the end of that
+                                    // frame's draw, and the release itself counts
+                                    // as a click that would close it again; so
+                                    // completing the click on the word asks the
+                                    // balloon draw to reopen it on the next
+                                    // click-free frame instead of right away.
+                                    let release_at = ui.input(|input| {
+                                        input
+                                            .pointer
+                                            .button_released(egui::PointerButton::Primary)
+                                            .then(|| input.pointer.interact_pos())
+                                            .flatten()
+                                    });
+                                    if let Some(at_pos) = release_at
+                                        && app.homophone.is_some()
+                                        && previous_homophone_rects
+                                            .iter()
+                                            .any(|(_, rect)| rect.contains(at_pos))
+                                    {
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(
+                                                super::homophone::balloon_id().with("reopen"),
+                                                true,
+                                            )
+                                        });
+                                    }
+                                }
                                 // The row was sized from last frame's text. When a
                                 // keystroke wraps or unwraps a line, lay the frame
                                 // out again instead of showing the field a frame
@@ -2767,14 +3047,55 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 let menu_id = egui::Popup::default_response_id(&response);
                                 // The first popup pass only measures its items.
                                 let focus_pending_id = menu_id.with("focus-pending");
+                                // The caret in (or just after) a pair word opens
+                                // the homophone balloon deliberately instead of
+                                // the formatting menu this frame.
+                                let mut suppress_spell_menu = false;
                                 if keyboard_menu {
-                                    egui::Popup::open_id(ui.ctx(), menu_id);
-                                    ui.ctx().data_mut(|data| data.insert_temp(focus_pending_id, true));
-                                    ui.ctx().data_mut(|data| {
-                                        data.remove::<crate::ui::spell::SpellTarget>(
-                                            crate::ui::spell::target_id(menu_id),
-                                        );
+                                    let caret = output
+                                        .cursor_range
+                                        .as_ref()
+                                        .filter(|range| range.is_empty())
+                                        .map(|range| range.primary.index.0);
+                                    let hit = if app.settings.autocorrect
+                                        && !app.ime_composing
+                                    {
+                                        caret.and_then(|at| {
+                                            crate::homophones::at(&app.composer, at, &mentions)
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    let opened = hit.and_then(|found| {
+                                        super::homophone::target_for_hit(
+                                            app.account().id.clone(),
+                                            chat.id.clone(),
+                                            &app.composer,
+                                            &found,
+                                            &app.account().homophone_stats,
+                                            true,
+                                        )
                                     });
+                                    match opened {
+                                        Some(target) => {
+                                            app.homophone = Some(target);
+                                            egui::Popup::open_id(
+                                                ui.ctx(),
+                                                super::homophone::balloon_id(),
+                                            );
+                                            egui::Popup::close_id(ui.ctx(), menu_id);
+                                            suppress_spell_menu = true;
+                                        }
+                                        None => {
+                                            egui::Popup::open_id(ui.ctx(), menu_id);
+                                            ui.ctx().data_mut(|data| data.insert_temp(focus_pending_id, true));
+                                            ui.ctx().data_mut(|data| {
+                                                data.remove::<crate::ui::spell::SpellTarget>(
+                                                    crate::ui::spell::target_id(menu_id),
+                                                );
+                                            });
+                                        }
+                                    }
                                 }
                                 // A secondary click on an underlined word
                                 // offers corrections above the formatting.
@@ -2786,7 +3107,57 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         .cursor
                                         .char_range()
                                         .map(|range| range.as_sorted_char_range());
-                                    let target = if app.ime_composing {
+                                    // A dotted word takes the click for its own
+                                    // balloon, ahead of spell suggestions, unless
+                                    // a selection covers the word (then the
+                                    // formatting menu is the point of the click).
+                                    if app.settings.autocorrect && !app.ime_composing {
+                                        let pointer_index = ui
+                                            .input(|input| input.pointer.interact_pos())
+                                            .map(|pos| {
+                                                output
+                                                    .galley
+                                                    .cursor_from_pos(pos - output.galley_pos)
+                                                    .index
+                                                    .0
+                                            });
+                                        let hit = pointer_index.and_then(|index| {
+                                            homophone_hits.iter().find(|hit| {
+                                                (hit.start <= index && index < hit.end)
+                                                    || (index == hit.end && hit.start < index)
+                                            })
+                                        });
+                                        if let Some(found) = hit
+                                            && !selected.as_ref().is_some_and(|range| {
+                                                !range.is_empty()
+                                                    && range.start.0 < found.end
+                                                    && found.start < range.end.0
+                                            })
+                                            && let Some(target) =
+                                                super::homophone::target_for_hit(
+                                                    app.account().id.clone(),
+                                                    chat.id.clone(),
+                                                    &app.composer,
+                                                    found,
+                                                    &app.account().homophone_stats,
+                                                    true,
+                                                )
+                                        {
+                                            app.homophone = Some(target);
+                                            egui::Popup::open_id(
+                                                ui.ctx(),
+                                                super::homophone::balloon_id(),
+                                            );
+                                            egui::Popup::close_id(ui.ctx(), menu_id);
+                                            ui.ctx().data_mut(|data| {
+                                                data.remove::<crate::ui::spell::SpellTarget>(
+                                                    crate::ui::spell::target_id(menu_id),
+                                                );
+                                            });
+                                            suppress_spell_menu = true;
+                                        }
+                                    }
+                                    let target = if suppress_spell_menu || app.ime_composing {
                                         None
                                     } else {
                                         ui.input(|input| input.pointer.interact_pos())
@@ -2849,6 +3220,24 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     }
                                     egui::Popup::open_id(ui.ctx(), menu_id);
                                 }
+                                #[cfg(any(test, feature = "demo"))]
+                                if std::mem::take(&mut app.demo_homophone_menu)
+                                    && let Some(found) = homophone_hits.first()
+                                    && let Some(target) = super::homophone::target_for_hit(
+                                        app.account().id.clone(),
+                                        chat.id.clone(),
+                                        &app.composer,
+                                        found,
+                                        &app.account().homophone_stats,
+                                        true,
+                                    )
+                                {
+                                    app.homophone = Some(target);
+                                    egui::Popup::open_id(
+                                        ui.ctx(),
+                                        super::homophone::balloon_id(),
+                                    );
+                                }
                                 let spell_target = ui.ctx().data(|data| {
                                     data.get_temp::<crate::ui::spell::SpellTarget>(
                                         crate::ui::spell::target_id(menu_id),
@@ -2863,7 +3252,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     menu = menu.at_position(response.rect.left_bottom());
                                 }
                                 let mut first_item = None;
-                                let shown_menu = menu.show(|ui| {
+                                let shown_menu = if suppress_spell_menu {
+                                    None
+                                } else {
+                                    menu.show(|ui| {
                                     use crate::model::ComposerFormat;
                                     if let Some(target) = &spell_target {
                                         for suggestion in &target.suggestions {
@@ -2900,7 +3292,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                             }
                                         }
                                     });
-                                });
+                                })
+                                };
                                 let focus_pending = ui.ctx().data(|data| data.get_temp::<bool>(focus_pending_id));
                                 if let Some(menu) = shown_menu {
                                     if focus_pending.is_some() {
@@ -2984,6 +3377,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     app.slash_start = None;
                                     app.slash_index = 0;
                                 }
+                                super::homophone::draw_balloon(
+                                    app,
+                                    ui,
+                                    &output.galley,
+                                    output.galley_pos,
+                                );
                                 // The composer waits for the image preview to
                                 // close before taking focus back.
                                 if app.focus_composer
@@ -3136,6 +3535,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     || app.editing_caption())
             {
                 let text = std::mem::take(&mut app.composer);
+                app.homophone = None;
+                super::homophone::close(ui.ctx());
                 if app.pending.is_empty() {
                     app.actions.push(Action::SendText {
                         chat: chat.id.clone(),

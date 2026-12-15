@@ -14,6 +14,7 @@ pub mod dialogs;
 pub mod events;
 pub(crate) mod focus;
 mod glass;
+pub mod homophone;
 pub mod image_editor;
 pub mod image_preview;
 pub mod info;
@@ -85,6 +86,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.emoji_start.is_none()
         && app.mention_start.is_none()
         && app.slash_start.is_none()
+        && !app.homophone_deliberate()
         // A backup or restore wizard owns the keyboard while it shows.
         && !crate::app::backup_flow_visible(app)
         // A reply draft is a modal of its own.

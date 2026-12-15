@@ -252,8 +252,19 @@ name or description, in the interface language or in English.
   `NAO` becomes `NÃO`. Ctrl+Z (Command+Z on macOS) restores only the corrected
   word. Pasted text and text still being composed with an input method are not
   corrected. The table is local: it uses no AI, network, or telemetry, and
-  nothing you write leaves the app. It is Portuguese (pt-BR) only. The choice
-  is saved as `autocorrect` in `settings.json`.
+  nothing you write leaves the app. It is Portuguese (pt-BR) only. With the
+  same opt-in, context words (`e`/`é`, `a`/`à`, `esta`/`está`, `tem`/`têm`,
+  `vem`/`vêm`, `mal`/`mau`, the `por` spellings, `concerto`/`conserto`,
+  `sessão`/`seção`) get a dotted underline when the neighbours suggest the
+  other spelling, and a strong suggestion shows a chooser when the word is
+  finished. The chooser never changes the word on its own: click an option,
+  or click the dotted word or press Shift+F10 with the caret in it, then
+  arrows and Enter choose and Escape returns to the message field. Typing on
+  dismisses a passive chooser and remembers it for the session. Picks and
+  deliberate dismissals are counted by pair and previous word, hashed, in the
+  encrypted archive (`homophone_stats`), and turning this setting off
+  forgets them. This is separate from the Hunspell spell checking below. The
+  choice is saved as `autocorrect` in `settings.json`.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.

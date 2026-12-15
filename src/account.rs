@@ -56,6 +56,9 @@ pub struct Account {
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
     pub scroll_chat_into_view: Option<ChatId>,
     pub drafts: HashMap<ChatId, String>,
+    /// Counted homophone choices for this account, as its archive last
+    /// published them. Only the ranking reads them.
+    pub homophone_stats: Vec<crate::homophones::Stat>,
     /// What the assistant may do with new messages in each chat, as the
     /// encrypted archive stores it. The worker sends the whole list at
     /// startup, after a privacy-id merge, and on every confirmed change.
@@ -257,6 +260,7 @@ impl Account {
             prefetch_sent: None,
             scroll_chat_into_view: None,
             drafts: HashMap::new(),
+            homophone_stats: Vec::new(),
             ai_auto_reply_rules: BTreeMap::new(),
             ai_auto_reply_guard: AutoReplyGuard::new(),
             open_draft_priority: false,

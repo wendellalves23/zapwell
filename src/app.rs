@@ -612,6 +612,15 @@ pub struct App {
     /// Opens the correction menu on the demo's first typo.
     #[cfg(any(test, feature = "demo"))]
     pub demo_spell_menu: bool,
+    /// The homophone word the chooser balloon is offering for, in the
+    /// composer. Session view state only, never persisted.
+    pub homophone: Option<crate::ui::homophone::HomophoneTarget>,
+    /// Homophone pairs dismissed this session, by account, pair, previous
+    /// word and typed spelling, so a passive balloon does not nag.
+    pub homophone_ignored: std::collections::HashSet<(AccountId, String, String, String)>,
+    /// Opens the homophone balloon on the demo's homophone word.
+    #[cfg(any(test, feature = "demo"))]
+    pub demo_homophone_menu: bool,
     /// The link preview above the composer.
     pub composer_preview: Option<ComposerPreview>,
     /// egui time of the last composer change, while its pause runs.
@@ -2141,6 +2150,9 @@ impl App {
             account.backend.send(Command::SetKeepChatsArchived(
                 app.settings.keep_chats_archived,
             ));
+            if !app.settings.autocorrect {
+                account.backend.send(Command::ForgetHomophoneStats);
+            }
             // The worker keeps its own copy of the pause so it can stop in
             // flight answers without asking the window.
             account.backend.send(Command::SyncAutoReplyPaused {
@@ -2264,6 +2276,10 @@ impl App {
             ime_composing: false,
             #[cfg(any(test, feature = "demo"))]
             demo_spell_menu: false,
+            homophone: None,
+            homophone_ignored: std::collections::HashSet::new(),
+            #[cfg(any(test, feature = "demo"))]
+            demo_homophone_menu: false,
             composer_preview: None,
             preview_typed_at: None,
             preview_seen: None,
@@ -2673,6 +2689,15 @@ impl App {
         self.mention_start = None;
         self.slash_start = None;
         self.slash_index = 0;
+        self.homophone = None;
+    }
+
+    /// Whether the homophone balloon was opened deliberately, and so holds
+    /// the arrow and Enter keys until it is answered or escaped.
+    pub fn homophone_deliberate(&self) -> bool {
+        self.homophone
+            .as_ref()
+            .is_some_and(|target| target.deliberate)
     }
 
     /// Restores the active account's remembered chat draft into the window composer.
@@ -2912,6 +2937,9 @@ impl App {
         account.backend.send(Command::SetKeepChatsArchived(
             self.settings.keep_chats_archived,
         ));
+        if !self.settings.autocorrect {
+            account.backend.send(Command::ForgetHomophoneStats);
+        }
         account.backend.send(Command::SyncAutoReplyPaused {
             paused: self.settings.ai.auto_reply_paused,
         });
@@ -3008,6 +3036,9 @@ impl App {
             account.backend.send(Command::SetKeepChatsArchived(
                 self.settings.keep_chats_archived,
             ));
+            if !self.settings.autocorrect {
+                account.backend.send(Command::ForgetHomophoneStats);
+            }
             account.backend.send(Command::SyncAutoReplyPaused {
                 paused: self.settings.ai.auto_reply_paused,
             });
@@ -5469,6 +5500,9 @@ impl App {
                 self.prune_labels();
             }
             Event::LabelSync(state) => self.account_mut().label_sync = state,
+            Event::HomophoneStats(stats) => {
+                self.account_mut().homophone_stats = stats;
+            }
             Event::Drafts(drafts) => {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
@@ -11378,6 +11412,48 @@ impl App {
             } => {
                 self.replace_composer_word(ctx, start, end, &word, &replacement);
             }
+            Action::ChooseHomophone {
+                start,
+                end,
+                typed,
+                replacement,
+                pair,
+                context,
+                option,
+            } => {
+                self.choose_homophone(
+                    ctx,
+                    start,
+                    end,
+                    &typed,
+                    &replacement,
+                    &pair,
+                    &context,
+                    &option,
+                );
+            }
+            Action::RecordHomophoneDismissal {
+                pair,
+                context,
+                option,
+            } => {
+                if self.settings.autocorrect {
+                    crate::homophones::apply_record(
+                        &mut self.account_mut().homophone_stats,
+                        &pair,
+                        &context,
+                        &option,
+                        true,
+                        crate::util::now(),
+                    );
+                    self.backend.send(Command::RecordHomophone {
+                        pair,
+                        context,
+                        option,
+                        dismissed: true,
+                    });
+                }
+            }
             Action::SearchGifs(query) => {
                 self.gif_query = query.trim().to_owned();
                 self.gif_results.clear();
@@ -12801,6 +12877,19 @@ impl App {
                 self.mark_settings_dirty();
                 for account in &self.accounts {
                     account.backend.send(Command::SetKeepChatsArchived(keep));
+                }
+            }
+            Action::SetAutocorrect(on) => {
+                self.settings.autocorrect = on;
+                self.mark_settings_dirty();
+                if !on {
+                    self.homophone = None;
+                    crate::ui::homophone::close(ctx);
+                    self.homophone_ignored.clear();
+                    for account in &mut self.accounts {
+                        account.homophone_stats.clear();
+                        account.backend.send(Command::ForgetHomophoneStats);
+                    }
                 }
             }
             Action::SetProxy(value) => {
@@ -14768,6 +14857,102 @@ impl App {
         self.clear_composer_popups();
         self.focus_composer = true;
         ctx.memory_mut(|memory| memory.request_focus(id));
+    }
+
+    /// Chooses one homophone spelling for the word under the balloon. The
+    /// range must still read exactly as typed, and the caret keeps its place
+    /// relative to the word: after it moves by the length change, inside it
+    /// lands after the replacement, and before it stays put.
+    #[allow(clippy::too_many_arguments)]
+    fn choose_homophone(
+        &mut self,
+        ctx: &egui::Context,
+        start: usize,
+        end: usize,
+        typed: &str,
+        replacement: &str,
+        pair: &str,
+        context: &str,
+        option: &str,
+    ) {
+        if self.open_chat.is_none()
+            || !self.settings.autocorrect
+            || self.ime_composing
+            || start >= end
+            || end > self.composer.chars().count()
+            || replacement.is_empty()
+        {
+            return;
+        }
+        let current: String = self
+            .composer
+            .chars()
+            .skip(start)
+            .take(end - start)
+            .collect();
+        if current != typed {
+            // The draft moved on since the balloon opened; never replace
+            // text the reader did not point at, and count nothing.
+            return;
+        }
+        let byte = |at| {
+            self.composer
+                .char_indices()
+                .nth(at)
+                .map_or(self.composer.len(), |(byte, _)| byte)
+        };
+        let (from, to) = (byte(start), byte(end));
+        let id = egui::Id::unique("composer-text");
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let caret_before = state
+            .cursor
+            .char_range()
+            .map(|range| range.primary.index.0)
+            .unwrap_or(end);
+        let original = egui::text::CCursorRange::two(
+            egui::text::CCursor::new(start),
+            egui::text::CCursor::new(end),
+        );
+        let mut undo = state.undoer();
+        undo.add_undo(&(original, self.composer.clone()));
+        self.composer.replace_range(from..to, replacement);
+        let replacement_len = replacement.chars().count();
+        let delta = replacement_len as isize - (end - start) as isize;
+        let caret = if caret_before >= end {
+            (caret_before as isize + delta).clamp(0, self.composer.chars().count() as isize)
+                as usize
+        } else if caret_before >= start {
+            start + replacement_len
+        } else {
+            caret_before
+        };
+        let range = egui::text::CCursorRange::one(egui::text::CCursor::new(caret));
+        undo.feed_state(
+            ctx.input(|input| input.time),
+            &(range, self.composer.clone()),
+        );
+        state.set_undoer(undo);
+        state.cursor.set_char_range(Some(range));
+        egui::TextEdit::store_state(ctx, id, state);
+        crate::ui::homophone::close(ctx);
+        self.homophone = None;
+        self.clear_composer_popups();
+        self.focus_composer = true;
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        crate::homophones::apply_record(
+            &mut self.account_mut().homophone_stats,
+            pair,
+            context,
+            option,
+            false,
+            crate::util::now(),
+        );
+        self.backend.send(Command::RecordHomophone {
+            pair: pair.to_owned(),
+            context: context.to_owned(),
+            option: option.to_owned(),
+            dismissed: false,
+        });
     }
 
     /// The display names of the mentions chosen in this draft, for the spell
@@ -20753,6 +20938,342 @@ mod tests {
         assert_eq!(app.composer, "não ");
         let corrected = composer_accessibility_value(&mut app, &ctx, 0.3, vec![]);
         assert_eq!(corrected.as_deref(), Some("não "));
+    }
+
+    /// Finishing `e` after `ele` opens the passive balloon with `é` first
+    /// and changes nothing; typing on dismisses it for the session.
+    #[test]
+    fn homophone_passive_balloon_offers_and_typing_dismisses_for_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("ele e".into())]);
+        assert!(app.homophone.is_none(), "an unfinished word offers nothing");
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        let target = app.homophone.clone().expect("a passive balloon");
+        assert!(!target.deliberate);
+        assert_eq!(target.options[0].1, "é");
+        assert_eq!(app.composer, "ele e ", "the balloon changes nothing alone");
+        let key = target.session_key();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.3, vec![egui::Event::Text("b".into())]);
+        assert!(app.homophone.is_none(), "typing on dismisses it");
+        assert!(app.homophone_ignored.contains(&key), "for this session");
+        assert!(
+            app.account().homophone_stats.is_empty(),
+            "no count was kept"
+        );
+    }
+
+    /// Enter still sends while a passive balloon merely shows.
+    #[test]
+    fn homophone_passive_balloon_never_takes_the_send_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("ele e".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        assert!(app.homophone.is_some(), "the passive balloon is showing");
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.3,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.composer.is_empty(), "Enter sent the draft as typed");
+        assert!(app.homophone.is_none());
+    }
+
+    /// Choosing a spelling replaces only its range and counts the choice
+    /// in the active account's cache at once.
+    #[test]
+    fn homophone_choice_replaces_and_counts_the_choice() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("ele e".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        let target = app.homophone.clone().expect("a passive balloon");
+        app.apply(
+            Action::ChooseHomophone {
+                start: target.start,
+                end: target.end,
+                typed: target.typed.clone(),
+                replacement: "é".into(),
+                pair: target.pair.to_owned(),
+                context: target.context_hash.clone(),
+                option: "é".into(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "ele é ");
+        assert!(app.homophone.is_none());
+        let stats = &app.account().homophone_stats;
+        assert_eq!(stats.len(), 2, "context and global rows");
+        assert!(
+            stats
+                .iter()
+                .all(|stat| stat.option == "é" && stat.chosen == 1)
+        );
+    }
+
+    /// A choice whose range no longer reads as typed counts nothing and
+    /// replaces nothing.
+    #[test]
+    fn a_stale_homophone_choice_is_a_noop() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        app.composer = "ele x bom".into();
+        app.apply(
+            Action::ChooseHomophone {
+                start: 4,
+                end: 5,
+                typed: "e".into(),
+                replacement: "é".into(),
+                pair: "e".into(),
+                context: crate::homophones::context_hash("e", "ele"),
+                option: "é".into(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "ele x bom");
+        assert!(app.account().homophone_stats.is_empty());
+    }
+
+    /// Escape from a deliberate balloon counts the typed spelling as
+    /// dismissed, optimistically and to the backend's store.
+    #[test]
+    fn a_deliberate_escape_counts_a_dismissal() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("ele e".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        app.homophone.as_mut().expect("a balloon").deliberate = true;
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.3,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.homophone.is_none());
+        assert_eq!(app.composer, "ele e ");
+        let stats = &app.account().homophone_stats;
+        assert_eq!(stats.len(), 2, "context and global rows");
+        assert!(
+            stats
+                .iter()
+                .all(|stat| stat.option == "e" && stat.dismissed == 1)
+        );
+    }
+
+    /// Escape from a passive balloon only silences it for the session: no
+    /// counted dismissal, the draft untouched, and the balloon stays gone.
+    #[test]
+    fn a_passive_escape_only_ignores_for_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("ele e".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        let target = app.homophone.clone().expect("a passive balloon");
+        assert!(!target.deliberate);
+        let key = target.session_key();
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.3,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.homophone.is_none(), "Escape took the balloon away");
+        assert!(app.homophone_ignored.contains(&key), "ignored this session");
+        assert_eq!(app.composer, "ele e ", "nothing was applied or counted");
+        assert!(
+            app.account().homophone_stats.is_empty(),
+            "a passive dismissal keeps no persistent count"
+        );
+        // A later frame does not reopen it.
+        composer_undo_boundary_frame(&mut app, &ctx, 0.4, vec![]);
+        assert!(app.homophone.is_none());
+    }
+
+    /// While an input method is composing, the deliberate balloon's keys
+    /// are not taken: Enter is not consumed as a choice (here it reaches
+    /// the normal send key instead, which our guard produces), the draft
+    /// is not rewritten to the ranked spelling, and nothing is counted.
+    #[test]
+    fn deliberate_keys_are_not_taken_under_an_ime_composition() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let ctx = egui::Context::default();
+        composer_undo_boundary_frame(&mut app, &ctx, 0.0, vec![]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("ele e".into())]);
+        composer_undo_boundary_frame(&mut app, &ctx, 0.2, vec![egui::Event::Text(" ".into())]);
+        app.homophone.as_mut().expect("a balloon").deliberate = true;
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.3,
+            vec![
+                egui::Event::Ime(egui::ImeEvent::Preedit {
+                    text: "e".into(),
+                    active_range_chars: None,
+                }),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: Some(egui::Key::Enter),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(
+            app.account().homophone_stats.is_empty(),
+            "no choice was counted under the composition"
+        );
+        assert!(
+            app.composer.is_empty(),
+            "Enter was not consumed as a choice; it sent, as the guard leaves it"
+        );
+        assert!(
+            app.homophone.is_none(),
+            "the send that took the key cleared the balloon with the draft"
+        );
+        composer_undo_boundary_frame(
+            &mut app,
+            &ctx,
+            0.4,
+            vec![egui::Event::Ime(egui::ImeEvent::Commit(String::new()))],
+        );
+    }
+
+    /// Repeated choices of the typed spelling in one context flip the
+    /// ranking there, personal over rule.
+    #[test]
+    fn homophone_ranking_flips_on_repeated_choices_in_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = autocorrect_app(directory.path());
+        let hash = crate::homophones::context_hash("e", "ele");
+        for at in 1..=3 {
+            crate::homophones::apply_record(
+                &mut app.account_mut().homophone_stats,
+                "e",
+                &hash,
+                "e",
+                false,
+                at,
+            );
+        }
+        let hit = crate::homophones::at("ele e bom", 4, &[]).expect("the e after ele");
+        let top = crate::homophones::rank(&hit, &app.account().homophone_stats)
+            .into_iter()
+            .next()
+            .expect("options rank");
+        assert_eq!(top.option, "e");
+        assert_eq!(top.tier, crate::homophones::Confidence::Personal);
+        // The same history now marks a typed é instead.
+        let marks = crate::homophones::marks("ele é bom", &[], &app.account().homophone_stats);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].typed_lower, "é");
+    }
+
+    /// Turning the opt-in off closes the balloon, clears the session
+    /// ignores, and forgets the counts on every account at once.
+    #[test]
+    fn turning_autocorrect_off_forgets_both_accounts() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut second_commands) = two_accounts(directory.path());
+        let (backend, mut first_commands) = Backend::recording();
+        app.accounts[0].backend = backend;
+        app.settings.autocorrect = true;
+        for account in &mut app.accounts {
+            account.homophone_stats = vec![crate::homophones::Stat {
+                pair: "e".into(),
+                context_hash: String::new(),
+                option: "é".into(),
+                chosen: 2,
+                dismissed: 0,
+                updated_at: 1,
+            }];
+        }
+        app.homophone_ignored.insert((
+            app.account().id.clone(),
+            "e".into(),
+            "ele".into(),
+            "e".into(),
+        ));
+        let ctx = egui::Context::default();
+        // Drain anything the recording backends already hold.
+        let _ = std::iter::from_fn(|| first_commands.try_recv().ok()).count();
+        let _ = std::iter::from_fn(|| second_commands.try_recv().ok()).count();
+        app.apply(Action::SetAutocorrect(false), &ctx);
+        assert!(!app.settings.autocorrect);
+        assert!(app.homophone_ignored.is_empty());
+        assert!(app.accounts.iter().all(|a| a.homophone_stats.is_empty()));
+        let forgot = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::ForgetHomophoneStats))
+        };
+        assert!(forgot(&mut first_commands), "the shown account forgets");
+        assert!(forgot(&mut second_commands), "the hidden account forgets");
+    }
+
+    /// Counts arriving for a hidden account land on that account only and
+    /// never touch the window's composer or balloon.
+    #[test]
+    fn hidden_account_homophone_stats_stay_with_their_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (second, events) = Account::detached(
+            &dirs,
+            AccountId::parse("2").unwrap(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        app.accounts.push(second);
+        app.active = 0;
+        app.composer = "visible e".into();
+        events
+            .send(Event::HomophoneStats(vec![crate::homophones::Stat {
+                pair: "e".into(),
+                context_hash: String::new(),
+                option: "é".into(),
+                chosen: 2,
+                dismissed: 0,
+                updated_at: 1,
+            }]))
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.composer, "visible e");
+        assert!(app.homophone.is_none());
+        assert!(app.accounts[0].homophone_stats.is_empty());
+        assert_eq!(app.accounts[1].homophone_stats.len(), 1);
+        assert_eq!(app.accounts[1].homophone_stats[0].option, "é");
     }
 
     /// Reusing exactly the same ids cannot revive history from a composer

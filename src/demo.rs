@@ -5053,6 +5053,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "compose-emoji" => {
                 app.composer = "Andiamo 😊 con due 👍🏽 e poi testo normale".to_owned();
             }
+            // A Portuguese sentence whose `e` after `ele` should rank `é`
+            // first, with autocorrect on. The final `a` has no signal.
+            "homophone-check" | "homophone-balloon" => {
+                app.locale = crate::i18n::Locale::PortugueseBrazil;
+                app.settings.autocorrect = true;
+                let chat = SAMPLES[0].id.to_owned();
+                app.open_chat = Some(chat.clone());
+                if let Some(row) = app.chats.iter_mut().find(|row| row.id == chat) {
+                    row.unread = 0;
+                }
+                app.composer = "ele e bom, fui a".to_owned();
+                app.focus_composer = true;
+                if part == "homophone-balloon" {
+                    app.demo_homophone_menu = true;
+                }
+            }
             // A sentence with one unknown word, underlined by the local
             // dictionary installed here. Links and inline code are skipped.
             "spell-check" | "spell-check-menu" => {
@@ -11453,6 +11469,10 @@ mod tests {
             "spell-check,light",
             "spell-check-menu",
             "spell-check-menu,light",
+            "homophone-check",
+            "homophone-check,light",
+            "homophone-balloon",
+            "homophone-balloon,light",
             "link-preview",
             "link-preview,light",
             "link-preview-loading",
@@ -19191,6 +19211,179 @@ mod tests {
             app.composer, "the report is ready",
             "the word no longer occupies that range"
         );
+    }
+
+    /// Only the context word whose other spelling ranks first is dotted:
+    /// `e` after `ele`, never the signal-less final `a`.
+    #[test]
+    fn homophone_marks_dotted_only_where_the_tier_differs() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("homophone-check"));
+        render(&mut app, &ctx);
+        let painted = ctx
+            .data(|data| {
+                data.get_temp::<Vec<(std::ops::Range<usize>, egui::Rect)>>(
+                    crate::ui::homophone::marks_id(),
+                )
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            painted
+                .iter()
+                .map(|(range, _)| range.clone())
+                .collect::<Vec<_>>(),
+            vec![4..5],
+            "the e after ele is dotted, the final a is not"
+        );
+        assert!(painted[0].1.width() > 0.0 && painted[0].1.height() > 0.0);
+    }
+
+    /// The deliberate balloon opens with the accented spelling first and
+    /// says why, in words a screen reader can reach.
+    #[test]
+    fn homophone_balloon_opens_accented_first_with_its_reason() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("homophone-balloon"));
+        render(&mut app, &ctx);
+        let target = app.homophone.clone().expect("the balloon target");
+        assert!(target.deliberate);
+        assert_eq!(target.options[0].1, "é", "é ranks first after ele");
+        assert_eq!(target.reason, Some(crate::homophones::Reason::AfterSubject));
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let accented = nodes
+            .iter()
+            .position(|(label, _, _)| label == "é, verb ser")
+            .expect("the accented option is reachable");
+        let conjunction = nodes
+            .iter()
+            .position(|(label, _, _)| label == "e, conjunction")
+            .expect("the typed option is reachable");
+        assert!(
+            nodes[accented].2.y < nodes[conjunction].2.y,
+            "é sits above e in the balloon"
+        );
+        assert!(
+            nodes.iter().any(|(label, _, _)| label == "after a subject"),
+            "the reason is in the accessibility tree"
+        );
+    }
+
+    /// Choosing from the balloon replaces only the word and leaves the
+    /// caret just after the replacement.
+    #[test]
+    fn homophone_balloon_choice_replaces_with_caret_after_the_word() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("homophone-balloon"));
+        render(&mut app, &ctx);
+        // Clicking the dotted word puts the caret in it, as opening the
+        // balloon from the text does.
+        let marks = ctx
+            .data(|data| {
+                data.get_temp::<Vec<(std::ops::Range<usize>, egui::Rect)>>(
+                    crate::ui::homophone::marks_id(),
+                )
+            })
+            .expect("the dotted word is painted");
+        let word_at = marks[0].1.center();
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![egui::Event::PointerMoved(word_at)],
+        );
+        frame_sized(&mut app, &ctx, 780.0, vec![primary(word_at, true)]);
+        frame_sized(&mut app, &ctx, 780.0, vec![primary(word_at, false)]);
+        // The click itself closes the popup, and the reopen lands on the
+        // next click-free frame (a sizing pass); one more frame paints it.
+        frame_sized(&mut app, &ctx, 780.0, Vec::new());
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let at = nodes
+            .iter()
+            .find(|(label, _, _)| label == "é, verb ser")
+            .expect("the accented option is in the balloon")
+            .2;
+        frame_sized(&mut app, &ctx, 780.0, vec![egui::Event::PointerMoved(at)]);
+        frame_sized(&mut app, &ctx, 780.0, vec![primary(at, true)]);
+        frame_sized(&mut app, &ctx, 780.0, vec![primary(at, false)]);
+        assert_eq!(app.composer, "ele é bom, fui a");
+        let state =
+            egui::TextEdit::load_state(&ctx, crate::ui::conversation::composer_id()).unwrap();
+        let range = state.cursor.char_range().expect("a caret");
+        assert!(range.is_empty(), "the caret collapses after the choice");
+        assert_eq!(range.primary.index.0, 5, "just after é");
+    }
+
+    /// Escape from a deliberate balloon gives the composer its focus back
+    /// and leaves the word as typed.
+    #[test]
+    fn homophone_balloon_escape_restores_composer_focus() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("homophone-balloon"));
+        render(&mut app, &ctx);
+        assert!(app.homophone.is_some(), "the balloon is open");
+        frame_sized(
+            &mut app,
+            &ctx,
+            780.0,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        assert!(app.homophone.is_none(), "Escape closed the balloon");
+        assert_eq!(app.composer, "ele e bom, fui a", "nothing was applied");
+        assert!(
+            ctx.memory(|memory| memory.has_focus(crate::ui::conversation::composer_id())),
+            "the composer has focus again"
+        );
+    }
+
+    /// The balloon stays on screen in a wide window and a narrow one.
+    #[test]
+    fn homophone_balloon_stays_on_screen_wide_and_narrow() {
+        for size in [egui::vec2(780.0, 780.0), egui::vec2(400.0, 780.0)] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("homophone-balloon"));
+            render_sized(&mut app, &ctx, size);
+            let rect = ctx
+                .data(|data| data.get_temp::<egui::Rect>(crate::ui::homophone::balloon_rect_id()))
+                .expect("the balloon is drawn");
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= size.x + 1.0 && rect.min.y >= 0.0,
+                "at {size:?} the balloon sits at {rect:?}"
+            );
+        }
+    }
+
+    /// In Portuguese the new balloon strings have no catalog entry yet, so
+    /// the English source shows and nothing panics.
+    #[test]
+    fn homophone_balloon_falls_back_to_english_in_portuguese() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("homophone-balloon"));
+        assert_eq!(app.locale, crate::i18n::Locale::PortugueseBrazil);
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            nodes
+                .iter()
+                .any(|(label, _, _)| label.contains("Did you mean")),
+            "the header is the English source until catalogs regenerate"
+        );
+        assert!(nodes.iter().any(|(label, _, _)| label == "after a subject"));
     }
 
     /// The GIF tab is the only caller of its animation cache, so closing the

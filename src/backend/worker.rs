@@ -60,6 +60,7 @@ mod favorite_chats;
 mod group_admin;
 pub use group_history::HistoryRecovery;
 mod group_history;
+mod homophones;
 mod interactive;
 mod labels;
 mod link_preview;
@@ -3028,6 +3029,7 @@ impl Worker {
                     | Event::BlocklistMapped { .. }
                     | Event::Chats(_)
                     | Event::Drafts(_)
+                    | Event::HomophoneStats(_)
                     | Event::AutoReplyRulesLoaded(_)
                     | Event::ChatAutoReplySaved { .. }
                     | Event::ContactNotesLoaded(_)
@@ -3389,6 +3391,7 @@ impl Worker {
                 });
                 self.emit_labels();
                 self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
+                self.emit_homophone_stats();
                 self.emit(Event::AutoReplyRulesLoaded(
                     self.archive.auto_reply_rules().unwrap_or_default(),
                 ));
@@ -6873,6 +6876,7 @@ impl Worker {
         self.emit(Event::Chats(Vec::new()));
         self.emit_labels();
         self.emit(Event::Drafts(Vec::new()));
+        self.emit(Event::HomophoneStats(Vec::new()));
         self.emit(Event::Scheduled(Vec::new()));
         self.emit(Event::AutoReplyRulesLoaded(Vec::new()));
         self.emit(Event::ContactNotesLoaded(Vec::new()));
@@ -11746,6 +11750,13 @@ impl Worker {
             },
             Command::SetChatLabels { chat, labels } => self.set_chat_labels(chat, labels),
             Command::SetSnoozed(chat, until) => self.set_snoozed(chat, until),
+            Command::RecordHomophone {
+                pair,
+                context,
+                option,
+                dismissed,
+            } => self.record_homophone(&pair, &context, &option, dismissed),
+            Command::ForgetHomophoneStats => self.forget_homophone_stats(),
             Command::SetLocked(chat, locked) => {
                 let _ = self.archive.set_locked(&chat, locked);
                 self.emit_chat(&chat);

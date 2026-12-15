@@ -885,6 +885,17 @@ pub enum Command {
     /// Snoozes a chat in this client only until Unix time, or unsnoozes it
     /// with `None`. Local only: nothing is sent to WhatsApp.
     SetSnoozed(ChatId, Option<i64>),
+    /// Counts one homophone choice (`dismissed` false) or dismissal in the
+    /// encrypted archive, by pair, context hash and canonical option. Local
+    /// only: nothing is sent to WhatsApp, and no word travels with it.
+    RecordHomophone {
+        pair: String,
+        context: String,
+        option: String,
+        dismissed: bool,
+    },
+    /// Forgets every counted homophone choice in the archive.
+    ForgetHomophoneStats,
     /// Locks or unlocks a chat (the locked folder).
     SetLocked(ChatId, bool),
     /// Creates a label; the worker owns the clock for its id. `sync` creates
@@ -1814,6 +1825,9 @@ pub enum Event {
     LabelSync(crate::model::LabelSyncState),
     /// Unsent text stored for each chat, sent once at startup.
     Drafts(Vec<(ChatId, String)>),
+    /// Every counted homophone choice, sent with the drafts at startup and
+    /// after each recorded choice, so the next ranking uses them at once.
+    HomophoneStats(Vec<crate::homophones::Stat>),
     /// Every stored per-chat auto-reply rule, sent with the drafts so the
     /// account restores them at startup and after a privacy-id merge.
     AutoReplyRulesLoaded(Vec<(ChatId, crate::settings::ChatAutoReplyRule)>),

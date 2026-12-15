@@ -26,6 +26,7 @@ pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key}
 mod events;
 mod favorites;
 pub use favorites::Favorite;
+mod homophone_stats;
 mod labels;
 pub use labels::{
     DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT, WIRE_LABEL_COLORS, WIRE_LABEL_LIMIT, WaLabelChange,
@@ -758,6 +759,7 @@ impl Archive {
         connection.execute_batch(newsletter::SCHEMA)?;
         connection.execute_batch(contact_notes::SCHEMA)?;
         connection.execute_batch(statuses::SCHEMA)?;
+        connection.execute_batch(homophone_stats::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
             let exists = connection
                 .prepare(&format!("PRAGMA table_info({table})"))?

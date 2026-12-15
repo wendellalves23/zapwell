@@ -16,10 +16,12 @@
 //! - Case follows what was typed: `Nao` becomes `Não`, `NAO` becomes `NÃO`,
 //!   and mixed case is left alone.
 //! - Words whose unaccented spelling is itself an everyday Portuguese word,
-//!   or differs from the accented form only by a tense or mood, stay out:
-//!   `esta`, `e`, `seria`, `pais`, `duvida` and `agente` need context the
-//!   table does not have. Informal spellings such as `vc`, `tbm`, `eh`,
-//!   `naum` and `pra` also stay out.
+//!   or differs from the accented form only by a tense or mood, stay out of
+//!   the silent table: `esta`, `e`, `seria`, `pais`, `duvida` and `agente`
+//!   need context the table does not have. The context pairs the chooser in
+//!   `homophones.rs` offers are suggested there, never silently corrected
+//!   here. Informal spellings such as `vc`, `tbm`, `eh`, `naum` and `pra`
+//!   also stay out.
 //!
 //! The table is off by default; the reader turns it on in Settings › Chats.
 //! It changes what they typed and only speaks Portuguese, so it is not a
@@ -167,6 +169,34 @@ pub fn correction_after_typing(
     caret: usize,
     typed: Option<char>,
 ) -> Option<Correction> {
+    let finished = finished_word(draft, caret, typed)?;
+    let typed = finished.word.to_lowercase();
+    let written = lookup(&typed)?;
+    Some(Correction {
+        start: finished.start,
+        end: finished.end,
+        text: spelled(&finished.word, written, &typed)?,
+    })
+}
+
+/// The word a just-typed separator finishes, in character indices, when it
+/// is an ordinary word rather than an address, path, mention, tag or
+/// command, or a token carrying a digit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FinishedWord {
+    pub start: usize,
+    pub end: usize,
+    pub word: String,
+}
+
+/// Finds the finished word before the separator at `caret - 1`, applying the
+/// checks [`correction_after_typing`] has always applied. Shared with the
+/// homophone chooser, which offers context pairs instead of correcting.
+pub(crate) fn finished_word(
+    draft: &str,
+    caret: usize,
+    typed: Option<char>,
+) -> Option<FinishedWord> {
     let typed = typed?;
     // Most keystrokes are letters; they never finish a word, and the draft
     // is not copied for them.
@@ -222,12 +252,10 @@ pub fn correction_after_typing(
     if token != word || token.chars().any(foreign) {
         return None;
     }
-    let typed = word.to_lowercase();
-    let written = lookup(&typed)?;
-    Some(Correction {
+    Some(FinishedWord {
         start,
         end: separator,
-        text: spelled(&word, written, &typed)?,
+        word,
     })
 }
 
@@ -242,13 +270,14 @@ fn lookup(typed: &str) -> Option<&'static str> {
 /// `written` in the case `word` was typed in. Mixed case is returned as
 /// `None`: it is more likely deliberate than a typo. `typed` is the word in
 /// lowercase, which names the table entry.
-fn spelled(word: &str, written: &str, typed: &str) -> Option<String> {
-    if word.chars().all(char::is_uppercase) {
+pub(crate) fn spelled(word: &str, written: &str, typed: &str) -> Option<String> {
+    let letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
+    if !letters.is_empty() && letters.iter().all(|c| c.is_uppercase()) {
         return Some(written.to_uppercase());
     }
-    let mut chars = word.chars();
+    let mut chars = word.chars().filter(|c| c.is_alphabetic());
     let first = chars.next()?;
-    if first.is_uppercase() && chars.all(char::is_lowercase) {
+    if first.is_uppercase() && chars.all(|c| c.is_lowercase()) {
         if TITLE_KEPT.binary_search(&typed).is_ok() {
             return None;
         }

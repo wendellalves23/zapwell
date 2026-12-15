@@ -291,7 +291,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             }
         });
     }
-    let escape = (!menu_open || app.reaction_target.is_some())
+    // A homophone balloon (passive or deliberate) is an open popup, so its
+    // Escape is taken here like the deliberate one's always was.
+    let escape = (!menu_open || app.homophone.is_some() || app.reaction_target.is_some())
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     if escape {
         if app.show_update {
@@ -313,6 +315,23 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             app.chat_search_calendar = false;
         } else if app.chat_search_visible() && !composer_focused {
             actions.push(Action::CloseChatSearch);
+        } else if let Some(target) = app.homophone.clone().filter(|target| target.deliberate) {
+            // A deliberate balloon's Escape counts the typed spelling as
+            // dismissed, and gives the composer its focus back.
+            app.homophone = None;
+            super::homophone::close(ctx);
+            actions.push(Action::RecordHomophoneDismissal {
+                pair: target.pair.to_owned(),
+                context: target.context_hash.clone(),
+                option: target.typed.to_lowercase(),
+            });
+            app.focus_composer = true;
+        } else if let Some(target) = app.homophone.clone().filter(|target| !target.deliberate) {
+            // A passive balloon's Escape only silences it for the session.
+            app.homophone_ignored.insert(target.session_key());
+            app.homophone = None;
+            super::homophone::close(ctx);
+            app.focus_composer = true;
         } else if app.emoji_start.is_some() {
             actions.push(Action::CloseEmojiSuggestions);
         } else if app.mention_start.is_some() {

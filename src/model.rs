@@ -4054,6 +4054,28 @@ pub enum Action {
         word: String,
         replacement: String,
     },
+    /// Chooses one spelling from the homophone balloon for the word at
+    /// `start..end`, which must still read `typed`. `option` is the
+    /// canonical spelling counted for the pair in `context`.
+    ChooseHomophone {
+        start: usize,
+        end: usize,
+        typed: String,
+        replacement: String,
+        pair: String,
+        context: String,
+        option: String,
+    },
+    /// Counts a deliberate balloon's Escape as a dismissal of `option` for
+    /// the pair in `context`.
+    RecordHomophoneDismissal {
+        pair: String,
+        context: String,
+        option: String,
+    },
+    /// Turns Portuguese autocorrect on or off; turning it off forgets the
+    /// counted homophone choices on every account.
+    SetAutocorrect(bool),
     /// Fetches one GIF result's animated preview when its tile shows.
     FetchGifAnimation {
         id: String,
