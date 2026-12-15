@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::model::{
-    Chat, ChatActivity, ChatId, Contact, Gif, GifError, GifPage, Message, PollDraft, StickerPack,
-    StorageStats,
+    Chat, ChatActivity, ChatId, Contact, Gif, GifError, GifPage, Message, PollDraft,
+    StatusPrivacyMode, StatusPublishKind, StickerPack, StorageStats,
 };
 use crate::paths::AccountDirs;
 
@@ -411,6 +411,12 @@ pub enum ScheduleFailure {
     Store,
 }
 
+/// Internal result of posting a status: on success, the status row to
+/// file, the resolved recipients, and for a photo or video the prepared
+/// message bytes whose download keys the archive keeps.
+pub(crate) type StatusSendOutcome =
+    Result<(Box<crate::model::Status>, Vec<String>, Option<Vec<u8>>), String>;
+
 #[derive(Debug)]
 pub enum Command {
     FetchBlocklist,
@@ -673,6 +679,52 @@ pub enum Command {
         sender: String,
         id: String,
         result: Result<PathBuf, String>,
+    },
+    /// Posts one of our own statuses to the people `mode` and `users`
+    /// resolve to, saving that audience as the status privacy default when
+    /// `save_default` says so.
+    PublishStatus {
+        kind: StatusPublishKind,
+        mode: StatusPrivacyMode,
+        users: Vec<String>,
+        save_default: bool,
+    },
+    /// Deletes one of our own statuses on WhatsApp.
+    RevokeStatus {
+        id: String,
+    },
+    /// Makes this audience the account's status privacy default, as chosen
+    /// in the composer (not the resolved recipients of one post).
+    SetStatusPrivacyDefault {
+        mode: StatusPrivacyMode,
+        users: Vec<String>,
+    },
+    /// Asks for a photo or video file for a status post.
+    PickStatusMedia,
+    /// Internal: the status media picker's answer.
+    StatusMediaPicked {
+        path: Option<PathBuf>,
+    },
+    /// Internal result of a status post. On success it carries the filed
+    /// status row, the resolved recipients and, for a photo or video, the
+    /// prepared message bytes to keep in the archive; `mode` and `users`
+    /// are the composer's choice, replayed for a saved default.
+    StatusSendFinished {
+        result: StatusSendOutcome,
+        mode: StatusPrivacyMode,
+        users: Vec<String>,
+        save_default: bool,
+    },
+    /// Internal result of deleting one of our own statuses.
+    StatusRevokeFinished {
+        id: String,
+        result: Result<(), String>,
+    },
+    /// Internal result of writing the status privacy default to the phone.
+    StatusPrivacyWriteFinished {
+        through: i64,
+        at: i64,
+        success: bool,
     },
     /// Requests a profile picture; `full` selects the info-dialog size.
     FetchAvatar {
@@ -2215,6 +2267,25 @@ pub enum Event {
         id: String,
         percent: u8,
     },
+    /// Every one of our own statuses still live, oldest first, each with
+    /// its recipients and viewers.
+    MyStatusesLoaded(Vec<crate::model::MyStatus>),
+    /// A status posted here was accepted by WhatsApp.
+    StatusPublished(Box<crate::model::MyStatus>),
+    /// A status post was refused or failed. Nothing was filed for it.
+    StatusPublishFailed(String),
+    /// One of our own statuses was deleted on WhatsApp.
+    StatusRevoked(String),
+    /// Deleting one of our own statuses failed; its row is kept.
+    StatusDeleteFailed {
+        id: String,
+        error: String,
+    },
+    /// The account's status audience setting, or `None` while unknown.
+    StatusPrivacy(Option<crate::model::StatusPrivacy>),
+    /// A photo or video chosen for a status post, or `None` when the picker
+    /// was cancelled.
+    StatusMediaPicked(Option<PathBuf>),
     /// How far a file being sent has gone out, for the strip above the
     /// composer, and roughly how many seconds the rest takes. The first one,
     /// at 0, comes before it is prepared.

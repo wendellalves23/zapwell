@@ -44,6 +44,7 @@ mod reconcile_tests;
 mod scheduled;
 mod snoozed;
 mod stars;
+mod status_privacy;
 mod statuses;
 mod stickers;
 mod translations;
@@ -322,6 +323,10 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("contacts", "first_name", "TEXT"),
     // The broadcast list a received message came through, for its receipts.
     ("messages", "broadcast_list", "TEXT"),
+    // A text status's background and font, NULL when the post carried none
+    // or an unknown one.
+    ("statuses", "background_argb", "INTEGER"),
+    ("statuses", "font", "INTEGER"),
 ];
 
 /// One copy of a message that a merge meets twice, as stored.
@@ -761,6 +766,7 @@ impl Archive {
         connection.execute_batch(newsletter::SCHEMA)?;
         connection.execute_batch(contact_notes::SCHEMA)?;
         connection.execute_batch(statuses::SCHEMA)?;
+        connection.execute_batch(status_privacy::SCHEMA)?;
         connection.execute_batch(homophone_stats::SCHEMA)?;
         connection.execute_batch(translations::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
@@ -1680,6 +1686,8 @@ impl Archive {
         let phone_chat = format!("{pn}@s.whatsapp.net");
         Self::merge_group_recipient(&transaction, &lid_chat, &phone_chat)?;
         let favorite = Self::move_favorite(&transaction, &lid_chat, &phone_chat)?;
+        let status_privacy_moved = status_privacy::move_lid(&transaction, &lid_chat, &phone_chat)?;
+        let status_rows_moved = statuses::move_lid(&transaction, &lid_chat, &phone_chat)?;
         self.connection.execute(
             "INSERT INTO lids (lid, pn) VALUES (?1, ?2) ON CONFLICT(lid) DO UPDATE SET pn = excluded.pn",
             params![lid, pn],
@@ -1939,7 +1947,13 @@ impl Archive {
         self.purge_chat_rows(&lid_chat)?;
         transaction.execute("DELETE FROM chats WHERE id = ?1", params![lid_chat])?;
         transaction.commit()?;
-        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || scheduled_moved > 0)
+        Ok(changed > 0
+            || favorite
+            || removed > 0
+            || had_lid_chat
+            || scheduled_moved > 0
+            || status_privacy_moved
+            || status_rows_moved)
     }
 
     /// Both copies of each message that merging `from` into `to` meets and

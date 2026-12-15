@@ -189,6 +189,15 @@ pub struct Account {
     /// Received status updates still within their 24 hours, as the worker
     /// last published them.
     pub statuses: Vec<Status>,
+    /// Our own statuses still live, as the worker last published them:
+    /// recipients and viewers included.
+    pub my_statuses: Vec<crate::model::MyStatus>,
+    /// The account's status audience setting, once the phone's is known.
+    pub status_privacy: Option<crate::model::StatusPrivacy>,
+    /// The status composer being filled in, while one is open.
+    pub status_draft: Option<crate::model::StatusDraft>,
+    /// Our own status whose deletion is on its way to WhatsApp.
+    pub status_deleting: Option<String>,
     /// How far each status's photo or video download has got, by sender and id.
     pub status_media_progress: HashMap<(String, String), u8>,
     /// Shows the status updates in the list column instead of the chats.
@@ -348,6 +357,10 @@ impl Account {
             starred: Vec::new(),
             show_starred: false,
             statuses: Vec::new(),
+            my_statuses: Vec::new(),
+            status_privacy: None,
+            status_draft: None,
+            status_deleting: None,
             status_media_progress: HashMap::new(),
             show_status: false,
             stars: HashMap::new(),

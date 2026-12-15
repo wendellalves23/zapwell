@@ -5,9 +5,9 @@
 //! presents: posters newest first, and each poster's own updates oldest first.
 //! Nothing here touches the archive or the protocol.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::model::Status;
+use crate::model::{Status, StatusPrivacyMode};
 
 /// Where the viewer stands: one status, by its poster and id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -45,6 +45,76 @@ impl StatusKey {
 /// collides with a chat message's id.
 pub fn video_key(sender: &str, id: &str) -> String {
     format!("status:{sender}:{id}")
+}
+
+/// Whether `id` names a person who can receive a status: a phone-number or
+/// privacy-id user, with any device suffix dropped. Groups, channels, the
+/// broadcast list itself and bare words are not status recipients.
+pub fn is_status_user_id(id: &str) -> bool {
+    let Some((user, server)) = id.split_once('@') else {
+        return false;
+    };
+    if !matches!(server, "s.whatsapp.net" | "lid") {
+        return false;
+    }
+    let user = user.split(':').next().unwrap_or_default();
+    !user.is_empty() && user.chars().all(|c| c.is_ascii_digit())
+}
+
+/// `id` without any `:device` suffix on its user part, so a suffixed form
+/// still matches the bare id an exclusion list holds. Anything that is not
+/// an id with a server part is returned as written.
+fn bare_user_id(id: &str) -> String {
+    match id.split_once('@') {
+        Some((user, server)) => {
+            format!("{}@{server}", user.split(':').next().unwrap_or_default())
+        }
+        None => id.to_owned(),
+    }
+}
+
+/// The people a new status goes to, sorted and without repeats.
+///
+/// `contacts` are the archive's canonical ids, `picks` the reader's chosen
+/// people for the list modes, `blocked` and `me` the ids never to send to.
+/// Contacts mode is everybody known but those; the deny list is everybody
+/// known but the picks; the allow list is the picks themselves. Every path
+/// drops the blocked, ourselves and anything that is not a person, so an
+/// unsupported mode (and a list that filters down to nobody) resolves to
+/// nobody rather than to everybody.
+pub fn resolve_audience(
+    mode: StatusPrivacyMode,
+    picks: &[String],
+    contacts: &[String],
+    blocked: &HashSet<String>,
+    me: &[String],
+) -> Vec<String> {
+    let excluded: HashSet<String> = blocked
+        .iter()
+        .chain(me.iter())
+        .map(|id| bare_user_id(id))
+        .collect();
+    let usable = |id: &String| is_status_user_id(id) && !excluded.contains(&bare_user_id(id));
+    let mut audience: BTreeSet<String> = BTreeSet::new();
+    match mode {
+        StatusPrivacyMode::Contacts => {
+            audience.extend(contacts.iter().filter(|id| usable(id)).cloned());
+        }
+        StatusPrivacyMode::DenyList => {
+            let denied: HashSet<String> = picks.iter().map(|id| bare_user_id(id)).collect();
+            audience.extend(
+                contacts
+                    .iter()
+                    .filter(|id| usable(id) && !denied.contains(&bare_user_id(id)))
+                    .cloned(),
+            );
+        }
+        StatusPrivacyMode::AllowList => {
+            audience.extend(picks.iter().filter(|id| usable(id)).cloned());
+        }
+        StatusPrivacyMode::Unsupported => {}
+    }
+    audience.into_iter().collect()
 }
 
 /// One contact's live statuses, newest last, with the one the row shows.
@@ -175,6 +245,8 @@ mod tests {
             content: Content::text(format!("{sender} {id}")),
             thumbnail: None,
             seen,
+            background_argb: None,
+            font: None,
         }
     }
 
@@ -251,6 +323,168 @@ mod tests {
         assert_eq!(step(&rows, 0, -3), 0);
         assert_eq!(step(&rows, 0, 1), 1);
         assert_eq!(step(&rows, 1, 5), 1);
+    }
+
+    #[test]
+    fn audience_contacts_is_everyone_known_but_blocked_and_us() {
+        let contacts: Vec<String> = [
+            "2@s.whatsapp.net",
+            "1@s.whatsapp.net",
+            "3@lid",
+            "120363000000001@g.us",
+            "status@broadcast",
+            "2@s.whatsapp.net",
+        ]
+        .iter()
+        .map(|id| id.to_string())
+        .collect();
+        let blocked: HashSet<String> = ["3@lid".to_owned()].into_iter().collect();
+        let me = vec![
+            "15550001111@s.whatsapp.net".to_owned(),
+            "1@s.whatsapp.net".to_owned(),
+        ];
+        assert_eq!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::Contacts,
+                &[],
+                &contacts,
+                &blocked,
+                &me
+            ),
+            ["2@s.whatsapp.net"]
+        );
+    }
+
+    #[test]
+    fn audience_allow_list_is_the_picks_filtered_the_same_way() {
+        let picks: Vec<String> = [
+            "9@s.whatsapp.net",
+            "8@lid",
+            "9@s.whatsapp.net",
+            "blocked@s.whatsapp.net",
+            "me@s.whatsapp.net",
+            "120363000000001@g.us",
+            "not-an-id",
+        ]
+        .iter()
+        .map(|id| id.to_string())
+        .collect();
+        let blocked: HashSet<String> = ["blocked@s.whatsapp.net".to_owned()].into_iter().collect();
+        let me = vec!["me@s.whatsapp.net".to_owned()];
+        assert_eq!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::AllowList,
+                &picks,
+                &[],
+                &blocked,
+                &me
+            ),
+            ["8@lid", "9@s.whatsapp.net"]
+        );
+    }
+
+    #[test]
+    fn audience_deny_list_is_everyone_known_but_the_picks() {
+        let contacts: Vec<String> = ["111@s.whatsapp.net", "222@s.whatsapp.net", "333@lid"]
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        let picks = vec![
+            "222@s.whatsapp.net".to_owned(),
+            "999@s.whatsapp.net".to_owned(),
+        ];
+        let blocked = HashSet::new();
+        assert_eq!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::DenyList,
+                &picks,
+                &contacts,
+                &blocked,
+                &[]
+            ),
+            ["111@s.whatsapp.net", "333@lid"]
+        );
+    }
+
+    #[test]
+    fn audience_unsupported_and_empty_results_are_nobody() {
+        let contacts = vec!["a@s.whatsapp.net".to_owned()];
+        assert!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::Unsupported,
+                &contacts,
+                &contacts,
+                &HashSet::new(),
+                &[]
+            )
+            .is_empty()
+        );
+        assert!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::AllowList,
+                &[],
+                &contacts,
+                &HashSet::new(),
+                &[]
+            )
+            .is_empty()
+        );
+        assert!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::Contacts,
+                &[],
+                &[],
+                &HashSet::new(),
+                &[]
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn audience_exclusions_match_device_suffixed_ids() {
+        let picks: Vec<String> = [
+            "111:3@s.whatsapp.net",
+            "222:3@s.whatsapp.net",
+            "333:1@s.whatsapp.net",
+        ]
+        .iter()
+        .map(|id| id.to_string())
+        .collect();
+        let blocked: HashSet<String> = ["111@s.whatsapp.net".to_owned()].into_iter().collect();
+        let me = vec!["333@s.whatsapp.net".to_owned()];
+        assert_eq!(
+            resolve_audience(
+                crate::model::StatusPrivacyMode::AllowList,
+                &picks,
+                &[],
+                &blocked,
+                &me
+            ),
+            ["222:3@s.whatsapp.net"]
+        );
+    }
+
+    #[test]
+    fn only_people_are_status_recipients() {
+        for id in [
+            "15550001111@s.whatsapp.net",
+            "15550001111:3@s.whatsapp.net",
+            "123@lid",
+        ] {
+            assert!(is_status_user_id(id), "{id}");
+        }
+        for id in [
+            "120363000000001@g.us",
+            "status@broadcast",
+            "123@newsletter",
+            "@s.whatsapp.net",
+            "abc@s.whatsapp.net",
+            "15550001111",
+            "",
+        ] {
+            assert!(!is_status_user_id(id), "{id}");
+        }
     }
 
     #[test]

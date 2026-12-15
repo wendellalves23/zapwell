@@ -2562,6 +2562,138 @@ pub struct Status {
     /// Whether this device has shown it. Never sent to anyone.
     #[serde(default)]
     pub seen: bool,
+    /// The text status background as `0xAARRGGBB`, when the post carried one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_argb: Option<u32>,
+    /// The text status font, as the protocol value, when a known one was used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<i32>,
+}
+
+/// One person who has seen one of our own statuses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusViewer {
+    /// Canonical archive id of the viewer.
+    pub id: String,
+    /// Unix seconds when the viewer last saw it.
+    pub viewed_at: i64,
+}
+
+/// One of our own statuses as posted here: its row together with the people
+/// it was sent to and the people who have seen it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MyStatus {
+    pub status: Status,
+    /// Canonical archive ids it was sent to, sorted.
+    pub recipients: Vec<String>,
+    /// Who has seen it, oldest view first.
+    pub viewers: Vec<StatusViewer>,
+}
+
+/// Who may see our statuses, as WhatsApp names it. `Unsupported` covers a
+/// mode this client does not interpret (for example a custom list): it is
+/// never turned into an audience of everybody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatusPrivacyMode {
+    AllowList,
+    DenyList,
+    #[default]
+    Contacts,
+    Unsupported,
+}
+
+impl StatusPrivacyMode {
+    /// The protocol value (`StatusPrivacyAction` distribution mode): allow
+    /// list 0, deny list 1, contacts 2. An unsupported mode has none.
+    pub fn wire_value(self) -> Option<i32> {
+        match self {
+            Self::AllowList => Some(0),
+            Self::DenyList => Some(1),
+            Self::Contacts => Some(2),
+            Self::Unsupported => None,
+        }
+    }
+
+    /// The mode a protocol value names; anything else is unsupported.
+    pub fn from_wire_value(value: i64) -> Self {
+        match value {
+            0 => Self::AllowList,
+            1 => Self::DenyList,
+            2 => Self::Contacts,
+            _ => Self::Unsupported,
+        }
+    }
+
+    /// Whether a composer may offer this mode for a new post.
+    pub fn supported(self) -> bool {
+        !matches!(self, Self::Unsupported)
+    }
+}
+
+/// The account's status audience setting, as last known from the phone or
+/// queued here: the mode and, for the list modes, the people it names by
+/// canonical archive id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusPrivacy {
+    pub mode: StatusPrivacyMode,
+    pub users: Vec<String>,
+}
+
+/// What a new status posts: styled text, or a photo or video file with an
+/// optional caption.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusPublishKind {
+    Text {
+        text: String,
+        background_argb: u32,
+        font: i32,
+    },
+    Media {
+        path: PathBuf,
+        caption: Option<String>,
+    },
+}
+
+/// The status composer being filled in. Session state only, never persisted:
+/// it lives on the account until its post succeeds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StatusDraft {
+    /// True when the post is the picked photo or video, not text.
+    pub media: bool,
+    pub text: String,
+    pub background_argb: u32,
+    pub font: i32,
+    pub media_path: Option<PathBuf>,
+    pub caption: String,
+    /// Who may see it. `None` until the reader (or a known privacy setting)
+    /// chooses; a post is not offered while it is `None`.
+    pub mode: Option<StatusPrivacyMode>,
+    /// The people picked for the allow or deny list, canonical archive ids.
+    pub picks: Vec<String>,
+    /// The audience picker's search text.
+    pub search: String,
+    /// Make this post's audience the account's status privacy default.
+    pub save_default: bool,
+    /// A post from this draft is on its way to WhatsApp.
+    pub sending: bool,
+}
+
+impl StatusDraft {
+    /// A fresh draft preselected from the account's known status privacy.
+    /// Only the modes a composer can offer preselect; an unknown setting
+    /// leaves the choice to the reader instead of inventing an audience.
+    pub fn from_privacy(privacy: Option<&StatusPrivacy>) -> Self {
+        let mut draft = StatusDraft::default();
+        if let Some(privacy) = privacy
+            && privacy.mode.supported()
+        {
+            draft.mode = Some(privacy.mode);
+            if privacy.mode != StatusPrivacyMode::Contacts {
+                draft.picks = privacy.users.clone();
+            }
+        }
+        draft
+    }
 }
 
 impl Status {
@@ -4244,6 +4376,21 @@ pub enum Action {
     },
     /// Closes the status viewer and stops its video.
     CloseStatus,
+    /// Posts the status composer being filled in.
+    PublishStatus,
+    /// Deletes one of our own statuses.
+    RevokeStatus {
+        id: String,
+    },
+    /// Makes this audience the account's status privacy default.
+    SetStatusPrivacyDefault {
+        mode: StatusPrivacyMode,
+        users: Vec<String>,
+    },
+    /// Asks for a photo or video file for the status composer.
+    PickStatusMedia,
+    /// Takes the picked file back off a status draft.
+    ClearStatusMedia,
     /// Mutes (`true`) or unmutes every followed channel.
     MuteAllChannels(bool),
     /// Joins the group of the invite being previewed.

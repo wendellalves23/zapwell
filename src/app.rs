@@ -2902,6 +2902,8 @@ impl App {
         self.dialog = None;
         self.switcher = None;
         self.schedule_draft = None;
+        self.status_draft = None;
+        self.status_deleting = None;
         self.player.stop();
         self.video.stop();
         self.status_view = None;
@@ -5815,6 +5817,70 @@ impl App {
             } => {
                 self.status_media_progress.insert((sender, id), percent);
             }
+            Event::MyStatusesLoaded(mine) => {
+                self.my_statuses = mine;
+            }
+            Event::StatusPublished(mine) => {
+                match self
+                    .my_statuses
+                    .iter_mut()
+                    .find(|local| local.status.id == mine.status.id)
+                {
+                    Some(local) => *local = *mine,
+                    None => self.my_statuses.push(*mine),
+                }
+                // The draft that posted it is done; a failed post keeps it.
+                self.status_draft = None;
+            }
+            Event::StatusPublishFailed(error) => {
+                if let Some(draft) = &mut self.status_draft {
+                    draft.sending = false;
+                }
+                if !self.events_hidden {
+                    self.toast_error(error);
+                }
+            }
+            Event::StatusRevoked(id) => {
+                self.my_statuses.retain(|mine| mine.status.id != id);
+                if self.status_deleting.as_deref() == Some(id.as_str()) {
+                    self.status_deleting = None;
+                }
+                if !self.events_hidden {
+                    self.toast(crate::i18n::gettext(self.locale, "Status deleted"));
+                }
+            }
+            Event::StatusDeleteFailed { id, error } => {
+                if self.status_deleting.as_deref() == Some(id.as_str()) {
+                    self.status_deleting = None;
+                }
+                if !self.events_hidden {
+                    self.toast_error(error);
+                }
+            }
+            Event::StatusPrivacy(privacy) => {
+                // A draft the reader has not chosen an audience for takes
+                // the phone's setting; a chosen one is never overridden.
+                // Only the audience fields come from the preselection: the
+                // draft's own text and media stay as they are.
+                if let Some(draft) = &mut self.status_draft
+                    && draft.mode.is_none()
+                {
+                    let preselect = crate::model::StatusDraft::from_privacy(privacy.as_ref());
+                    if let Some(mode) = preselect.mode {
+                        draft.mode = Some(mode);
+                        draft.picks = preselect.picks;
+                    }
+                }
+                self.status_privacy = privacy;
+            }
+            Event::StatusMediaPicked(path) => {
+                // A cancelled picker (None) leaves an earlier pick in place.
+                if let Some(path) = path
+                    && let Some(draft) = &mut self.status_draft
+                {
+                    draft.media_path = Some(path);
+                }
+            }
             Event::Pins { chat, items } => {
                 // A pin carries the message's own words, so a locked chat
                 // keeps them off the window until its folder is open, the
@@ -7262,6 +7328,10 @@ impl App {
                 self.group_saving.clear();
                 self.timer_saving.clear();
                 self.scheduled.clear();
+                self.my_statuses.clear();
+                self.status_privacy = None;
+                self.status_draft = None;
+                self.status_deleting = None;
                 self.show_scheduled = false;
                 self.scheduled_cursor = None;
                 self.schedule_draft = None;
@@ -12271,6 +12341,68 @@ impl App {
                 self.status_media_progress
                     .insert((sender.clone(), id.clone()), 0);
                 self.backend.send(Command::DownloadStatus { sender, id });
+            }
+            Action::PublishStatus => {
+                let Some(draft) = self.status_draft.clone() else {
+                    return;
+                };
+                if draft.sending {
+                    return;
+                }
+                let Some(mode) = draft.mode.filter(|mode| mode.supported()) else {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Choose who can see this status",
+                    ));
+                    return;
+                };
+                let kind = if draft.media {
+                    let Some(path) = draft.media_path.clone() else {
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Choose a photo or video to post this status",
+                        ));
+                        return;
+                    };
+                    crate::model::StatusPublishKind::Media {
+                        path,
+                        caption: (!draft.caption.trim().is_empty()).then(|| draft.caption.clone()),
+                    }
+                } else {
+                    crate::model::StatusPublishKind::Text {
+                        text: draft.text.clone(),
+                        background_argb: draft.background_argb,
+                        font: draft.font,
+                    }
+                };
+                if let Some(draft) = &mut self.status_draft {
+                    draft.sending = true;
+                }
+                self.backend.send(Command::PublishStatus {
+                    kind,
+                    mode,
+                    users: draft.picks.clone(),
+                    save_default: draft.save_default,
+                });
+            }
+            Action::RevokeStatus { id } => {
+                self.status_deleting = Some(id.clone());
+                self.backend.send(Command::RevokeStatus { id });
+            }
+            Action::SetStatusPrivacyDefault { mode, users } => {
+                self.backend
+                    .send(Command::SetStatusPrivacyDefault { mode, users });
+            }
+            Action::PickStatusMedia => {
+                if self.status_draft.is_some() {
+                    self.backend.send(Command::PickStatusMedia);
+                }
+            }
+            Action::ClearStatusMedia => {
+                if let Some(draft) = &mut self.status_draft {
+                    draft.media = false;
+                    draft.media_path = None;
+                }
             }
             Action::PlayStatusVideo { sender, id } => {
                 let path = self
@@ -22873,6 +23005,244 @@ mod tests {
     fn app() -> App {
         let root = std::env::temp_dir().join(format!("zapwell-app-{}", std::process::id()));
         App::headless(AppDirs::under(&root), Settings::default()).0
+    }
+
+    fn status_app() -> (
+        App,
+        tokio::sync::mpsc::UnboundedReceiver<crate::backend::Command>,
+    ) {
+        let mut app = app();
+        let (backend, commands) = crate::backend::Backend::recording();
+        app.backend = backend;
+        (app, commands)
+    }
+
+    fn my_status(id: &str) -> crate::model::MyStatus {
+        let at = crate::util::now();
+        crate::model::MyStatus {
+            status: crate::model::Status {
+                id: id.into(),
+                sender: "15550001111@s.whatsapp.net".into(),
+                sender_name: None,
+                timestamp: at,
+                expires_at: at + crate::model::STATUS_TTL_SECS,
+                content: crate::model::Content::text("mine"),
+                thumbnail: None,
+                seen: true,
+                background_argb: None,
+                font: None,
+            },
+            recipients: vec!["15550002222@s.whatsapp.net".into()],
+            viewers: vec![],
+        }
+    }
+
+    #[test]
+    fn publishing_a_status_sends_the_draft_and_success_clears_it() {
+        use crate::model::{StatusPrivacy, StatusPrivacyMode, StatusPublishKind};
+        let (mut app, mut commands) = status_app();
+        let peer = "15550002222@s.whatsapp.net";
+        let mut draft = crate::model::StatusDraft::from_privacy(Some(&StatusPrivacy {
+            mode: StatusPrivacyMode::AllowList,
+            users: vec![peer.into()],
+        }));
+        draft.text = "hello".into();
+        draft.background_argb = 0xff1e6e4f;
+        draft.font = 6;
+        app.status_draft = Some(draft);
+        let ctx = egui::Context::default();
+        app.apply(Action::PublishStatus, &ctx);
+        assert!(app.status_draft.as_ref().unwrap().sending);
+        // A second Post while the first is on its way sends nothing more.
+        app.apply(Action::PublishStatus, &ctx);
+        match commands.try_recv() {
+            Ok(Command::PublishStatus {
+                kind,
+                mode,
+                users,
+                save_default,
+            }) => {
+                assert_eq!(
+                    kind,
+                    StatusPublishKind::Text {
+                        text: "hello".into(),
+                        background_argb: 0xff1e6e4f,
+                        font: 6,
+                    }
+                );
+                assert_eq!(mode, StatusPrivacyMode::AllowList);
+                assert_eq!(users, [peer]);
+                assert!(!save_default);
+            }
+            other => panic!("the post was not sent: {other:?}"),
+        }
+        assert!(
+            commands.try_recv().is_err(),
+            "exactly one post was sent for two Post actions"
+        );
+        app.apply_backend_event(Event::StatusPublished(Box::new(my_status("mine"))), true);
+        assert!(app.status_draft.is_none(), "the posted draft is done");
+        assert_eq!(app.my_statuses.len(), 1);
+        assert_eq!(app.my_statuses[0].status.id, "mine");
+    }
+
+    #[test]
+    fn a_failed_post_keeps_its_draft_and_stops_sending() {
+        use crate::model::{StatusPrivacy, StatusPrivacyMode};
+        let (mut app, mut commands) = status_app();
+        let mut draft = crate::model::StatusDraft::from_privacy(Some(&StatusPrivacy {
+            mode: StatusPrivacyMode::Contacts,
+            users: vec![],
+        }));
+        draft.text = "hello".into();
+        app.status_draft = Some(draft);
+        let ctx = egui::Context::default();
+        app.apply(Action::PublishStatus, &ctx);
+        assert!(commands.try_recv().is_ok());
+        app.apply_backend_event(Event::StatusPublishFailed("nope".into()), true);
+        let draft = app.status_draft.as_ref().expect("the draft is kept");
+        assert!(!draft.sending);
+        assert_eq!(draft.text, "hello");
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.kind == ToastKind::Error && toast.message == "nope")
+        );
+    }
+
+    #[test]
+    fn publishing_without_an_audience_chooses_who_first_and_sends_nothing() {
+        let (mut app, mut commands) = status_app();
+        let draft = crate::model::StatusDraft {
+            text: "hello".into(),
+            ..Default::default()
+        };
+        app.status_draft = Some(draft);
+        let ctx = egui::Context::default();
+        app.apply(Action::PublishStatus, &ctx);
+        assert!(!app.status_draft.as_ref().unwrap().sending);
+        assert!(commands.try_recv().is_err(), "no post without an audience");
+        assert!(app.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error && toast.message == "Choose who can see this status"
+        }));
+    }
+
+    #[test]
+    fn revoking_a_status_marks_it_deleting_until_the_answer_lands() {
+        let (mut app, mut commands) = status_app();
+        app.my_statuses = vec![my_status("mine")];
+        let ctx = egui::Context::default();
+        app.apply(Action::RevokeStatus { id: "mine".into() }, &ctx);
+        assert_eq!(app.status_deleting.as_deref(), Some("mine"));
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::RevokeStatus { ref id }) if id == "mine"
+        ));
+        app.apply_backend_event(Event::StatusRevoked("mine".into()), true);
+        assert_eq!(app.status_deleting, None);
+        assert!(app.my_statuses.is_empty());
+        // A failed delete keeps the row and clears the mark.
+        app.my_statuses = vec![my_status("mine")];
+        app.status_deleting = Some("mine".into());
+        app.apply_backend_event(
+            Event::StatusDeleteFailed {
+                id: "mine".into(),
+                error: "nope".into(),
+            },
+            true,
+        );
+        assert_eq!(app.status_deleting, None);
+        assert_eq!(app.my_statuses.len(), 1);
+    }
+
+    #[test]
+    fn a_privacy_setting_preselects_only_an_untouched_draft() {
+        use crate::model::{StatusPrivacy, StatusPrivacyMode};
+        let (mut app, _commands) = status_app();
+        let peer = "15550002222@s.whatsapp.net";
+        app.status_draft = Some(crate::model::StatusDraft::from_privacy(None));
+        app.apply_backend_event(
+            Event::StatusPrivacy(Some(StatusPrivacy {
+                mode: StatusPrivacyMode::DenyList,
+                users: vec![peer.into()],
+            })),
+            true,
+        );
+        let draft = app.status_draft.as_ref().unwrap();
+        assert_eq!(draft.mode, Some(StatusPrivacyMode::DenyList));
+        assert_eq!(draft.picks, [peer]);
+        assert_eq!(
+            app.status_privacy.as_ref().unwrap().mode,
+            StatusPrivacyMode::DenyList
+        );
+        // Once the reader has chosen, a later setting never overrides it.
+        app.status_draft.as_mut().unwrap().mode = Some(StatusPrivacyMode::Contacts);
+        app.apply_backend_event(
+            Event::StatusPrivacy(Some(StatusPrivacy {
+                mode: StatusPrivacyMode::AllowList,
+                users: vec!["15550003333@s.whatsapp.net".into()],
+            })),
+            true,
+        );
+        assert_eq!(
+            app.status_draft.as_ref().unwrap().mode,
+            Some(StatusPrivacyMode::Contacts)
+        );
+        // An unsupported setting preselects nothing.
+        app.status_draft = Some(crate::model::StatusDraft::from_privacy(None));
+        app.apply_backend_event(
+            Event::StatusPrivacy(Some(StatusPrivacy {
+                mode: StatusPrivacyMode::Unsupported,
+                users: vec![peer.into()],
+            })),
+            true,
+        );
+        assert_eq!(app.status_draft.as_ref().unwrap().mode, None);
+        assert!(app.status_draft.as_ref().unwrap().picks.is_empty());
+    }
+
+    #[test]
+    fn a_picked_status_file_lands_on_the_draft_and_clears_with_it() {
+        let (mut app, _commands) = status_app();
+        let draft = crate::model::StatusDraft {
+            media: true,
+            ..Default::default()
+        };
+        app.status_draft = Some(draft);
+        let path = std::path::PathBuf::from("/tmp/status-photo.jpg");
+        app.apply_backend_event(Event::StatusMediaPicked(Some(path.clone())), true);
+        assert_eq!(
+            app.status_draft.as_ref().unwrap().media_path.as_deref(),
+            Some(path.as_path())
+        );
+        // Cancelling a later pick keeps the file already chosen.
+        app.apply_backend_event(Event::StatusMediaPicked(None), true);
+        assert_eq!(
+            app.status_draft.as_ref().unwrap().media_path.as_deref(),
+            Some(path.as_path())
+        );
+        let ctx = egui::Context::default();
+        app.apply(Action::ClearStatusMedia, &ctx);
+        let draft = app.status_draft.as_ref().unwrap();
+        assert!(!draft.media);
+        assert_eq!(draft.media_path, None);
+        app.status_draft = None;
+        app.apply_backend_event(Event::StatusMediaPicked(Some(path)), true);
+        assert!(app.status_draft.is_none(), "no draft, no file kept");
+    }
+
+    #[test]
+    fn status_post_actions_stay_off_while_locked() {
+        assert!(!allowed_while_locked(&Action::PublishStatus));
+        assert!(!allowed_while_locked(&Action::RevokeStatus {
+            id: "mine".into()
+        }));
+        assert!(!allowed_while_locked(&Action::SetStatusPrivacyDefault {
+            mode: crate::model::StatusPrivacyMode::Contacts,
+            users: vec![],
+        }));
+        assert!(!allowed_while_locked(&Action::PickStatusMedia));
+        assert!(!allowed_while_locked(&Action::ClearStatusMedia));
     }
 
     #[test]

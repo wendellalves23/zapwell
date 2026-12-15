@@ -1157,6 +1157,7 @@ pub async fn run(
         label_sync: labels::State::default(),
         read_sync: ReadSync::default(),
         favorite_chats: Default::default(),
+        status_privacy: Default::default(),
         poll_decrypting: 0,
         status_purge_due: Instant::now(),
         poll_history: Default::default(),
@@ -1317,6 +1318,7 @@ pub async fn run(
                 worker.resume_sticker_fetches();
                 worker.pump_read_sync();
                 worker.pump_favorite_chats();
+                worker.pump_status_privacy();
                 worker.pump_poll_votes();
                 worker.pump_poll_history();
                 worker.pump_channels();
@@ -1398,6 +1400,12 @@ impl Worker {
             } => {
                 self.favorite_chats_read(generation, complete);
             }
+            RuntimeEvent::StatusPrivacyRead {
+                generation,
+                complete,
+            } => {
+                self.status_privacy_read(generation, complete);
+            }
             RuntimeEvent::LinkPreviewsRead {
                 generation,
                 complete,
@@ -1468,6 +1476,8 @@ enum RuntimeEvent {
     },
     /// The one-time read of the phone's favorite chats finished.
     FavoriteChatsRead { generation: u64, complete: bool },
+    /// The one-time read of the phone's status privacy finished.
+    StatusPrivacyRead { generation: u64, complete: bool },
     /// The one-time read of the phone's link preview setting finished.
     LinkPreviewsRead { generation: u64, complete: bool },
     /// A display name was changed here, but its app-state sync is still owed.
@@ -1871,6 +1881,9 @@ struct Worker {
     read_sync: ReadSync,
     /// Sending favorite chats to the phone, and reading its list once.
     favorite_chats: favorite_chats::FavoriteChats,
+    /// Sending the status privacy default to the phone, and reading its
+    /// setting once.
+    status_privacy: statuses::StatusPrivacySync,
     poll_decrypting: usize,
     /// When expired statuses were last swept from the archive.
     status_purge_due: Instant,
@@ -3058,6 +3071,9 @@ impl Worker {
                     | Event::ChatMedia { .. }
                     | Event::StatusesLoaded(_)
                     | Event::StatusPosted(_)
+                    | Event::MyStatusesLoaded(_)
+                    | Event::StatusPublished(_)
+                    | Event::StatusPrivacy(_)
                     | Event::StatusMedia { .. }
                     | Event::StatusMediaProgress { .. }
             )
@@ -3704,6 +3720,8 @@ impl Worker {
         self.emit(Event::Contacts(self.contacts.values().cloned().collect()));
         self.emit_chats();
         self.emit_statuses();
+        self.emit_my_statuses();
+        self.emit_status_privacy();
     }
 
     /// Measures the media cache off the runtime, emptying it first when
@@ -5367,7 +5385,10 @@ impl Worker {
             self.emit_scheduled();
             // Statuses filed under the privacy id move to the phone number.
             match self.archive.rekey_status_sender(&lid_chat, &chat) {
-                Ok(true) => self.emit_statuses(),
+                Ok(true) => {
+                    self.emit_statuses();
+                    self.emit_my_statuses();
+                }
                 Ok(false) => {}
                 Err(error) => log::warn!("could not move statuses to a phone number: {error}"),
             }
@@ -6069,6 +6090,7 @@ impl Worker {
                 self.retry_avatars();
                 self.pump_read_sync();
                 self.pump_favorite_chats();
+                self.pump_status_privacy();
                 self.pump_scheduled();
                 self.pump_snoozed();
                 self.poll_history.reconnect(Instant::now());
@@ -6415,6 +6437,7 @@ impl Worker {
             E::RemoveRecentStickerUpdate(update) => self.recent_sticker_removed(update),
             E::FavoriteStickerUpdate(update) => self.favorite_sticker_update(update),
             E::FavoritesUpdate(update) => self.favorite_chats_update(update),
+            E::StatusPrivacyUpdate(update) => self.status_privacy_update(update),
             E::StarUpdate(update) => self.star_update(update),
             E::LockChatUpdate(update) => {
                 let chat = self.canonical(&update.jid);
@@ -6825,6 +6848,7 @@ impl Worker {
         self.presence_subscribed.clear();
         self.read_sync = ReadSync::default();
         self.favorite_chats = Default::default();
+        self.status_privacy = Default::default();
         self.poll_sending.clear();
         self.reset_channel_state();
         self.interactive_sending.clear();
@@ -6892,6 +6916,8 @@ impl Worker {
         self.emit(Event::AutoReplyRulesLoaded(Vec::new()));
         self.emit(Event::ChatTranslatePrefsLoaded(Vec::new()));
         self.emit(Event::ContactNotesLoaded(Vec::new()));
+        self.emit(Event::MyStatusesLoaded(Vec::new()));
+        self.emit(Event::StatusPrivacy(None));
         for (_, handle) in self.ai_auto_tasks.drain() {
             handle.abort();
         }
@@ -6975,6 +7001,12 @@ impl Worker {
 
     fn on_receipt(&mut self, receipt: &wa_events::Receipt) {
         self.learn_source(&receipt.source);
+        // A status receipt names who saw our status, never a chat message:
+        // it is read for viewers only and goes no further.
+        if receipt.source.chat.is_status_broadcast() {
+            self.status_viewer_receipt(receipt);
+            return;
+        }
         let chat = self.canonical(&receipt.source.chat);
         // Counts only: a chat id is a phone number and a message id is not
         // needed in a log that ships.
@@ -9955,6 +9987,30 @@ impl Worker {
             Command::StatusDownloaded { sender, id, result } => {
                 self.status_downloaded(sender, id, result)
             }
+            Command::PublishStatus {
+                kind,
+                mode,
+                users,
+                save_default,
+            } => self.publish_status(kind, mode, users, save_default),
+            Command::RevokeStatus { id } => self.revoke_status(id),
+            Command::SetStatusPrivacyDefault { mode, users } => {
+                self.set_status_privacy_default(mode, users)
+            }
+            Command::PickStatusMedia => self.pick_status_media(),
+            Command::StatusMediaPicked { path } => self.emit(Event::StatusMediaPicked(path)),
+            Command::StatusSendFinished {
+                result,
+                mode,
+                users,
+                save_default,
+            } => self.status_send_finished(result, mode, users, save_default),
+            Command::StatusRevokeFinished { id, result } => self.status_revoke_finished(id, result),
+            Command::StatusPrivacyWriteFinished {
+                through,
+                at,
+                success,
+            } => self.status_privacy_write_done(through, at, success),
             Command::FetchAvatar { id, full } => self.fetch_avatar(id, full),
             Command::LoadChatMedia { chat, around } => self.emit_chat_media(chat, around),
             Command::EditText {
@@ -25153,6 +25209,7 @@ mod receipt_tests {
             label_sync: labels::State::default(),
             read_sync: ReadSync::default(),
             favorite_chats: Default::default(),
+            status_privacy: Default::default(),
             poll_decrypting: 0,
             status_purge_due: Instant::now(),
             poll_history: Default::default(),

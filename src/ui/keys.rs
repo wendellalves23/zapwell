@@ -3700,6 +3700,8 @@ mod tests {
             content: crate::model::Content::text("hello"),
             thumbnail: None,
             seen: false,
+            background_argb: None,
+            font: None,
         }];
         app.status_view = Some(crate::status::StatusView::new("a@s.whatsapp.net", "one"));
         let ctx = egui::Context::default();

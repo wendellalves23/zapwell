@@ -2330,6 +2330,8 @@ fn status_sample(app: &mut App, page: &str) {
             content: Content::text("Coffee, then the long way to the studio."),
             thumbnail: None,
             seen: true,
+            background_argb: Some(0xff1e6e4f),
+            font: Some(0),
         },
         crate::model::Status {
             id: "status-photo".into(),
@@ -2352,6 +2354,8 @@ fn status_sample(app: &mut App, page: &str) {
             },
             thumbnail: Some(sample_thumbnail(2)),
             seen: page != "status-unseen",
+            background_argb: None,
+            font: None,
         },
         crate::model::Status {
             id: "status-remote".into(),
@@ -2374,6 +2378,8 @@ fn status_sample(app: &mut App, page: &str) {
             },
             thumbnail: Some(sample_thumbnail(5)),
             seen: false,
+            background_argb: None,
+            font: None,
         },
     ];
     if page == "status-viewer" {
