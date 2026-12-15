@@ -17203,7 +17203,6 @@ mod reaction_tests {
     #[test]
     fn the_message_menu_speaks_the_interface_language() {
         // #552: the menu came out in English whatever the language.
-        const TEMPLATE: &str = include_str!("../../assets/i18n/zapwell.pot");
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("photo.jpg");
         std::fs::write(&file, b"jpeg").unwrap();
@@ -17211,17 +17210,37 @@ mod reaction_tests {
         for row in menu_fixtures(&file) {
             let spanish = drawn_menu_words(crate::i18n::Locale::Spanish, &row);
             for english in drawn_menu_words(crate::i18n::Locale::English, &row) {
-                // "Translate" is new with the translation slice and has no
-                // Spanish catalog entry until the template is regenerated
-                // on main; the check then applies to it in full again.
-                let pending = english == "Translate"
-                    && !TEMPLATE.lines().any(|line| line == "msgid \"Translate\"");
+                // "Translate" arrived with the translation slice: it is
+                // exempt only in a locale whose catalog has no entry for
+                // it yet (Spanish is still pending there), per locale.
+                let pending =
+                    english == "Translate" && !crate::i18n::Locale::Spanish.translates("Translate");
                 assert!(
                     pending || !spanish.contains(&english),
                     "{english} in {spanish:?}"
                 );
             }
             labels.extend(spanish);
+        }
+        // Both Portuguese catalogs carry "Translate" (as `Traduzir`), so
+        // the check applies to it in full there: the item reads in
+        // Portuguese and never in English.
+        for locale in [
+            crate::i18n::Locale::PortugueseBrazil,
+            crate::i18n::Locale::PortuguesePortugal,
+        ] {
+            let portuguese: Vec<String> = menu_fixtures(&file)
+                .iter()
+                .flat_map(|row| drawn_menu_words(locale, row))
+                .collect();
+            assert!(
+                portuguese.iter().any(|label| label == "Traduzir"),
+                "{locale:?} menu has no translated Translate item: {portuguese:?}"
+            );
+            assert!(
+                !portuguese.iter().any(|label| label == "Translate"),
+                "{locale:?} menu leaves Translate in English: {portuguese:?}"
+            );
         }
         for spanish in [
             "Responder",
@@ -17278,21 +17297,14 @@ mod reaction_tests {
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();
         labels.dedup();
-        // "Translate" arrived with the translation slice and is not in the
-        // template yet: the maintainer regenerates it on main, and the
-        // check then applies to it in full again.
-        let pending_regen = (!translatable("Translate")).then_some("Translate");
-        let untranslatable: Vec<_> = labels
-            .iter()
-            .filter(|label| !translatable(label) && pending_regen != Some(label.as_str()))
-            .collect();
+        let untranslatable: Vec<_> = labels.iter().filter(|label| !translatable(label)).collect();
         assert!(
             untranslatable.is_empty(),
             "not translatable: {untranslatable:?}"
         );
         for label in message_menu_labels(crate::i18n::Locale::English) {
             assert!(
-                translatable(&label) || pending_regen == Some(label.as_str()),
+                translatable(&label),
                 "menu width uses untranslatable {label}"
             );
         }

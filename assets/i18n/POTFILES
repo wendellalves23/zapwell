@@ -50,3 +50,4 @@ src/ui/chat_export.rs
 src/ui/voice_bar.rs
 src/phone_input.rs
 src/ui/keys.rs
+src/ui/homophone.rs

@@ -5,7 +5,7 @@ msgstr ""
 "Project-Id-Version: ZapWell\n"
 "Report-Msgid-Bugs-To: https://github.com/wendellalves23/zapwell/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-15 01:13-0300\n"
+"POT-Creation-Date: 2026-12-15 19:25-0300\n"
 "PO-Revision-Date: 2026-10-02 18:51+0800\n"
 "Last-Translator: Alang Hsu <alang.hsu@gmail.com>\n"
 "Language-Team: Chinese (Traditional)\n"
@@ -67,165 +67,165 @@ msgid ""
 "allow it."
 msgstr "無法將 {names} 加入群組。對方的隱私設定可能不允許。"
 
-#: src/model.rs:542 src/model.rs:562 src/a11y.rs:112 src/a11y.rs:741
+#: src/model.rs:570 src/model.rs:590 src/a11y.rs:112 src/a11y.rs:741
 msgid "Unread"
 msgstr "未讀"
 
-#: src/model.rs:543
+#: src/model.rs:571
 #, fuzzy
 msgid "Mentions"
 msgstr "提及提示音"
 
-#: src/model.rs:561 src/model.rs:598 src/ui/switcher.rs:146
+#: src/model.rs:589 src/model.rs:626 src/ui/switcher.rs:146
 msgid "All"
 msgstr "全部"
 
-#: src/model.rs:563
+#: src/model.rs:591
 msgid "Private"
 msgstr "私聊"
 
-#: src/model.rs:564 src/ui/picker.rs:1292
+#: src/model.rs:592 src/ui/picker.rs:1292
 msgid "Favorites"
 msgstr "最愛"
 
-#: src/model.rs:565 src/settings.rs:383
+#: src/model.rs:593 src/settings.rs:383
 msgid "Groups"
 msgstr "群組"
 
-#: src/model.rs:566
+#: src/model.rs:594
 msgid "Channels"
 msgstr "頻道"
 
-#: src/model.rs:599
+#: src/model.rs:627
 msgid "Missed"
 msgstr "未接"
 
-#: src/model.rs:1917 src/ui/events.rs:107
+#: src/model.rs:1945 src/ui/events.rs:107
 msgid "Event canceled"
 msgstr ""
 
-#: src/model.rs:2385 src/ui/conversation.rs:3459 src/ui/image_preview.rs:1303
+#: src/model.rs:2430 src/ui/conversation.rs:3876 src/ui/image_preview.rs:1303
 #: src/ui/info.rs:1739 src/ui/schedule.rs:65 src/ui/schedule.rs:284
-#: src/a11y.rs:199 src/ui/status.rs:139
+#: src/a11y.rs:199 src/ui/status.rs:427
 msgid "Photo"
 msgstr "相片"
 
-#: src/model.rs:2386 src/ui/image_preview.rs:1301 src/ui/info.rs:1737
+#: src/model.rs:2431 src/ui/image_preview.rs:1301 src/ui/info.rs:1737
 #: src/a11y.rs:211
 msgid "Video"
 msgstr "影片"
 
-#: src/model.rs:2387 src/ui/picker.rs:142 src/a11y.rs:207
+#: src/model.rs:2432 src/ui/picker.rs:142 src/a11y.rs:207
 msgid "GIF"
 msgstr "GIF"
 
-#: src/model.rs:2388 src/a11y.rs:209
+#: src/model.rs:2433 src/a11y.rs:209
 msgid "Video message"
 msgstr "影片訊息"
 
-#: src/model.rs:2389 src/app.rs:14150 src/a11y.rs:221
+#: src/model.rs:2434 src/app.rs:14657 src/a11y.rs:221
 msgid "Voice message"
 msgstr "語音訊息"
 
-#: src/model.rs:2390 src/ui/conversation.rs:13228 src/a11y.rs:223
+#: src/model.rs:2435 src/ui/conversation.rs:13924 src/a11y.rs:223
 msgid "Audio"
 msgstr "音訊"
 
-#: src/model.rs:2391 src/ui/schedule.rs:67 src/ui/schedule.rs:297
+#: src/model.rs:2436 src/ui/schedule.rs:67 src/ui/schedule.rs:297
 #: src/ui/schedule.rs:300 src/a11y.rs:228
 msgid "Document"
 msgstr "文件"
 
-#: src/model.rs:2392 src/a11y.rs:232
+#: src/model.rs:2437 src/a11y.rs:232
 msgid "Sticker"
 msgstr "貼圖"
 
-#: src/model.rs:2393 src/ui/dialogs.rs:1562 src/a11y.rs:234
+#: src/model.rs:2438 src/ui/dialogs.rs:1562 src/a11y.rs:234
 msgid "Sticker pack"
 msgstr "貼圖集"
 
-#: src/model.rs:2394 src/ui/conversation.rs:10008 src/a11y.rs:239
+#: src/model.rs:2439 src/ui/conversation.rs:10704 src/a11y.rs:239
 msgid "Location"
 msgstr "位置"
 
-#: src/model.rs:2395 src/ui/conversation.rs:10055 src/ui/conversation.rs:10282
+#: src/model.rs:2440 src/ui/conversation.rs:10751 src/ui/conversation.rs:10978
 #: src/a11y.rs:243 src/a11y.rs:289
 msgid "Live location"
 msgstr "即時位置"
 
-#: src/model.rs:2396 src/ui/conversation.rs:10053 src/a11y.rs:276
+#: src/model.rs:2441 src/ui/conversation.rs:10749 src/a11y.rs:276
 msgid "Live location ended"
 msgstr "即時位置已結束"
 
-#: src/model.rs:2397 src/a11y.rs:245
+#: src/model.rs:2442 src/a11y.rs:245
 msgid "Contact"
 msgstr "聯絡人"
 
-#: src/model.rs:2398
+#: src/model.rs:2443
 msgid "Poll"
 msgstr "投票"
 
-#: src/model.rs:2399 src/a11y.rs:271 src/ui/events.rs:96
+#: src/model.rs:2444 src/a11y.rs:271 src/ui/events.rs:96
 msgid "Event"
 msgstr ""
 
-#: src/model.rs:2400 src/a11y.rs:269 src/ui/events.rs:94
+#: src/model.rs:2445 src/a11y.rs:269 src/ui/events.rs:94
 #, fuzzy
 msgid "Canceled event"
 msgstr "取消選取"
 
-#: src/model.rs:2401 src/ui/conversation.rs:9526 src/a11y.rs:281
+#: src/model.rs:2446 src/ui/conversation.rs:10196 src/a11y.rs:281
 #: src/a11y.rs:739
 msgid "This message was deleted"
 msgstr "此訊息已刪除"
 
-#: src/model.rs:2402
+#: src/model.rs:2447
 msgid "Unsupported message"
 msgstr "不支援的訊息"
 
-#: src/model.rs:2403 src/a11y.rs:293
+#: src/model.rs:2448 src/a11y.rs:293
 msgid "View once photo"
 msgstr "一次性相片"
 
-#: src/model.rs:2404 src/a11y.rs:294
+#: src/model.rs:2449 src/a11y.rs:294
 msgid "View once video"
 msgstr "一次性影片"
 
-#: src/model.rs:2405 src/a11y.rs:295
+#: src/model.rs:2450 src/a11y.rs:295
 msgid "View once voice message"
 msgstr "一次性語音訊息"
 
-#: src/model.rs:2406 src/a11y.rs:296
+#: src/model.rs:2451 src/a11y.rs:296
 msgid "View once audio"
 msgstr "一次性音訊"
 
-#: src/model.rs:2407 src/a11y.rs:301
+#: src/model.rs:2452 src/a11y.rs:301
 msgid "View once message"
 msgstr "一次性訊息"
 
-#: src/model.rs:2408 src/a11y.rs:302
+#: src/model.rs:2453 src/a11y.rs:302
 msgid "Message on your phone"
 msgstr "手機上的訊息"
 
-#: src/model.rs:2409 src/ui/calls.rs:100
+#: src/model.rs:2454 src/ui/calls.rs:100
 msgid "Missed voice call"
 msgstr "未接語音通話"
 
-#: src/model.rs:2410 src/ui/calls.rs:101
+#: src/model.rs:2455 src/ui/calls.rs:101
 msgid "Missed video call"
 msgstr "未接視訊通話"
 
-#: src/model.rs:2411 src/ui/conversation.rs:894 src/ui/conversation.rs:1135
-#: src/ui/conversation.rs:6689 src/ui/calls.rs:104 src/ui/calls.rs:390
+#: src/model.rs:2456 src/ui/conversation.rs:894 src/ui/conversation.rs:1135
+#: src/ui/conversation.rs:7302 src/ui/calls.rs:104 src/ui/calls.rs:390
 msgid "Voice call"
 msgstr "語音通話"
 
-#: src/model.rs:2412 src/ui/conversation.rs:895 src/ui/conversation.rs:1163
-#: src/ui/conversation.rs:6706 src/ui/calls.rs:105 src/ui/calls.rs:388
+#: src/model.rs:2457 src/ui/conversation.rs:895 src/ui/conversation.rs:1163
+#: src/ui/conversation.rs:7319 src/ui/calls.rs:105 src/ui/calls.rs:388
 msgid "Video call"
 msgstr "視訊通話"
 
-#: src/model.rs:2422 src/util.rs:303 src/ui/info.rs:621 src/a11y.rs:279
+#: src/model.rs:2467 src/util.rs:303 src/ui/info.rs:621 src/a11y.rs:279
 msgid "Disappearing messages"
 msgstr "限時訊息"
 
@@ -496,23 +496,23 @@ msgstr "{hours} 小時 {minutes} 分鐘"
 msgid "Back to chats"
 msgstr "返回對話"
 
-#: src/ui/chats.rs:211 src/ui/chats.rs:632 src/ui/rail.rs:429
+#: src/ui/chats.rs:211 src/ui/chats.rs:632 src/ui/rail.rs:437
 #: src/ui/switcher.rs:677
 #, fuzzy
 msgid "All unread"
 msgstr "未讀"
 
-#: src/ui/chats.rs:232 src/ui/chats.rs:653 src/app.rs:5547
+#: src/ui/chats.rs:232 src/ui/chats.rs:653 src/app.rs:5747
 msgid "Starred"
 msgstr "已加星號"
 
-#: src/ui/chats.rs:253 src/ui/chats.rs:674 src/ui/rail.rs:442
+#: src/ui/chats.rs:253 src/ui/chats.rs:674 src/ui/rail.rs:450
 #: src/ui/switcher.rs:679
 msgid "Status"
 msgstr ""
 
 #: src/ui/chats.rs:274 src/ui/chats.rs:695 src/ui/conversation.rs:868
-#: src/ui/rail.rs:459 src/ui/schedule.rs:700 src/ui/schedule.rs:913
+#: src/ui/rail.rs:467 src/ui/schedule.rs:700 src/ui/schedule.rs:913
 #: src/ui/switcher.rs:682
 msgid "Scheduled messages"
 msgstr "定時訊息"
@@ -522,12 +522,12 @@ msgstr "定時訊息"
 msgid "Locked chats"
 msgstr "已鎖定的對話"
 
-#: src/ui/chats.rs:304 src/ui/chats.rs:725 src/ui/rail.rs:452
+#: src/ui/chats.rs:304 src/ui/chats.rs:725 src/ui/rail.rs:460
 #: src/ui/switcher.rs:681
 msgid "Snoozed"
 msgstr ""
 
-#: src/ui/chats.rs:306 src/ui/chats.rs:727 src/ui/rail.rs:447
+#: src/ui/chats.rs:306 src/ui/chats.rs:727 src/ui/rail.rs:455
 #: src/ui/switcher.rs:680
 msgid "Archived"
 msgstr "封存"
@@ -676,9 +676,9 @@ msgstr "投票結果"
 msgid "Try another word, or filter with from:, in:, has:, before: or after:."
 msgstr "請換個字詞或選擇其他日期。"
 
-#: src/ui/chats.rs:1461 src/ui/settings.rs:521 src/ui/rail.rs:412
+#: src/ui/chats.rs:1461 src/ui/settings.rs:521 src/ui/rail.rs:420
 #: src/ui/backup.rs:598 src/ui/switcher.rs:233 src/ui/switcher.rs:675
-#: src/ui/keys.rs:1446
+#: src/ui/keys.rs:1505
 msgid "Chats"
 msgstr "對話"
 
@@ -696,7 +696,7 @@ msgstr "聯絡人"
 msgid "You: "
 msgstr ""
 
-#: src/ui/chats.rs:1721 src/app.rs:4485
+#: src/ui/chats.rs:1721 src/app.rs:4552
 msgid "Message yourself"
 msgstr "傳訊息給自己"
 
@@ -727,8 +727,8 @@ msgstr "草稿："
 msgid "Remove from favorites"
 msgstr "從最愛中移除"
 
-#: src/ui/chats.rs:2111 src/ui/chats.rs:2523 src/ui/conversation.rs:8608
-#: src/ui/conversation.rs:9201 src/ui/dialogs.rs:1736 src/ui/picker.rs:1724
+#: src/ui/chats.rs:2111 src/ui/chats.rs:2523 src/ui/conversation.rs:9232
+#: src/ui/conversation.rs:9871 src/ui/dialogs.rs:1736 src/ui/picker.rs:1724
 msgid "Add to favorites"
 msgstr "加入最愛"
 
@@ -778,7 +778,7 @@ msgstr "離開群組"
 msgid "Leave channel"
 msgstr "離開頻道"
 
-#: src/ui/chats.rs:2127 src/ui/chats.rs:2581 src/ui/conversation.rs:12596
+#: src/ui/chats.rs:2127 src/ui/chats.rs:2581 src/ui/conversation.rs:13292
 #: src/ui/call.rs:711 src/ui/info.rs:914 src/pip.rs:272
 msgid "Unmute"
 msgstr "取消靜音"
@@ -792,7 +792,7 @@ msgid "Unlock chat"
 msgstr "解鎖對話"
 
 #: src/ui/chats.rs:2130 src/ui/chats.rs:2618 src/ui/conversation.rs:891
-#: src/ui/conversation.rs:11495 src/ui/info.rs:906
+#: src/ui/conversation.rs:12191 src/ui/info.rs:906
 msgid "Copy number"
 msgstr "複製號碼"
 
@@ -809,7 +809,7 @@ msgstr "清除對話內容"
 msgid "Delete chat"
 msgstr "刪除對話"
 
-#: src/ui/chats.rs:2143 src/ui/chats.rs:2745 src/ui/conversation.rs:12598
+#: src/ui/chats.rs:2143 src/ui/chats.rs:2745 src/ui/conversation.rs:13294
 #: src/ui/call.rs:718 src/ui/info.rs:920 src/pip.rs:274
 msgid "Mute"
 msgstr "靜音"
@@ -858,7 +858,7 @@ msgstr "無提示音"
 msgid "Custom"
 msgstr "自訂"
 
-#: src/ui/chats.rs:2701 src/ui/settings.rs:2245
+#: src/ui/chats.rs:2701 src/ui/settings.rs:2261
 msgid "Choose a file…"
 msgstr "選擇檔案…"
 
@@ -965,7 +965,7 @@ msgstr "{names} 和 {last} 正在錄音…"
 msgid "{names} and {last} are typing…"
 msgstr "{names} 和 {last} 正在錄音…"
 
-#: src/ui/conversation.rs:1333 src/app.rs:4434 src/ui/switcher.rs:834
+#: src/ui/conversation.rs:1333 src/app.rs:4501 src/ui/switcher.rs:834
 msgid "Group"
 msgstr "群組"
 
@@ -974,543 +974,615 @@ msgstr "群組"
 msgid "online"
 msgstr "上線"
 
-#: src/ui/conversation.rs:1939
+#: src/ui/conversation.rs:1985
 msgid "Comandos IA"
 msgstr "AI 指令"
 
-#: src/ui/conversation.rs:1992
+#: src/ui/conversation.rs:2038
 msgid "IA indisponível"
 msgstr "AI 無法使用"
 
-#: src/ui/conversation.rs:1997
+#: src/ui/conversation.rs:2043
 msgid "Web desligada"
 msgstr "網路搜尋已關閉"
 
-#: src/ui/conversation.rs:2152
+#: src/ui/conversation.rs:2198
 msgid "You blocked this contact"
 msgstr "您已封鎖此聯絡人"
 
-#: src/ui/conversation.rs:2164 src/ui/polls.rs:372
+#: src/ui/conversation.rs:2210 src/ui/polls.rs:372
 msgid "You left this channel"
 msgstr "您已離開這個頻道"
 
-#: src/ui/conversation.rs:2168
+#: src/ui/conversation.rs:2214
 msgid "Channels are read-only in ZapWell"
 msgstr "在 ZapWell 中，頻道僅供閱讀"
 
-#: src/ui/conversation.rs:2185
+#: src/ui/conversation.rs:2231
 msgid "This is a community"
 msgstr ""
 
-#: src/ui/conversation.rs:2193
+#: src/ui/conversation.rs:2239
 #, fuzzy
 msgid "Open a subgroup to send messages"
 msgstr "解除封鎖此聯絡人後才能傳送訊息。"
 
-#: src/ui/conversation.rs:2215
+#: src/ui/conversation.rs:2261
 msgid "You left this group"
 msgstr "您已離開這個群組"
 
-#: src/ui/conversation.rs:2266
+#: src/ui/conversation.rs:2317
 msgid "Original group message unavailable"
 msgstr "無法取得原始群組訊息"
 
-#: src/ui/conversation.rs:2274 src/ui/conversation.rs:3587
+#: src/ui/conversation.rs:2325 src/ui/conversation.rs:4004
+#: src/ui/conversation.rs:4073
 #, fuzzy
 msgid "Cancel reply (Esc)"
 msgstr "取消 (Esc)"
 
-#: src/ui/conversation.rs:2444
+#: src/ui/conversation.rs:2507
 msgid "Attach"
 msgstr "附加"
 
-#: src/ui/conversation.rs:2482 src/ui/settings.rs:896 src/ui/ai.rs:150
+#: src/ui/conversation.rs:2545 src/ui/settings.rs:912 src/ui/ai.rs:150
 msgid "Assistente de IA"
 msgstr "AI 助理"
 
-#: src/ui/conversation.rs:2572
+#: src/ui/conversation.rs:2635
 msgid "Type a message"
 msgstr "輸入訊息"
 
-#: src/ui/conversation.rs:2575
+#: src/ui/conversation.rs:2638 src/ui/status.rs:1393
 msgid "Add a caption"
 msgstr "新增圖說"
 
-#: src/ui/conversation.rs:2760 src/ui/conversation.rs:11494
+#: src/ui/conversation.rs:3056 src/ui/conversation.rs:12190
 #: src/ui/dialogs.rs:2453 src/ui/info.rs:872
 msgid "Message"
 msgstr "傳訊息"
 
-#: src/ui/conversation.rs:2886
+#: src/ui/conversation.rs:3294
 msgid "Bold"
 msgstr "粗體"
 
-#: src/ui/conversation.rs:2887
+#: src/ui/conversation.rs:3295
 msgid "Italic"
 msgstr "斜體"
 
-#: src/ui/conversation.rs:2888
+#: src/ui/conversation.rs:3296
 msgid "Strikethrough"
 msgstr "刪除線"
 
-#: src/ui/conversation.rs:2889
+#: src/ui/conversation.rs:3297
 msgid "Monospace"
 msgstr "等寬字型"
 
-#: src/ui/conversation.rs:3008
+#: src/ui/conversation.rs:3423
 msgid "The recipient can open this photo only once, on their phone."
 msgstr "接收者只能在手機上開啟這張照片一次。"
 
-#: src/ui/conversation.rs:3025 src/ui/schedule.rs:246
+#: src/ui/conversation.rs:3440 src/ui/schedule.rs:246
 msgid "Schedule message"
 msgstr "定時傳送訊息"
 
-#: src/ui/conversation.rs:3162
+#: src/ui/conversation.rs:3579
 msgid ""
 "Enter sends · Shift+Enter for a new line · *bold* _italic_ ~strike~ · Ctrl+V "
 "pastes a picture"
 msgstr ""
 "Enter 送出 · Shift+Enter 換行 · *粗體* _斜體_ ~刪除線~ · Ctrl+V 貼上圖片"
 
-#: src/ui/conversation.rs:3164
+#: src/ui/conversation.rs:3581
 msgid "Ctrl+Enter sends · *bold* _italic_ ~strike~ · Ctrl+V pastes a picture"
 msgstr "Ctrl+Enter 送出 · *粗體* _斜體_ ~刪除線~ · Ctrl+V 貼上圖片"
 
-#: src/ui/conversation.rs:3175
+#: src/ui/conversation.rs:3592
 msgid "Hide shortcut hints (bring them back from Keyboard shortcuts)"
 msgstr "隱藏快捷鍵提示（可在「鍵盤快捷鍵」中取回）"
 
-#: src/ui/conversation.rs:3190
+#: src/ui/conversation.rs:3607
 #, rust-format
 msgid "All shortcuts ({})"
 msgstr "全部快捷鍵（{}）"
 
-#: src/ui/conversation.rs:3340
+#: src/ui/conversation.rs:3757
 msgid "Send files"
 msgstr "傳送檔案"
 
-#: src/ui/conversation.rs:3346
+#: src/ui/conversation.rs:3763
 msgid "Send as document"
 msgstr "以文件傳送"
 
-#: src/ui/conversation.rs:3350 src/ui/locations.rs:16
+#: src/ui/conversation.rs:3767 src/ui/locations.rs:16
 msgid "Send location"
 msgstr "傳送位置"
 
-#: src/ui/conversation.rs:3355 src/ui/polls.rs:16
+#: src/ui/conversation.rs:3772 src/ui/polls.rs:16
 msgid "Create poll"
 msgstr "建立投票"
 
-#: src/ui/conversation.rs:3417
+#: src/ui/conversation.rs:3834
 #, rust-format
 msgid "Voice message ({duration}) not sent"
 msgstr "語音訊息（{duration}）未送出"
 
-#: src/ui/conversation.rs:3421 src/ui/conversation.rs:16541
+#: src/ui/conversation.rs:3838 src/ui/conversation.rs:17370
 msgid "View once"
 msgstr "檢視一次"
 
-#: src/ui/conversation.rs:3423
+#: src/ui/conversation.rs:3840
 msgid "Discard voice message"
 msgstr "丟棄語音訊息"
 
-#: src/ui/conversation.rs:3455
+#: src/ui/conversation.rs:3872
 #, rust-format
 msgid "Cancel sending {name}"
 msgstr "取消傳送 {name}"
 
-#: src/ui/conversation.rs:3463
+#: src/ui/conversation.rs:3880
 #, rust-format
 msgid "Sending {name}"
 msgstr "正在傳送 {name}"
 
-#: src/ui/conversation.rs:3469
+#: src/ui/conversation.rs:3886
 #, rust-format
 msgid "{time} left"
 msgstr "剩餘 {time}"
 
-#: src/ui/conversation.rs:3533
+#: src/ui/conversation.rs:3950
 #, fuzzy
 msgid "Editing message"
 msgstr "釘選訊息"
 
-#: src/ui/conversation.rs:3544
+#: src/ui/conversation.rs:3961
 msgid "Stop editing (Esc)"
 msgstr ""
 
-#: src/ui/conversation.rs:3559 src/ui/conversation.rs:5079
-#: src/ui/conversation.rs:5216 src/ui/conversation.rs:5273
-#: src/ui/conversation.rs:6205 src/ui/conversation.rs:7619
-#: src/ui/conversation.rs:8457 src/ui/call.rs:1425 src/app/calls.rs:139
-#: src/app.rs:4407 src/app.rs:4422 src/app.rs:4467 src/app.rs:4486
-#: src/app.rs:4638 src/app.rs:4727 src/ui/accounts.rs:36 src/ui/switcher.rs:846
+#: src/ui/conversation.rs:3976 src/ui/conversation.rs:5692
+#: src/ui/conversation.rs:5829 src/ui/conversation.rs:5886
+#: src/ui/conversation.rs:6818 src/ui/conversation.rs:8242
+#: src/ui/conversation.rs:9080 src/ui/call.rs:1425 src/app/calls.rs:139
+#: src/app.rs:4474 src/app.rs:4489 src/app.rs:4534 src/app.rs:4553
+#: src/app.rs:4705 src/app.rs:4794 src/ui/accounts.rs:36 src/ui/switcher.rs:846
 #: src/ui/switcher.rs:927
 msgid "You"
 msgstr "您"
 
-#: src/ui/conversation.rs:3574
+#: src/ui/conversation.rs:3991
 #, fuzzy, rust-format
 msgid "Replying to {who}"
 msgstr "回覆 {name}：{text}"
 
-#: src/ui/conversation.rs:3613
+#: src/ui/conversation.rs:4050
+#, fuzzy
+msgid "Status update"
+msgstr "重新啟動以更新"
+
+#: src/ui/conversation.rs:4059
+#, fuzzy
+msgid "Original status unavailable"
+msgstr "無法取得原始群組訊息"
+
+#: src/ui/conversation.rs:4101
+#, rust-format
+msgid "Translation to {language}"
+msgstr ""
+
+#: src/ui/conversation.rs:4106
+#, fuzzy, rust-format
+msgid "from {language}"
+msgstr "語言"
+
+#: src/ui/conversation.rs:4132
+#, fuzzy
+msgid "Use translation"
+msgstr "關閉回應"
+
+#: src/ui/conversation.rs:4143
+#, fuzzy
+msgid "Send translation"
+msgstr "傳送位置"
+
+#: src/ui/conversation.rs:4153
+msgid "Keep original"
+msgstr ""
+
+#: src/ui/conversation.rs:4178
 msgid "Loading preview…"
 msgstr "正在載入預覽…"
 
-#: src/ui/conversation.rs:3624
+#: src/ui/conversation.rs:4189
 msgid "Remove link preview"
 msgstr "移除連結預覽"
 
-#: src/ui/conversation.rs:3987
+#: src/ui/conversation.rs:4596
 msgid "You pinned a message"
 msgstr "您釘選了一則訊息"
 
-#: src/ui/conversation.rs:3990
+#: src/ui/conversation.rs:4599
 msgid "A message was pinned"
 msgstr "有一則訊息被釘選"
 
-#: src/ui/conversation.rs:3992
+#: src/ui/conversation.rs:4601
 #, rust-format
 msgid "{} pinned a message"
 msgstr "{} 釘選了一則訊息"
 
-#: src/ui/conversation.rs:4778 src/notify.rs:19
+#: src/ui/conversation.rs:5391 src/notify.rs:19
 #, rust-format
 msgid "{} unread message"
 msgid_plural "{} unread messages"
 msgstr[0] "{} 則未讀訊息"
 
-#: src/ui/conversation.rs:5095
+#: src/ui/conversation.rs:5708
 #, rust-format
 msgid "Select message from {sender}, {time}: {summary}"
 msgstr "選取{sender}在{time}傳送的訊息：{summary}"
 
-#: src/ui/conversation.rs:6106 src/ui/image_preview.rs:627
+#: src/ui/conversation.rs:6719 src/ui/image_preview.rs:627
 msgid "React"
 msgstr "回應"
 
-#: src/ui/conversation.rs:6133 src/ui/conversation.rs:8594
-#: src/ui/conversation.rs:8977 src/app.rs:3800 src/app.rs:3837
-#: src/ui/image_preview.rs:614
+#: src/ui/conversation.rs:6746 src/ui/conversation.rs:9217
+#: src/ui/conversation.rs:9605 src/app.rs:3867 src/app.rs:3904
+#: src/ui/image_preview.rs:614 src/ui/status.rs:670
 msgid "Reply"
 msgstr "回覆"
 
-#: src/ui/conversation.rs:6157 src/ui/conversation.rs:8600
-#: src/ui/conversation.rs:9034 src/ui/dialogs.rs:1066 src/ui/dialogs.rs:1085
+#: src/ui/conversation.rs:6770 src/ui/conversation.rs:9223
+#: src/ui/conversation.rs:9662 src/ui/dialogs.rs:1066 src/ui/dialogs.rs:1085
 #: src/ui/image_preview.rs:647
 msgid "Forward"
 msgstr "轉寄"
 
-#: src/ui/conversation.rs:6656
+#: src/ui/conversation.rs:7269
 msgid "Group calls happen on the phone"
 msgstr "群組通話請在手機上進行"
 
-#: src/ui/conversation.rs:8130 src/ui/conversation.rs:8616
-#: src/ui/conversation.rs:9285 src/ui/message_info.rs:17
+#: src/ui/conversation.rs:8753 src/ui/conversation.rs:9240
+#: src/ui/conversation.rs:9955 src/ui/message_info.rs:17
 msgid "Message info"
 msgstr "訊息資訊"
 
-#: src/ui/conversation.rs:8351
+#: src/ui/conversation.rs:8974
 #, rust-format
 msgid "{} reaction"
 msgid_plural "{} reactions"
 msgstr[0] "{} 個回應"
 
-#: src/ui/conversation.rs:8527
+#: src/ui/conversation.rs:9150
 msgid "Remove reaction"
 msgstr "移除您的回應"
 
-#: src/ui/conversation.rs:8595 src/ui/conversation.rs:8995
+#: src/ui/conversation.rs:9218 src/ui/conversation.rs:9623
 msgid "Reply privately"
 msgstr "私下回覆"
 
-#: src/ui/conversation.rs:8596 src/ui/conversation.rs:9007
+#: src/ui/conversation.rs:9219 src/ui/conversation.rs:9635
 msgid "Star"
 msgstr "加上星號"
 
-#: src/ui/conversation.rs:8597 src/ui/conversation.rs:9005
+#: src/ui/conversation.rs:9220 src/ui/conversation.rs:9633
 msgid "Unstar"
 msgstr "移除星號"
 
-#: src/ui/conversation.rs:8598 src/ui/conversation.rs:9021
+#: src/ui/conversation.rs:9221 src/ui/conversation.rs:9649
 msgid "Pin message"
 msgstr "釘選訊息"
 
-#: src/ui/conversation.rs:8599 src/ui/conversation.rs:9019
+#: src/ui/conversation.rs:9222 src/ui/conversation.rs:9647
 msgid "Unpin message"
 msgstr "取消釘選訊息"
 
-#: src/ui/conversation.rs:8601 src/ui/conversation.rs:9046
+#: src/ui/conversation.rs:9224 src/ui/conversation.rs:9674
 msgid "Open in the viewer"
 msgstr "在檢視器中開啟"
 
-#: src/ui/conversation.rs:8602 src/ui/conversation.rs:9060
+#: src/ui/conversation.rs:9225 src/ui/conversation.rs:9688
 msgid "Select"
 msgstr "選取"
 
-#: src/ui/conversation.rs:8603 src/ui/conversation.rs:9129 src/ui/info.rs:2109
+#: src/ui/conversation.rs:9226 src/ui/conversation.rs:9700 src/ui/ai.rs:269
+#, fuzzy
+msgid "Translate"
+msgstr "轉錄"
+
+#: src/ui/conversation.rs:9227 src/ui/conversation.rs:9796 src/ui/info.rs:2109
 msgid "Copy link"
 msgstr "複製連結"
 
-#: src/ui/conversation.rs:8604 src/ui/conversation.rs:9139
+#: src/ui/conversation.rs:9228 src/ui/conversation.rs:9809
 msgid "Copy text"
 msgstr "複製文字"
 
-#: src/ui/conversation.rs:8605 src/ui/conversation.rs:9156
+#: src/ui/conversation.rs:9229 src/ui/conversation.rs:9826
 msgid "Edit"
 msgstr "編輯"
 
-#: src/ui/conversation.rs:8606 src/ui/conversation.rs:8812
-#: src/ui/conversation.rs:9172 src/ui/conversation.rs:9556
-#: src/ui/conversation.rs:13635
+#: src/ui/conversation.rs:9230 src/ui/conversation.rs:9440
+#: src/ui/conversation.rs:9842 src/ui/conversation.rs:10226
+#: src/ui/conversation.rs:14412
 msgid "Delete for everyone"
 msgstr "為所有人刪除"
 
-#: src/ui/conversation.rs:8607 src/ui/conversation.rs:8817
-#: src/ui/conversation.rs:9181 src/ui/conversation.rs:13636
+#: src/ui/conversation.rs:9231 src/ui/conversation.rs:9445
+#: src/ui/conversation.rs:9851 src/ui/conversation.rs:14413
 msgid "Delete for me"
 msgstr "為我刪除"
 
-#: src/ui/conversation.rs:8609 src/ui/conversation.rs:9210
+#: src/ui/conversation.rs:9233 src/ui/conversation.rs:9880
 msgid "Open in system player"
 msgstr "在系統播放器中開啟"
 
-#: src/ui/conversation.rs:8610 src/ui/conversation.rs:9212
+#: src/ui/conversation.rs:9234 src/ui/conversation.rs:9882
 #: src/ui/picker.rs:1617
 msgid "Open file"
 msgstr "開啟檔案"
 
-#: src/ui/conversation.rs:8611 src/ui/conversation.rs:9222
+#: src/ui/conversation.rs:9235 src/ui/conversation.rs:9892
 #: src/ui/image_preview.rs:521 src/ui/image_preview.rs:864
 msgid "Copy image"
 msgstr "複製圖片"
 
-#: src/ui/conversation.rs:8612 src/ui/conversation.rs:9231
+#: src/ui/conversation.rs:9236 src/ui/conversation.rs:9901
 #: src/ui/image_preview.rs:672 src/ui/image_preview.rs:865
 msgid "Save as…"
 msgstr "另存為…"
 
-#: src/ui/conversation.rs:8613 src/ui/conversation.rs:9243
+#: src/ui/conversation.rs:9237 src/ui/conversation.rs:9913
 msgid "Show in folder"
 msgstr "在資料夾中顯示"
 
-#: src/ui/conversation.rs:8614 src/ui/conversation.rs:9256
+#: src/ui/conversation.rs:9238 src/ui/conversation.rs:9926
 msgid "Downloading…"
 msgstr "正在下載…"
 
-#: src/ui/conversation.rs:8615 src/ui/conversation.rs:9258
+#: src/ui/conversation.rs:9239 src/ui/conversation.rs:9928
 #: src/ui/image_preview.rs:688 src/ui/image_preview.rs:1047
 #: src/ui/image_preview.rs:1055 src/ui/image_preview.rs:1137
 msgid "Download"
 msgstr "下載"
 
-#: src/ui/conversation.rs:8617 src/ui/conversation.rs:9297
+#: src/ui/conversation.rs:9241 src/ui/conversation.rs:9967
 msgid "Reload earlier messages"
 msgstr "重新載入較早的訊息"
 
-#: src/ui/conversation.rs:8618 src/ui/conversation.rs:9310
+#: src/ui/conversation.rs:9242 src/ui/conversation.rs:9980
 msgid "Copy message ID"
 msgstr "複製訊息 ID"
 
-#: src/ui/conversation.rs:8870 src/ui/conversation.rs:8926
-#: src/ui/conversation.rs:9091 src/ui/conversation.rs:9552
+#: src/ui/conversation.rs:9498 src/ui/conversation.rs:9554
+#: src/ui/conversation.rs:9758 src/ui/conversation.rs:10222
 #, rust-format
 msgid "{option}, unavailable: {reason}"
 msgstr "{option}，無法執行：{reason}"
 
-#: src/ui/conversation.rs:8897
+#: src/ui/conversation.rs:9525
 msgid "Remove your reaction"
 msgstr "移除您的回應"
 
-#: src/ui/conversation.rs:8921
+#: src/ui/conversation.rs:9549
 msgid "React with any emoji"
 msgstr "以任何表情符號回應"
 
-#: src/ui/conversation.rs:9353
+#: src/ui/conversation.rs:9705
+msgid "Unlock ZapWell to use the assistant"
+msgstr ""
+
+#: src/ui/conversation.rs:9712
+msgid "Set up the AI provider in Settings > Assistant"
+msgstr ""
+
+#: src/ui/conversation.rs:10023
 #, rust-format
 msgid "Card {number}: {button}"
 msgstr "卡片 {number}：{button}"
 
-#: src/ui/conversation.rs:9395
+#: src/ui/conversation.rs:10065
 msgid "Go to replied message"
 msgstr "前往回覆的訊息"
 
-#: src/ui/conversation.rs:9406
+#: src/ui/conversation.rs:10076
 #, rust-format
 msgid "Info about {name}"
 msgstr "{name} 的資訊"
 
-#: src/ui/conversation.rs:9525
+#: src/ui/conversation.rs:10195
 msgid "Only messages you sent"
 msgstr "僅限您傳送的訊息"
 
-#: src/ui/conversation.rs:9527
+#: src/ui/conversation.rs:10197
 msgid "The time limit has passed"
 msgstr "已超過時限"
 
-#: src/ui/conversation.rs:10065
+#: src/ui/conversation.rs:10761
 #, rust-format
 msgid "Updated {time}"
 msgstr "更新於 {time}"
 
-#: src/ui/conversation.rs:10080 src/ui/conversation.rs:10290
+#: src/ui/conversation.rs:10776 src/ui/conversation.rs:10986
 msgid "Open WhatsApp on your phone to follow it."
 msgstr "請在手機上開啟 WhatsApp 以追蹤。"
 
-#: src/ui/conversation.rs:10132 src/app.rs:3347
+#: src/ui/conversation.rs:10828 src/app.rs:3414
 msgid "Chat"
 msgstr "對話"
 
-#: src/ui/conversation.rs:10147
+#: src/ui/conversation.rs:10843
 msgid "Add"
 msgstr "新增"
 
-#: src/ui/conversation.rs:10183
+#: src/ui/conversation.rs:10879
 #, rust-format
 msgid "{} sticker"
 msgid_plural "{} stickers"
 msgstr[0] "{} 個貼圖"
 
-#: src/ui/conversation.rs:10196
+#: src/ui/conversation.rs:10892
 msgid "View stickers"
 msgstr "檢視貼圖"
 
-#: src/ui/conversation.rs:10308
+#: src/ui/conversation.rs:11004
 msgid "View once photo. For your privacy, it opens only on your phone."
 msgstr "檢視一次的相片。為了保護您的隱私，只會在您的手機上開啟。"
 
-#: src/ui/conversation.rs:10312
+#: src/ui/conversation.rs:11008
 msgid "View once video. For your privacy, it opens only on your phone."
 msgstr "檢視一次的影片。為了保護您的隱私，只會在您的手機上開啟。"
 
-#: src/ui/conversation.rs:10316
+#: src/ui/conversation.rs:11012
 msgid "View once voice message. For your privacy, it opens only on your phone."
 msgstr "檢視一次的語音訊息。為了保護您的隱私，只會在您的手機上開啟。"
 
-#: src/ui/conversation.rs:10320
+#: src/ui/conversation.rs:11016
 msgid "View once audio. For your privacy, it opens only on your phone."
 msgstr "檢視一次的音訊。為了保護您的隱私，只會在您的手機上開啟。"
 
-#: src/ui/conversation.rs:10324
+#: src/ui/conversation.rs:11020
 msgid "View once message. For your privacy, it opens only on your phone."
 msgstr "檢視一次的訊息。為了保護您的隱私，只會在您的手機上開啟。"
 
-#: src/ui/conversation.rs:10326
+#: src/ui/conversation.rs:11022
 msgid "This message can only be seen on your phone."
 msgstr "此訊息只能在您的手機上查看。"
 
-#: src/ui/conversation.rs:10669
+#: src/ui/conversation.rs:11365
 msgid "Save all…"
 msgstr "全部儲存…"
 
-#: src/ui/conversation.rs:10979 src/ui/conversation.rs:12067
+#: src/ui/conversation.rs:11675 src/ui/conversation.rs:12763
 msgid "Download failed. Click to retry."
 msgstr "下載失敗，點擊重試。"
 
-#: src/ui/conversation.rs:11122 src/ui/dialogs.rs:359
+#: src/ui/conversation.rs:11818 src/ui/dialogs.rs:359
 msgid "Sending reply…"
 msgstr "正在傳送回覆…"
 
-#: src/ui/conversation.rs:11123 src/ui/dialogs.rs:361
+#: src/ui/conversation.rs:11819 src/ui/dialogs.rs:361
 msgid "Connect to WhatsApp to reply"
 msgstr "連線至 WhatsApp 後才能回覆"
 
-#: src/ui/conversation.rs:11124
+#: src/ui/conversation.rs:11820
 msgid "This conversation is read-only"
 msgstr "此對話為唯讀"
 
-#: src/ui/conversation.rs:11125
+#: src/ui/conversation.rs:11821
 msgid "Reply options are for the recipient"
 msgstr "回覆選項供收件人使用"
 
-#: src/ui/conversation.rs:11126
+#: src/ui/conversation.rs:11822
 msgid "Open this option in WhatsApp Web or on your phone"
 msgstr "請在 WhatsApp Web 或手機上開啟此選項"
 
-#: src/ui/conversation.rs:11304
+#: src/ui/conversation.rs:12000
 #, rust-format
 msgid "Send reply: {label}"
 msgstr "傳送回覆：{label}"
 
-#: src/ui/conversation.rs:11308 src/ui/login.rs:321
+#: src/ui/conversation.rs:12004 src/ui/login.rs:321
 msgid "Copy code"
 msgstr "複製代碼"
 
-#: src/ui/conversation.rs:11599
+#: src/ui/conversation.rs:12295
 #, rust-format
 msgid "{} page"
 msgid_plural "{} pages"
 msgstr[0] "{} 頁"
 
-#: src/ui/conversation.rs:11771 src/ui/locations.rs:52 src/ui/events.rs:157
+#: src/ui/conversation.rs:12467 src/ui/locations.rs:52 src/ui/events.rs:157
 msgid "Open in a map"
 msgstr "在地圖中開啟"
 
-#: src/ui/conversation.rs:12536
+#: src/ui/conversation.rs:13232
 msgid "Pause"
 msgstr "暫停"
 
-#: src/ui/conversation.rs:12538 src/ui/settings.rs:2228
+#: src/ui/conversation.rs:13234 src/ui/settings.rs:2244
 msgid "Play"
 msgstr "播放"
 
-#: src/ui/conversation.rs:12567
+#: src/ui/conversation.rs:13263
 msgid "Back to the message (Esc)"
 msgstr "回到訊息（Esc）"
 
-#: src/ui/conversation.rs:12569
+#: src/ui/conversation.rs:13265
 msgid "Fill the window"
 msgstr "填滿視窗"
 
-#: src/ui/conversation.rs:13359
+#: src/ui/conversation.rs:14033
+#, fuzzy
+msgid "Show original"
+msgstr "以原始大小顯示"
+
+#: src/ui/conversation.rs:14035
+msgid "Show translation"
+msgstr ""
+
+#: src/ui/conversation.rs:14041
+#, rust-format
+msgid "Translated from {language}"
+msgstr ""
+
+#: src/ui/conversation.rs:14071 src/ui/ai.rs:294
+#, fuzzy
+msgid "Translating…"
+msgstr "正在撥打…"
+
+#: src/ui/conversation.rs:14080
+#, fuzzy
+msgid "Translation unavailable"
+msgstr "此清單已無法使用。"
+
+#: src/ui/conversation.rs:14136
 msgid "Transcrever de novo"
 msgstr "重新轉錄"
 
-#: src/ui/conversation.rs:13376
+#: src/ui/conversation.rs:14153
 msgid "Transcrevendo áudio…"
 msgstr "正在轉錄音訊…"
 
-#: src/ui/conversation.rs:13387
+#: src/ui/conversation.rs:14164
 msgid "Transcrição em andamento…"
 msgstr "正在轉錄…"
 
-#: src/ui/conversation.rs:13394
+#: src/ui/conversation.rs:14171
 msgid "Atualizar"
 msgstr "更新"
 
-#: src/ui/conversation.rs:13412
+#: src/ui/conversation.rs:14189
 msgid "Não foi possível transcrever: "
 msgstr "無法轉錄： "
 
-#: src/ui/conversation.rs:13421 src/ui/ai.rs:343 src/ui/ai.rs:1343
-#: src/ui/ai.rs:1882
+#: src/ui/conversation.rs:14198 src/ui/ai.rs:395 src/ui/ai.rs:1395
+#: src/ui/ai.rs:1934
 msgid "Tentar novamente"
 msgstr "再試一次"
 
-#: src/ui/conversation.rs:13434
+#: src/ui/conversation.rs:14211
 msgid "Transcrever"
 msgstr "轉錄"
 
-#: src/ui/conversation.rs:13526
+#: src/ui/conversation.rs:14303
 #, fuzzy
 msgid "The recipient can open this voice message only once, on their phone."
 msgstr "接收者只能在手機上開啟這張照片一次。"
 
-#: src/ui/conversation.rs:13582
+#: src/ui/conversation.rs:14359
 msgid "Cancel selection"
 msgstr "取消選取"
 
-#: src/ui/conversation.rs:13591 src/ui/new_group.rs:114
+#: src/ui/conversation.rs:14368 src/ui/new_group.rs:114
 #, rust-format
 msgid "{count} selected"
 msgid_plural "{count} selected"
 msgstr[0] "已選擇 {count} 人"
 
-#: src/ui/conversation.rs:13605
+#: src/ui/conversation.rs:14382
 msgid "Forward…"
 msgstr "轉寄…"
 
-#: src/ui/conversation.rs:13621
+#: src/ui/conversation.rs:14398
 msgid "Delete…"
 msgstr "刪除…"
 
@@ -1520,10 +1592,11 @@ msgstr "選擇一個選項"
 
 #: src/ui/dialogs.rs:332 src/ui/dialogs.rs:1182 src/ui/dialogs.rs:1546
 #: src/ui/dialogs.rs:1598 src/ui/locations.rs:27 src/ui/message_info.rs:28
-#: src/ui/labels.rs:361 src/ui/info.rs:362 src/ui/mod.rs:1060
+#: src/ui/labels.rs:361 src/ui/info.rs:362 src/ui/mod.rs:1065
 #: src/ui/new_group.rs:74 src/ui/polls.rs:27 src/ui/polls.rs:506
 #: src/ui/schedule.rs:39 src/ui/schedule.rs:726 src/ui/schedule.rs:838
-#: src/ui/status.rs:291 src/ui/backup.rs:318 src/ui/backup.rs:325
+#: src/ui/status.rs:591 src/ui/status.rs:829 src/ui/status.rs:1580
+#: src/ui/status.rs:1705 src/ui/backup.rs:318 src/ui/backup.rs:325
 #: src/ui/backup.rs:491 src/ui/switcher.rs:1077 src/ui/blocking.rs:198
 msgid "Close"
 msgstr "關閉"
@@ -1578,12 +1651,13 @@ msgstr "開啟已鎖定的對話"
 #: src/ui/dialogs.rs:554 src/ui/dialogs.rs:606 src/ui/dialogs.rs:1527
 #: src/ui/dialogs.rs:1743 src/ui/dialogs.rs:1954 src/ui/dialogs.rs:2025
 #: src/ui/dialogs.rs:2115 src/ui/dialogs.rs:2181 src/ui/dialogs.rs:2272
-#: src/ui/dialogs.rs:2464 src/ui/locations.rs:82 src/ui/settings.rs:1282
-#: src/ui/settings.rs:1998 src/ui/lock.rs:142 src/ui/accounts.rs:380
+#: src/ui/dialogs.rs:2464 src/ui/locations.rs:82 src/ui/settings.rs:1298
+#: src/ui/settings.rs:2014 src/ui/lock.rs:142 src/ui/accounts.rs:380
 #: src/ui/info.rs:2632 src/ui/info.rs:2708 src/ui/polls.rs:153
 #: src/ui/schedule.rs:479 src/ui/schedule.rs:673 src/ui/schedule.rs:812
-#: src/ui/schedule.rs:1047 src/ui/backup.rs:160 src/ui/backup.rs:284
-#: src/ui/backup.rs:296 src/ui/backup.rs:424 src/ui/chat_export.rs:59
+#: src/ui/schedule.rs:1047 src/ui/status.rs:1138 src/ui/status.rs:1739
+#: src/ui/backup.rs:160 src/ui/backup.rs:284 src/ui/backup.rs:296
+#: src/ui/backup.rs:424 src/ui/chat_export.rs:59
 msgid "Cancel"
 msgstr "取消"
 
@@ -1601,7 +1675,7 @@ msgstr ""
 "定狀態也會同步到您的手機。請用另外設定的 ZapWell 本機代碼開啟「已鎖定」分頁來"
 "閱讀。"
 
-#: src/ui/dialogs.rs:625 src/ui/new_group.rs:174
+#: src/ui/dialogs.rs:625 src/ui/new_group.rs:174 src/ui/status.rs:1058
 msgid "Search contacts"
 msgstr "搜尋聯絡人"
 
@@ -1624,6 +1698,7 @@ msgid "Message {number}"
 msgstr "{name} 中的訊息"
 
 #: src/ui/dialogs.rs:737 src/ui/calls.rs:618 src/ui/new_group.rs:213
+#: src/ui/status.rs:1093
 msgid "No matching contacts"
 msgstr "沒有相符的聯絡人"
 
@@ -1667,7 +1742,7 @@ msgid "You can forward to up to {count} chat"
 msgid_plural "You can forward to up to {count} chats"
 msgstr[0] "最多可轉寄到 {count} 個對話"
 
-#: src/ui/dialogs.rs:1250 src/ui/settings.rs:1103 src/ui/settings.rs:2076
+#: src/ui/dialogs.rs:1250 src/ui/settings.rs:1119 src/ui/settings.rs:2092
 #: src/ui/switcher.rs:708
 msgid "Keyboard shortcuts"
 msgstr "鍵盤快捷鍵"
@@ -1676,7 +1751,7 @@ msgstr "鍵盤快捷鍵"
 msgid "Show shortcut hints under the message box"
 msgstr "在訊息方塊下方顯示快捷鍵提示"
 
-#: src/ui/dialogs.rs:1312 src/ui/settings.rs:1099 src/ui/settings.rs:2087
+#: src/ui/dialogs.rs:1312 src/ui/settings.rs:1115 src/ui/settings.rs:2103
 msgid "About"
 msgstr "關於"
 
@@ -1701,7 +1776,7 @@ msgstr ""
 "這是非官方用戶端。使用它可能違反 WhatsApp 的服務條款，並可能導致帳號遭到停"
 "權。"
 
-#: src/ui/dialogs.rs:1346 src/ui/settings.rs:1104 src/ui/settings.rs:2098
+#: src/ui/dialogs.rs:1346 src/ui/settings.rs:1120 src/ui/settings.rs:2114
 msgid "Source code"
 msgstr "原始碼"
 
@@ -1729,7 +1804,7 @@ msgid "Delete chat?"
 msgstr "要刪除對話嗎？"
 
 #: src/ui/dialogs.rs:1395 src/ui/dialogs.rs:1837 src/ui/schedule.rs:810
-#: src/ui/schedule.rs:1045
+#: src/ui/schedule.rs:1045 src/ui/status.rs:1558 src/ui/status.rs:1731
 msgid "Delete"
 msgstr "刪除"
 
@@ -1895,6 +1970,7 @@ msgid "Remove sticker pack?"
 msgstr "要移除貼圖集嗎？"
 
 #: src/ui/dialogs.rs:1859 src/ui/dialogs.rs:1925 src/ui/dialogs.rs:2103
+#: src/ui/status.rs:1369
 msgid "Remove"
 msgstr "移除"
 
@@ -1932,7 +2008,7 @@ msgstr ""
 msgid "Files in a download folder you chose are kept."
 msgstr "你選擇的下載資料夾中的檔案會保留。"
 
-#: src/ui/dialogs.rs:1902 src/ui/settings.rs:608
+#: src/ui/dialogs.rs:1902 src/ui/settings.rs:624
 msgid "Clear"
 msgstr "清除"
 
@@ -2094,7 +2170,7 @@ msgstr "短網址只能在線上開啟。請貼上完整的地圖連結或座標
 msgid "That is not a location."
 msgstr "這不是位置。"
 
-#: src/ui/settings.rs:347 src/ui/switcher.rs:684 src/ui/keys.rs:1511
+#: src/ui/settings.rs:347 src/ui/switcher.rs:684 src/ui/keys.rs:1570
 msgid "Settings"
 msgstr "設定"
 
@@ -2115,7 +2191,7 @@ msgstr "外觀"
 msgid "Follow system uses your Omarchy colours."
 msgstr "「跟隨系統」會使用您的 Omarchy 配色。"
 
-#: src/ui/settings.rs:446 src/ui/settings.rs:1360
+#: src/ui/settings.rs:446 src/ui/settings.rs:1376
 msgid "Theme"
 msgstr "主題"
 
@@ -2133,7 +2209,7 @@ msgstr "「系統」是您桌面的介面字型。Inter 在每台電腦上呈現
 msgid "Wallpaper"
 msgstr "桌布"
 
-#: src/ui/settings.rs:460 src/app.rs:5082 src/ui/image_preview.rs:409
+#: src/ui/settings.rs:460 src/app.rs:5149 src/ui/image_preview.rs:409
 #: src/ui/schedule.rs:283
 msgid "Image"
 msgstr "圖片"
@@ -2154,11 +2230,11 @@ msgstr "放大"
 msgid "Smaller"
 msgstr "縮小"
 
-#: src/ui/settings.rs:508
+#: src/ui/settings.rs:508 src/ui/ai.rs:2888
 msgid "Language"
 msgstr "語言"
 
-#: src/ui/settings.rs:512 src/ui/settings.rs:2118
+#: src/ui/settings.rs:512 src/ui/settings.rs:2134
 msgid "Custom title bar"
 msgstr "自訂標題列"
 
@@ -2175,91 +2251,93 @@ msgstr "以 Enter 送出"
 msgid "When off, Ctrl+Enter sends."
 msgstr "關閉後改以 Ctrl+Enter 送出。"
 
-#: src/ui/settings.rs:528
+#: src/ui/settings.rs:528 src/ui/settings.rs:537
 msgid "Autocorrect Portuguese"
 msgstr "自動校正葡萄牙文"
 
 #: src/ui/settings.rs:531
+#, fuzzy
 msgid ""
-"Fixes missing accents and a few common typos when you finish a word. "
+"Fixes missing accents and common typos when you finish a word, and suggests "
+"context words (é, está, por quê) without ever changing them on its own. "
 "Everything stays on this computer."
 msgstr ""
 "在您完成一個字詞時，修正缺少的重音符號和幾個常見錯字。所有處理都在這部電腦上"
 "進行。"
 
-#: src/ui/settings.rs:536
+#: src/ui/settings.rs:552
 msgid "Download files automatically"
 msgstr "自動下載檔案"
 
-#: src/ui/settings.rs:539
+#: src/ui/settings.rs:555
 msgid "Files up to 64 MiB download as they come into view."
 msgstr "64 MiB 以下的檔案會在捲動到時自動下載。"
 
-#: src/ui/settings.rs:544
+#: src/ui/settings.rs:560
 msgid "Fetch older history"
 msgstr "取得較早的歷史記錄"
 
-#: src/ui/settings.rs:547
+#: src/ui/settings.rs:563
 msgid ""
 "Asks your phone in the background for older messages in the open, pinned and "
 "ten most recent chats."
 msgstr "在背景向手機要求目前開啟的對話、釘選的對話和最近十個對話中較舊的訊息。"
 
-#: src/ui/settings.rs:554
+#: src/ui/settings.rs:570
 msgid "Pause other media while recording or playing"
 msgstr "錄音或播放時暫停其他媒體"
 
-#: src/ui/settings.rs:555
+#: src/ui/settings.rs:571
 msgid "Music and videos in other apps resume afterwards."
 msgstr "其他應用程式的音樂與影片會在之後繼續播放。"
 
-#: src/ui/settings.rs:560 src/ui/settings.rs:569
+#: src/ui/settings.rs:576 src/ui/settings.rs:585
 msgid "Keep chats archived"
 msgstr "保持對話封存"
 
-#: src/ui/settings.rs:563
+#: src/ui/settings.rs:579
 msgid "When off, a new message brings an archived chat back to the list."
 msgstr "關閉時，新訊息會把已封存的對話移回清單。"
 
-#: src/ui/settings.rs:584
+#: src/ui/settings.rs:600
 msgid "Locked chats code"
 msgstr "鎖定對話密碼"
 
-#: src/ui/settings.rs:587
+#: src/ui/settings.rs:603
 msgid ""
 "Opens the Locked tab on this computer. It hides chats, it does not encrypt "
 "them."
 msgstr "開啟這部電腦上的「已鎖定」分頁。它會隱藏對話，並不會加密。"
 
-#: src/ui/settings.rs:599
+#: src/ui/settings.rs:615
 msgid "Secret code"
 msgstr "請輸入密碼"
 
-#: src/ui/settings.rs:618 src/ui/settings.rs:2351
+#: src/ui/settings.rs:634 src/ui/settings.rs:2367
 msgid "Notifications"
 msgstr "通知"
 
-#: src/ui/settings.rs:620
+#: src/ui/settings.rs:636
 msgid "Desktop notifications"
 msgstr "桌面通知"
 
-#: src/ui/settings.rs:623
+#: src/ui/settings.rs:639
 msgid "For chats you are not looking at. Muted chats stay quiet."
 msgstr "用於您未正在查看的對話。已靜音的對話不會發出通知。"
 
-#: src/ui/settings.rs:630
+#: src/ui/settings.rs:646
 msgid "Show message content in notifications"
 msgstr "在通知中顯示訊息內容"
 
-#: src/ui/settings.rs:631
+#: src/ui/settings.rs:647
 msgid "When off, they say only “New message”."
 msgstr "關閉後，通知只顯示「新訊息」。"
 
-#: src/ui/settings.rs:636
+#: src/ui/settings.rs:652
 msgid "Limit repeat notifications"
 msgstr "限制重複通知"
 
-#: src/ui/settings.rs:639
+#: src/ui/settings.rs:655
 msgid ""
 "After one notification, a chat stays quiet for 10 minutes. Opening the chat "
 "resets this. In groups, mentions and replies to you still notify."
@@ -2267,374 +2345,374 @@ msgstr ""
 "通知一次後，該對話會保持安靜 10 分鐘。開啟該對話會重新計時。在群組中，提及您"
 "和回覆您的訊息仍會通知。"
 
-#: src/ui/settings.rs:665 src/ui/settings.rs:2358
+#: src/ui/settings.rs:681 src/ui/settings.rs:2374
 msgid "Play sounds for group messages"
 msgstr "群組訊息播放提示音"
 
-#: src/ui/settings.rs:668
+#: src/ui/settings.rs:684
 msgid "When off, only mentions and replies to you make a sound."
 msgstr "關閉後，只有提及您或回覆您的訊息才會發出聲音。"
 
-#: src/ui/settings.rs:676
+#: src/ui/settings.rs:692
 msgid "Privacy"
 msgstr "隱私"
 
-#: src/ui/settings.rs:678
+#: src/ui/settings.rs:694
 msgid "Off for your account, so only groups get them."
 msgstr "您的帳號已關閉，因此只有群組會收到。"
 
-#: src/ui/settings.rs:680
+#: src/ui/settings.rs:696
 msgid "Let people see when you read their messages."
 msgstr "讓他人看到您讀取其訊息的時間。"
 
-#: src/ui/settings.rs:683
+#: src/ui/settings.rs:699
 msgid "Send read receipts"
 msgstr "傳送已讀回執"
 
-#: src/ui/settings.rs:688
+#: src/ui/settings.rs:704
 msgid "Show when you are typing"
 msgstr "顯示正在輸入"
 
-#: src/ui/settings.rs:694 src/ui/blocking.rs:107
+#: src/ui/settings.rs:710 src/ui/blocking.rs:107
 msgid "Blocked contacts"
 msgstr "已封鎖的聯絡人"
 
-#: src/ui/settings.rs:700
+#: src/ui/settings.rs:716
 msgid "Manage"
 msgstr "管理"
 
-#: src/ui/settings.rs:716
+#: src/ui/settings.rs:732
 msgid ""
 "Could not load your account privacy. Trying again when ZapWell reconnects."
 msgstr "無法載入您的帳號隱私設定，將在 ZapWell 重新連線後再試一次。"
 
-#: src/ui/settings.rs:721
+#: src/ui/settings.rs:737
 msgid "Connect to WhatsApp to change your account privacy."
 msgstr "請連線至 WhatsApp 以變更您的帳號隱私設定。"
 
-#: src/ui/settings.rs:726
+#: src/ui/settings.rs:742
 msgid "Loading your account privacy…"
 msgstr "正在載入您的帳號隱私設定…"
 
-#: src/ui/settings.rs:751
+#: src/ui/settings.rs:767
 msgid "Change who is excluded on your phone."
 msgstr "請在手機上變更被排除的人員。"
 
-#: src/ui/settings.rs:769
+#: src/ui/settings.rs:785
 msgid "System"
 msgstr "系統"
 
-#: src/ui/settings.rs:774
+#: src/ui/settings.rs:790
 msgid "Show in the menu bar"
 msgstr "在選單列中顯示"
 
-#: src/ui/settings.rs:777
+#: src/ui/settings.rs:793
 msgid "Closing the window keeps ZapWell in the Dock. Quit with Ctrl+Q."
 msgstr "關閉視窗後，ZapWell 會留在 Dock 中。按 Ctrl+Q 結束。"
 
-#: src/ui/settings.rs:783
+#: src/ui/settings.rs:799
 msgid "Keep running when the window closes"
 msgstr "關閉視窗後繼續在背景執行"
 
-#: src/ui/settings.rs:784
+#: src/ui/settings.rs:800
 msgid "Quit from the tray or with Ctrl+Q."
 msgstr "請從系統匣選單退出，或按 Ctrl+Q。"
 
-#: src/ui/settings.rs:790 src/ui/settings.rs:798
+#: src/ui/settings.rs:806 src/ui/settings.rs:814
 msgid "Start at login"
 msgstr "登入時啟動"
 
-#: src/ui/settings.rs:791
+#: src/ui/settings.rs:807
 msgid "Starts in the tray, without a window."
 msgstr "啟動時會在系統匣中執行，不顯示視窗。"
 
-#: src/ui/settings.rs:814
+#: src/ui/settings.rs:830
 msgid "Check for updates"
 msgstr "檢查更新"
 
-#: src/ui/settings.rs:817
+#: src/ui/settings.rs:833
 msgid "Asks GitHub once a day, sending only the ZapWell version."
 msgstr "每天向 GitHub 詢問一次，只傳送 ZapWell 的版本資訊。"
 
-#: src/ui/settings.rs:822
+#: src/ui/settings.rs:838
 msgid "Download updates automatically"
 msgstr "自動下載更新"
 
-#: src/ui/settings.rs:825
+#: src/ui/settings.rs:841
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
 "ZapWell themselves."
 msgstr ""
 "您仍可自行選擇重新啟動的時間。套件管理員與 Flatpak 會自行更新 ZapWell。"
 
-#: src/ui/settings.rs:838
+#: src/ui/settings.rs:854
 #, rust-format
 msgid "Using {proxy} from the environment."
 msgstr "正在使用環境變數中的 {proxy}。"
 
-#: src/ui/settings.rs:846
+#: src/ui/settings.rs:862
 msgid "For WhatsApp, media, and updates. Empty uses ALL_PROXY or HTTPS_PROXY."
 msgstr "用於 WhatsApp、媒體與更新。留空時會使用 ALL_PROXY 或 HTTPS_PROXY。"
 
-#: src/ui/settings.rs:849
+#: src/ui/settings.rs:865
 msgid "Proxy"
 msgstr "Proxy 伺服器"
 
-#: src/ui/settings.rs:869
+#: src/ui/settings.rs:885
 msgid "GIPHY API key"
 msgstr "GIPHY API 金鑰"
 
-#: src/ui/settings.rs:873
+#: src/ui/settings.rs:889
 msgid "For GIF search. Replaces the key this build includes."
 msgstr "用於 GIF 搜尋。會取代這個版本內建的金鑰。"
 
-#: src/ui/settings.rs:878
+#: src/ui/settings.rs:894
 msgid "For GIF search. Get a free key at developers.giphy.com."
 msgstr "用於 GIF 搜尋。可至 developers.giphy.com 免費取得金鑰。"
 
-#: src/ui/settings.rs:900 src/ui/ai.rs:542 src/ui/ai.rs:547
+#: src/ui/settings.rs:916 src/ui/ai.rs:594 src/ui/ai.rs:599
 msgid "Ativar assistente de IA"
 msgstr "啟用 AI 助理"
 
-#: src/ui/settings.rs:901
+#: src/ui/settings.rs:917
 msgid "IA Direta"
 msgstr "直接 AI"
 
-#: src/ui/settings.rs:902 src/ui/ai.rs:1122
+#: src/ui/settings.rs:918 src/ui/ai.rs:1174
 msgid "Detectar IAs locais"
 msgstr "偵測本機 AI"
 
-#: src/ui/settings.rs:903 src/ui/ai.rs:1197
+#: src/ui/settings.rs:919 src/ui/ai.rs:1249
 msgid "Provedor de IA"
 msgstr "AI 供應商"
 
-#: src/ui/settings.rs:904 src/ui/ai.rs:590 src/ui/ai.rs:1255
+#: src/ui/settings.rs:920 src/ui/ai.rs:642 src/ui/ai.rs:1307
 msgid "Chave API"
 msgstr "API 金鑰"
 
-#: src/ui/settings.rs:905 src/ui/ai.rs:1996
+#: src/ui/settings.rs:921 src/ui/ai.rs:2048
 msgid "Personalidade (.md)"
 msgstr "個性設定（.md）"
 
-#: src/ui/settings.rs:906 src/ui/ai.rs:1450
+#: src/ui/settings.rs:922 src/ui/ai.rs:1502
 msgid "Limite de contexto"
 msgstr "上下文上限"
 
-#: src/ui/settings.rs:907 src/ui/ai.rs:1502
+#: src/ui/settings.rs:923 src/ui/ai.rs:1554
 msgid "Tempo limite"
 msgstr "逾時"
 
-#: src/ui/settings.rs:908 src/ui/ai.rs:181 src/ui/ai.rs:1366
+#: src/ui/settings.rs:924 src/ui/ai.rs:181 src/ui/ai.rs:1418
 msgid "Modelo"
 msgstr "模型"
 
-#: src/ui/settings.rs:909 src/ui/ai.rs:1525 src/ui/ai.rs:1541
+#: src/ui/settings.rs:925 src/ui/ai.rs:1577 src/ui/ai.rs:1593
 msgid "Testar modelo"
 msgstr "測試模型"
 
-#: src/ui/settings.rs:910 src/ui/ai.rs:865 src/ui/ai.rs:874
+#: src/ui/settings.rs:926 src/ui/ai.rs:917 src/ui/ai.rs:926
 msgid "Ler áudios transcritos"
 msgstr "讀取已轉錄的音訊"
 
-#: src/ui/settings.rs:911 src/ui/ai.rs:1617
+#: src/ui/settings.rs:927 src/ui/ai.rs:1669
 msgid "Transcrição de áudio"
 msgstr "音訊轉錄"
 
-#: src/ui/settings.rs:912 src/ui/ai.rs:1637
+#: src/ui/settings.rs:928 src/ui/ai.rs:1689
 msgid "Como transcrever"
 msgstr "轉錄方式"
 
-#: src/ui/settings.rs:913 src/ui/ai.rs:1769
+#: src/ui/settings.rs:929 src/ui/ai.rs:1821
 msgid "Endereço do Whisper"
 msgstr "Whisper 位址"
 
-#: src/ui/settings.rs:914 src/ui/ai.rs:1827
+#: src/ui/settings.rs:930 src/ui/ai.rs:1879
 msgid "Chave do Whisper"
 msgstr "Whisper 金鑰"
 
-#: src/ui/settings.rs:915 src/ui/ai.rs:1796
+#: src/ui/settings.rs:931 src/ui/ai.rs:1848
 msgid "Modelo do Whisper"
 msgstr "Whisper 模型"
 
-#: src/ui/settings.rs:916 src/ui/ai.rs:1935
+#: src/ui/settings.rs:932 src/ui/ai.rs:1987
 msgid "Modelo local"
 msgstr "本機模型"
 
-#: src/ui/settings.rs:917
+#: src/ui/settings.rs:933
 msgid "Ferramentas locais"
 msgstr "本機工具"
 
-#: src/ui/settings.rs:925
+#: src/ui/settings.rs:941
 msgid "OpenCode"
 msgstr "OpenCode"
 
-#: src/ui/settings.rs:926
+#: src/ui/settings.rs:942
 msgid "AI"
 msgstr "AI"
 
-#: src/ui/settings.rs:927 src/ui/ai.rs:407
+#: src/ui/settings.rs:943 src/ui/ai.rs:459
 msgid "O envio continua manual."
 msgstr "傳送仍須手動進行。"
 
-#: src/ui/settings.rs:939 src/ui/ai.rs:906
+#: src/ui/settings.rs:955 src/ui/ai.rs:958
 msgid "Pesquisa web e Auto-resposta"
 msgstr "網路搜尋與自動回覆"
 
-#: src/ui/settings.rs:940 src/ui/ai.rs:923
+#: src/ui/settings.rs:956 src/ui/ai.rs:975
 msgid "Pesquisa na web"
 msgstr "網路搜尋"
 
-#: src/ui/settings.rs:941 src/ui/ai.rs:941
+#: src/ui/settings.rs:957 src/ui/ai.rs:993
 msgid "Pausar respostas automáticas"
 msgstr "暫停自動回覆"
 
-#: src/ui/settings.rs:942 src/ui/ai.rs:979
+#: src/ui/settings.rs:958 src/ui/ai.rs:1031
 msgid "Espera entre respostas automáticas"
 msgstr "自動回覆間隔"
 
-#: src/ui/settings.rs:943 src/ui/ai.rs:1000
+#: src/ui/settings.rs:959 src/ui/ai.rs:1052
 msgid "Limite de respostas por hora"
 msgstr "每小時回覆上限"
 
-#: src/ui/settings.rs:944 src/ui/ai.rs:643
+#: src/ui/settings.rs:960 src/ui/ai.rs:695
 msgid "Regras da IA"
 msgstr "AI 規則"
 
-#: src/ui/settings.rs:945 src/ui/ai.rs:730
+#: src/ui/settings.rs:961 src/ui/ai.rs:782
 msgid "Adicionar regra"
 msgstr "新增規則"
 
-#: src/ui/settings.rs:946 src/ui/ai.rs:670
+#: src/ui/settings.rs:962 src/ui/ai.rs:722
 msgid "Usar esta regra"
 msgstr "使用此規則"
 
-#: src/ui/settings.rs:947 src/ui/ai.rs:671
+#: src/ui/settings.rs:963 src/ui/ai.rs:723
 msgid "Remover regra"
 msgstr "移除規則"
 
-#: src/ui/settings.rs:948
+#: src/ui/settings.rs:964
 msgid "regras"
 msgstr "規則"
 
-#: src/ui/settings.rs:949
+#: src/ui/settings.rs:965
 msgid "estilo"
 msgstr "風格"
 
-#: src/ui/settings.rs:964 src/ui/settings.rs:2430 src/ui/settings.rs:2443
+#: src/ui/settings.rs:980 src/ui/settings.rs:2446 src/ui/settings.rs:2459
 #: src/ui/backup.rs:560
 msgid "Account"
 msgstr "帳號"
 
-#: src/ui/settings.rs:967 src/ui/settings.rs:1896
+#: src/ui/settings.rs:983 src/ui/settings.rs:1912
 msgid "Your name"
 msgstr "您的姓名"
 
-#: src/ui/settings.rs:969 src/ui/settings.rs:1904
+#: src/ui/settings.rs:985 src/ui/settings.rs:1920
 msgctxt "profile"
 msgid "About"
 msgstr "個人簡介"
 
-#: src/ui/settings.rs:972 src/ui/settings.rs:1873
+#: src/ui/settings.rs:988 src/ui/settings.rs:1889
 msgid "Change profile picture"
 msgstr "變更個人照片"
 
-#: src/ui/settings.rs:973 src/ui/settings.rs:1957 src/ui/settings.rs:2432
+#: src/ui/settings.rs:989 src/ui/settings.rs:1973 src/ui/settings.rs:2448
 msgid "Unlink this computer"
 msgstr "取消連結這部電腦"
 
-#: src/ui/settings.rs:974 src/ui/settings.rs:1968 src/ui/accounts.rs:172
+#: src/ui/settings.rs:990 src/ui/settings.rs:1984 src/ui/accounts.rs:172
 msgid "Add account"
 msgstr "新增帳號"
 
-#: src/ui/settings.rs:975 src/ui/settings.rs:1943 src/ui/accounts.rs:384
+#: src/ui/settings.rs:991 src/ui/settings.rs:1959 src/ui/accounts.rs:384
 msgid "Remove this account"
 msgstr "移除這個帳號"
 
-#: src/ui/settings.rs:980
+#: src/ui/settings.rs:996
 msgid "Files"
 msgstr "檔案"
 
-#: src/ui/settings.rs:983
+#: src/ui/settings.rs:999
 msgid "Open folder"
 msgstr "開啟資料夾"
 
-#: src/ui/settings.rs:985
+#: src/ui/settings.rs:1001
 msgid "Message archive"
 msgstr "訊息存檔"
 
-#: src/ui/settings.rs:1003
+#: src/ui/settings.rs:1019
 msgid "Downloads"
 msgstr "下載項目"
 
-#: src/ui/settings.rs:1016
+#: src/ui/settings.rs:1032
 msgid "Change…"
 msgstr "變更…"
 
-#: src/ui/settings.rs:1028
+#: src/ui/settings.rs:1044
 msgid "Use default"
 msgstr "使用預設值"
 
-#: src/ui/settings.rs:1039 src/ui/settings.rs:1703
+#: src/ui/settings.rs:1055 src/ui/settings.rs:1719
 msgid "Storage used"
 msgstr "已用空間"
 
-#: src/ui/settings.rs:1040
+#: src/ui/settings.rs:1056
 msgid "Media cache"
 msgstr "媒體快取"
 
-#: src/ui/settings.rs:1041 src/ui/settings.rs:1757
+#: src/ui/settings.rs:1057 src/ui/settings.rs:1773
 msgid "Images"
 msgstr "圖片"
 
-#: src/ui/settings.rs:1042 src/ui/settings.rs:1763
+#: src/ui/settings.rs:1058 src/ui/settings.rs:1779
 msgid "Videos and GIFs"
 msgstr "影片和 GIF"
 
-#: src/ui/settings.rs:1043 src/ui/settings.rs:1769 src/ui/picker.rs:143
+#: src/ui/settings.rs:1059 src/ui/settings.rs:1785 src/ui/picker.rs:143
 msgid "Stickers"
 msgstr "貼圖"
 
-#: src/ui/settings.rs:1044 src/ui/settings.rs:1775
+#: src/ui/settings.rs:1060 src/ui/settings.rs:1791
 msgid "Other"
 msgstr "其他"
 
-#: src/ui/settings.rs:1045 src/ui/settings.rs:1709
+#: src/ui/settings.rs:1061 src/ui/settings.rs:1725
 msgid "Clear…"
 msgstr "清除…"
 
-#: src/ui/settings.rs:1050 src/ui/backup.rs:210 src/ui/backup.rs:274
+#: src/ui/settings.rs:1066 src/ui/backup.rs:210 src/ui/backup.rs:274
 #: src/ui/backup.rs:289
 msgid "Encrypted backup"
 msgstr ""
 
-#: src/ui/settings.rs:1053 src/ui/backup.rs:215
+#: src/ui/settings.rs:1069 src/ui/backup.rs:215
 msgid ""
 "A passphrase-protected file with this number's messages. Attachments, "
 "settings and session keys are not included."
 msgstr ""
 
-#: src/ui/settings.rs:1060
+#: src/ui/settings.rs:1076
 #, fuzzy
 msgid "Restore…"
 msgstr "還原"
 
-#: src/ui/settings.rs:1071 src/ui/backup.rs:262
+#: src/ui/settings.rs:1087 src/ui/backup.rs:262
 msgid "Back up…"
 msgstr ""
 
-#: src/ui/settings.rs:1082
+#: src/ui/settings.rs:1098
 msgid "Log"
 msgstr "日誌"
 
-#: src/ui/settings.rs:1089
+#: src/ui/settings.rs:1105
 msgid "Open"
 msgstr "開啟"
 
-#: src/ui/settings.rs:1134 src/ui/settings.rs:1161
+#: src/ui/settings.rs:1150 src/ui/settings.rs:1177
 msgid "App lock"
 msgstr "應用程式鎖"
 
-#: src/ui/settings.rs:1137
+#: src/ui/settings.rs:1153
 msgid ""
 "Asks for a password at start and after a while unused. It keeps people using "
 "this computer out of your chats and encrypts nothing more. A forgotten "
@@ -2643,113 +2721,113 @@ msgstr ""
 "啟動時及一段時間未使用後會要求輸入密碼。它能防止使用這部電腦的人看到您的對"
 "話，此外不會加密任何內容。忘記密碼就只能取消連結。"
 
-#: src/ui/settings.rs:1144
+#: src/ui/settings.rs:1160
 msgid "Turn off…"
 msgstr "關閉…"
 
-#: src/ui/settings.rs:1145
+#: src/ui/settings.rs:1161
 msgid "Change password…"
 msgstr "變更密碼…"
 
-#: src/ui/settings.rs:1148
+#: src/ui/settings.rs:1164
 msgid "Set password…"
 msgstr "設定密碼…"
 
-#: src/ui/settings.rs:1162 src/ui/settings.rs:1169
+#: src/ui/settings.rs:1178 src/ui/settings.rs:1185
 msgid "Lock after"
 msgstr "自動鎖定"
 
-#: src/ui/settings.rs:1172
+#: src/ui/settings.rs:1188
 msgid ""
 "Time without using ZapWell, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
 "未使用 ZapWell 經過的時間，在系統匣中也會計算。Ctrl+Shift+L 可立即鎖定。"
 
-#: src/ui/settings.rs:1214
+#: src/ui/settings.rs:1230
 msgid "Set an app lock password"
 msgstr "設定應用程式鎖密碼"
 
-#: src/ui/settings.rs:1215
+#: src/ui/settings.rs:1231
 msgid "Change the app lock password"
 msgstr "變更應用程式鎖密碼"
 
-#: src/ui/settings.rs:1216
+#: src/ui/settings.rs:1232
 msgid "Turn off the app lock"
 msgstr "關閉應用程式鎖"
 
-#: src/ui/settings.rs:1226
+#: src/ui/settings.rs:1242
 msgid "Current password"
 msgstr "目前的密碼"
 
-#: src/ui/settings.rs:1233
+#: src/ui/settings.rs:1249
 #, rust-format
 msgid "New password, at least {count} characters"
 msgstr "新密碼，至少 {count} 個字元"
 
-#: src/ui/settings.rs:1238
+#: src/ui/settings.rs:1254
 msgid "Type the new password again"
 msgstr "再次輸入新密碼"
 
-#: src/ui/settings.rs:1262
+#: src/ui/settings.rs:1278
 #, rust-format
 msgid "The password needs at least {count} characters."
 msgstr "密碼至少需要 {count} 個字元。"
 
-#: src/ui/settings.rs:1264
+#: src/ui/settings.rs:1280
 msgid "The two new passwords are different."
 msgstr "兩次輸入的新密碼不相同。"
 
-#: src/ui/settings.rs:1265 src/ui/lock.rs:85
+#: src/ui/settings.rs:1281 src/ui/lock.rs:85
 msgid "Wrong password. Try again."
 msgstr "密碼錯誤，請再試一次。"
 
-#: src/ui/settings.rs:1272
+#: src/ui/settings.rs:1288
 msgid "Turn on"
 msgstr "開啟"
 
-#: src/ui/settings.rs:1273
+#: src/ui/settings.rs:1289
 msgid "Change password"
 msgstr "變更密碼"
 
-#: src/ui/settings.rs:1274
+#: src/ui/settings.rs:1290
 msgid "Turn off"
 msgstr "關閉"
 
-#: src/ui/settings.rs:1369
+#: src/ui/settings.rs:1385
 msgid "Open themes folder"
 msgstr "開啟主題資料夾"
 
-#: src/ui/settings.rs:1380
+#: src/ui/settings.rs:1396
 msgid "How to make a theme"
 msgstr "如何製作主題"
 
-#: src/ui/settings.rs:1421 src/ui/settings.rs:1430
+#: src/ui/settings.rs:1437 src/ui/settings.rs:1446
 msgid "Auto"
 msgstr "自動"
 
-#: src/ui/settings.rs:1519
+#: src/ui/settings.rs:1535
 msgid "Add doodles"
 msgstr "加入塗鴉"
 
-#: src/ui/settings.rs:1523
+#: src/ui/settings.rs:1539
 msgid "Show the default doodles over the selected colour."
 msgstr "在所選的顏色上顯示預設塗鴉。"
 
-#: src/ui/settings.rs:1616
+#: src/ui/settings.rs:1632
 msgid "Choose image…"
 msgstr "選擇圖片…"
 
-#: src/ui/settings.rs:1617
+#: src/ui/settings.rs:1633
 msgid "Remove image"
 msgstr "移除圖片"
 
-#: src/ui/settings.rs:1645
+#: src/ui/settings.rs:1661
 msgctxt "wallpaper colour"
 msgid "Theme"
 msgstr "桌布主題"
 
-#: src/ui/settings.rs:1738
+#: src/ui/settings.rs:1754
 #, rust-format
 msgid ""
 "Photos, videos, stickers and files {account} downloaded to this computer. "
@@ -2759,49 +2837,49 @@ msgstr ""
 "{account} 下載到這部電腦的相片、影片、貼圖和檔案。清除後訊息仍會保留；開啟附"
 "件時會重新下載。"
 
-#: src/ui/settings.rs:1912
+#: src/ui/settings.rs:1928
 msgid "Linked device"
 msgstr "已連結的裝置"
 
-#: src/ui/settings.rs:1923
+#: src/ui/settings.rs:1939
 msgid "Edit your name and About"
 msgstr "編輯您的姓名與關於"
 
-#: src/ui/settings.rs:1988
+#: src/ui/settings.rs:2004
 msgid "Save"
 msgstr "儲存"
 
-#: src/ui/settings.rs:2055
+#: src/ui/settings.rs:2071
 msgid "A native WhatsApp client built with Rust, egui, and whatsapp-rust."
 msgstr "以 Rust、egui 與 whatsapp-rust 打造的原生 WhatsApp 使用者端。"
 
-#: src/ui/settings.rs:2066
+#: src/ui/settings.rs:2082
 #, rust-format
 msgid "Update to {version}"
 msgstr "更新至 {version}"
 
-#: src/ui/settings.rs:2184
+#: src/ui/settings.rs:2200
 msgid "Mention sound"
 msgstr "提及提示音"
 
-#: src/ui/settings.rs:2185
+#: src/ui/settings.rs:2201
 msgid "When a group mentions you or replies to you."
 msgstr "群組提及您或回覆您時播放。"
 
-#: src/ui/settings.rs:2188
+#: src/ui/settings.rs:2204
 msgid "Message sound"
 msgstr "訊息提示音"
 
-#: src/ui/settings.rs:2205
+#: src/ui/settings.rs:2221
 msgid "Pidgin alert"
 msgstr "Pidgin 提示音"
 
-#: src/ui/settings.rs:2206 src/ui/call.rs:815
+#: src/ui/settings.rs:2222 src/ui/call.rs:815
 msgid "System default"
 msgstr "系統預設"
 
 #. Translators: no notification sound.
-#: src/ui/settings.rs:2208
+#: src/ui/settings.rs:2224
 msgctxt "sound"
 msgid "None"
 msgstr "無"
@@ -2882,7 +2960,7 @@ msgstr "無法連線"
 msgid "No answer"
 msgstr "無人接聽"
 
-#: src/ui/call.rs:537 src/ui/calls.rs:126 src/app.rs:6986
+#: src/ui/call.rs:537 src/ui/calls.rs:126 src/app.rs:7251
 msgid "Connection lost"
 msgstr "連線中斷"
 
@@ -3074,7 +3152,7 @@ msgstr[0] "{} 位參與者"
 msgid "Frequently contacted"
 msgstr "常用聯絡人"
 
-#: src/ui/calls.rs:624
+#: src/ui/calls.rs:624 src/ui/status.rs:968
 msgid "All contacts"
 msgstr "所有聯絡人"
 
@@ -3097,7 +3175,7 @@ msgid ""
 "Call one person by voice or video, or choose a call in the list to see it."
 msgstr "透過語音或視訊撥打給一個人，或在清單中選擇通話以查看。"
 
-#: src/app/calls.rs:120 src/app.rs:14147 src/ui/blocking.rs:68
+#: src/app/calls.rs:120 src/app.rs:12485 src/app.rs:14654 src/ui/blocking.rs:68
 msgid "Locked chat"
 msgstr "已鎖定的對話"
 
@@ -3183,200 +3261,204 @@ msgstr[0] "還有 {} 個"
 msgid "No one yet"
 msgstr "尚無對象"
 
-#: src/app.rs:1343
+#: src/app.rs:1381
 msgid "Could not check the number. Please try again."
 msgstr "無法檢查此號碼。請再試一次。"
 
-#: src/app.rs:1347
+#: src/app.rs:1385
 msgid "This number is not on WhatsApp"
 msgstr "此號碼未使用 WhatsApp"
 
-#: src/app.rs:1350
+#: src/app.rs:1388
 msgid "Not connected to WhatsApp"
 msgstr "未連線至 WhatsApp"
 
-#: src/app.rs:1353 src/app.rs:11796
+#: src/app.rs:1391 src/app.rs:12133
 msgid "Enter a valid international phone number"
 msgstr "請輸入有效的國際電話號碼"
 
-#: src/app.rs:1378
+#: src/app.rs:1416
 msgid "Choose a time between 10 minutes and 14 days from now."
 msgstr "請選擇從現在起 10 分鐘到 14 天之間的時間。"
 
-#: src/app.rs:1384
+#: src/app.rs:1422
 msgid "This chat is no longer available."
 msgstr "此聊天已無法使用。"
 
-#: src/app.rs:1388 src/ui/schedule.rs:458
+#: src/app.rs:1426 src/ui/schedule.rs:458
 msgid "You can no longer send messages in this chat."
 msgstr "你已無法在此聊天中傳送訊息。"
 
-#: src/app.rs:1392
+#: src/app.rs:1430
 msgid "You left this group."
 msgstr "你已退出此群組。"
 
-#: src/app.rs:1396 src/app.rs:7787 src/app.rs:9684 src/blocking.rs:31
+#: src/app.rs:1434 src/app.rs:8065 src/app.rs:9963 src/blocking.rs:31
 msgid "Unblock this contact to send messages."
 msgstr "解除封鎖此聯絡人後才能傳送訊息。"
 
-#: src/app.rs:1400
+#: src/app.rs:1438
 msgid "An attachment is missing."
 msgstr "缺少一個附件。"
 
-#: src/app.rs:1403 src/ui/schedule.rs:21
+#: src/app.rs:1441 src/ui/schedule.rs:21
 msgid "The attachment could not be sent."
 msgstr "無法傳送附件。"
 
-#: src/app.rs:1408
+#: src/app.rs:1446
 #, fuzzy
 msgid "View-once is available for one photo or video at a time."
 msgstr "單次檢視一次僅支援一張照片。"
 
-#: src/app.rs:1412
+#: src/app.rs:1450
 msgid "Could not save the scheduled message."
 msgstr "無法儲存定時訊息。"
 
-#: src/app.rs:1416
+#: src/app.rs:1454
 msgid "The message you were replying to is no longer available."
 msgstr "你回覆的訊息已無法使用。"
 
-#: src/app.rs:1421
+#: src/app.rs:1459
 msgid ""
 "ZapWell closed while sending this message. Check the chat before trying "
 "again."
 msgstr "ZapWell 在傳送此訊息時關閉。重試前請檢查聊天。"
 
-#: src/app.rs:1973 src/app.rs:3473
+#: src/app.rs:2011 src/app.rs:3540
 msgid "More unread chats"
 msgstr "更多未讀對話"
 
-#: src/app.rs:2001
+#: src/app.rs:2039
 msgid "Show or hide ZapWell"
 msgstr "顯示或隱藏 ZapWell"
 
-#: src/app.rs:2005 src/ui/switcher.rs:711
+#: src/app.rs:2043 src/ui/switcher.rs:711
 msgid "Lock ZapWell"
 msgstr "鎖定 ZapWell"
 
-#: src/app.rs:2007 src/ui/keys.rs:1526
+#: src/app.rs:2045 src/ui/keys.rs:1585
 msgid "Quit"
 msgstr "退出"
 
-#: src/app.rs:3870
+#: src/app.rs:3937
 #, rust-format
 msgid "{name} is back from snooze"
 msgstr ""
 
-#: src/app.rs:3876
+#: src/app.rs:3943
 #, rust-format
 msgid "{count} chats are back from snooze"
 msgstr ""
 
-#: src/app.rs:3909
+#: src/app.rs:3976
 msgid "A snoozed chat came back"
 msgstr ""
 
-#: src/app.rs:3933
+#: src/app.rs:4000
 msgid "Back from snooze"
 msgstr ""
 
-#: src/app.rs:3960
+#: src/app.rs:4027
 #, rust-format
 msgid "{count} chats came back from snooze"
 msgstr ""
 
-#: src/app.rs:4377
+#: src/app.rs:4444
 #, rust-format
 msgid "A label named “{name}” already exists."
 msgstr "已有名為「{name}」的標籤。"
 
-#: src/app.rs:4466 src/ui/switcher.rs:845
+#: src/app.rs:4533 src/ui/switcher.rs:845
 #, rust-format
 msgid "{name} (You)"
 msgstr "{name}（您）"
 
-#: src/app.rs:4539 src/app.rs:4623 src/app.rs:4699 src/ui/backup.rs:555
+#: src/app.rs:4606 src/app.rs:4690 src/app.rs:4766 src/ui/backup.rs:555
 #: src/ui/switcher.rs:883 src/ui/switcher.rs:900
 msgid "Unknown"
 msgstr ""
 
-#: src/app.rs:5151
+#: src/app.rs:5218
 msgid "Media cache cleared"
 msgstr "媒體快取已清除"
 
-#: src/app.rs:5212
+#: src/app.rs:5279
 #, rust-format
 msgid "Teste do modelo: {model} respondeu em {latency} ms."
 msgstr "模型測試：{model} 在 {latency} 毫秒內回應。"
 
-#: src/app.rs:5218
+#: src/app.rs:5285
 #, fuzzy
 msgid "O modelo não respondeu. Confira o provedor nas configurações."
 msgstr "模型沒有回應，請檢查面板。"
 
-#: src/app.rs:5247
+#: src/app.rs:5314
 msgid "O texto mudou enquanto o assistente respondia. Tente de novo."
 msgstr "助理回應時文字已變更，請再試一次。"
 
-#: src/app.rs:5340
+#: src/app.rs:5407
 msgid ""
 "Não há mensagens suas de texto nesta conversa para gerar a personalidade."
 msgstr "此對話中沒有您傳送的文字訊息，無法產生個性設定。"
 
-#: src/app.rs:5523
+#: src/app.rs:5723
 #, fuzzy
 msgid "Could not save the note"
 msgstr "無法使用這張圖片"
 
-#: src/app.rs:5549
+#: src/app.rs:5749
 msgid "Star removed"
 msgstr "已移除星號"
 
-#: src/app.rs:5647
+#: src/app.rs:5849
+msgid "Status deleted"
+msgstr ""
+
+#: src/app.rs:5911
 msgid "Pinned for 7 days"
 msgstr "已釘選 7 天"
 
-#: src/app.rs:5649
+#: src/app.rs:5913
 msgid "Pin removed"
 msgstr "已取消釘選"
 
-#: src/app.rs:5961
+#: src/app.rs:6226
 #, rust-format
 msgid ""
 "Saved {path}. Messages: {messages}; attachments: {files}; unavailable: "
 "{missing}."
 msgstr "已儲存 {path}。訊息：{messages}；附件：{files}；無法取得：{missing}。"
 
-#: src/app.rs:6345
+#: src/app.rs:6610
 msgid "Loading chat history"
 msgstr "正在載入對話記錄"
 
-#: src/app.rs:6439
+#: src/app.rs:6704
 msgid "Could not use this image"
 msgstr "無法使用這張圖片"
 
-#: src/app.rs:6497
+#: src/app.rs:6762
 msgid "Could not use this picture."
 msgstr "無法使用此圖片。"
 
-#: src/app.rs:6754
+#: src/app.rs:7019
 #, rust-format
 msgid "Scheduled for {when}"
 msgstr "已安排在 {when}"
 
-#: src/app.rs:6782
+#: src/app.rs:7047
 msgid "Scheduled message cancelled"
 msgstr "已取消定時訊息"
 
-#: src/app.rs:6787
+#: src/app.rs:7052
 msgid "It is already being sent."
 msgstr "它正在傳送中。"
 
-#: src/app.rs:6814 src/app.rs:11529
+#: src/app.rs:7079 src/app.rs:11866
 msgid "This chat already has three pinned messages"
 msgstr "這個對話已有三則釘選訊息"
 
-#: src/app.rs:6819
+#: src/app.rs:7084
 msgid ""
 "WhatsApp hasn't turned on group calls from a computer for your account yet. "
 "Ask someone in the group to call it, and answer here."
@@ -3384,328 +3466,341 @@ msgstr ""
 "WhatsApp 尚未為你的帳號開啟電腦版群組通話。請群組中的其他人發起通話，然後在這"
 "裡接聽。"
 
-#: src/app.rs:6824 src/app.rs:10448
+#: src/app.rs:7089 src/app.rs:10727
 msgid "ZapWell can't join group calls yet: open the link on your phone."
 msgstr "ZapWell 暫時無法加入群組通話：請在手機上開啟此連結。"
 
-#: src/app.rs:6830
+#: src/app.rs:7095
 msgid "Connect to WhatsApp to change disappearing messages."
 msgstr "請連線至 WhatsApp 以變更限時訊息。"
 
-#: src/app.rs:6836
+#: src/app.rs:7101
 msgid "Could not change disappearing messages."
 msgstr "無法變更限時訊息。"
 
-#: src/app.rs:6841
+#: src/app.rs:7106
 msgid "Only admins can change disappearing messages."
 msgstr "只有管理員可以變更限時訊息。"
 
-#: src/app.rs:6847 src/app.rs:12074 src/app.rs:12114 src/app.rs:12150
+#: src/app.rs:7112 src/app.rs:12568 src/app.rs:12608 src/app.rs:12644
 #: src/ui/labels.rs:495
 msgid "WhatsApp labels are not ready yet. Try again once they finish syncing."
 msgstr "WhatsApp 標籤尚未準備好。同步完成後請再試一次。"
 
-#: src/app.rs:6852
+#: src/app.rs:7117
 msgid "Could not change a WhatsApp label."
 msgstr "無法變更 WhatsApp 標籤。"
 
-#: src/app.rs:6889
+#: src/app.rs:7154
 msgid "Connect to WhatsApp to archive this chat"
 msgstr "請連線至 WhatsApp 以封存此對話"
 
-#: src/app.rs:6893
+#: src/app.rs:7158
 msgid "Connect to WhatsApp to unarchive this chat"
 msgstr "請連線至 WhatsApp 以取消封存此對話"
 
-#: src/app.rs:6896
+#: src/app.rs:7161
 msgid "Could not read this chat. Try again"
 msgstr "無法讀取此對話，請再試一次"
 
-#: src/app.rs:6900
+#: src/app.rs:7165
 msgid "Could not confirm archiving on WhatsApp. Try again"
 msgstr "無法在 WhatsApp 上確認封存，請再試一次"
 
-#: src/app.rs:6904
+#: src/app.rs:7169
 msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "無法在 WhatsApp 上確認取消封存，請再試一次"
 
-#: src/app.rs:6908
+#: src/app.rs:7173
 msgid "WhatsApp updated this chat, but ZapWell could not save the change"
 msgstr "WhatsApp 已更新此對話，但 ZapWell 無法儲存這項變更"
 
-#: src/app.rs:6996
+#: src/app.rs:7261
 msgid "Connecting"
 msgstr "正在連線"
 
-#: src/app.rs:7184
+#: src/app.rs:7458
 #, fuzzy, rust-format
 msgid "Snoozed until {when}"
 msgstr "已安排在 {when}"
 
-#: src/app.rs:7791
+#: src/app.rs:8069
 msgid "Not sent: ZapWell is not connected to WhatsApp."
 msgstr "未送出：ZapWell 尚未連線至 WhatsApp。"
 
-#: src/app.rs:7795
+#: src/app.rs:8073
 msgid ""
 "Not sent: the message you’re replying to isn’t available on this computer. "
 "Cancel the reply to send without a quote."
 msgstr ""
 "未送出：您要回覆的訊息在這部電腦上無法使用。取消回覆即可不附帶引用內容送出。"
 
-#: src/app.rs:7799 src/app.rs:8949
+#: src/app.rs:8077 src/app.rs:9228
 #, fuzzy
 msgid "Not sent: view-once mode is available for one photo or video at a time."
 msgstr "未傳送：單次檢視模式一次只能用於一張照片。"
 
-#: src/app.rs:10649
+#: src/app.rs:10944
 msgid "A selected chat is no longer writable"
 msgstr "所選的對話已無法傳送訊息"
 
-#: src/app.rs:11264
+#: src/app.rs:11559
 msgid "Added to favorites"
 msgstr "已加入最愛"
 
-#: src/app.rs:11341
+#: src/app.rs:11636
 msgid "Sending the sticker pack…"
 msgstr "正在傳送貼圖集…"
 
-#: src/app.rs:12059 src/ui/labels.rs:478
+#: src/app.rs:12359 src/ui/status.rs:1043
+msgid "Choose who can see this status"
+msgstr ""
+
+#: src/app.rs:12367
+msgid "Choose a photo or video to post this status"
+msgstr ""
+
+#: src/app.rs:12553 src/ui/labels.rs:478
 #, rust-format
 msgid "You have {limit} WhatsApp labels, the most WhatsApp keeps."
 msgstr "您有 {limit} 個 WhatsApp 標籤，這是 WhatsApp 保留的上限。"
 
-#: src/app.rs:12064 src/ui/labels.rs:483
+#: src/app.rs:12558 src/ui/labels.rs:483
 #, rust-format
 msgid "You have {limit} labels on this computer, the most ZapWell keeps."
 msgstr "這台電腦上有 {limit} 個標籤，這是 ZapWell 保留的上限。"
 
-#: src/app.rs:12126 src/app.rs:12165
+#: src/app.rs:12620 src/app.rs:12659
 msgid "This WhatsApp label cannot be changed here."
 msgstr "無法在此處變更此 WhatsApp 標籤。"
 
-#: src/app.rs:12322
+#: src/app.rs:12816
 msgid "No chat open"
 msgstr "沒有開啟的對話"
 
-#: src/app.rs:12350
+#: src/app.rs:12844
 msgid "Loading the replied message"
 msgstr "正在載入回覆的訊息"
 
-#: src/app.rs:12678
+#: src/app.rs:13172
 msgid "Invite link copied"
 msgstr "已複製邀請連結"
 
 #. Translators: an announcement from an account that is not on screen:
 #. the account's name, then what it announced.
-#: src/app.rs:12998
+#: src/app.rs:13505
 #, rust-format
 msgid "{}: {}"
 msgstr "{}：{}"
 
-#: src/app.rs:13120
+#: src/app.rs:13627
 msgid "The old link no longer works. Here is a new one."
 msgstr "舊連結已失效，這是新的連結。"
 
-#: src/app.rs:13181 src/ui/new_group.rs:507
+#: src/app.rs:13688 src/ui/new_group.rs:507
 #, rust-format
 msgid "{count} person added to the group"
 msgid_plural "{count} people added to the group"
 msgstr[0] "{count} 人已加入群組"
 
-#: src/app.rs:13293
+#: src/app.rs:13800
 msgid "This file is no longer on this computer. Download it again."
 msgstr "此檔案已不在這部電腦上，請重新下載。"
 
-#: src/app.rs:13774
+#: src/app.rs:14281
 msgid "App lock password saved"
 msgstr "已儲存應用程式鎖密碼"
 
-#: src/app.rs:13782
+#: src/app.rs:14289
 msgid "App lock turned off"
 msgstr "已關閉應用程式鎖"
 
-#: src/app.rs:13927
+#: src/app.rs:14434
 msgid "This video opens in your system player"
 msgstr "此影片會在您的系統播放器中開啟"
 
-#: src/app.rs:14340 src/app.rs:14400
+#: src/app.rs:14847 src/app.rs:14907
 msgid "Replied message not found"
 msgstr "找不到回覆的訊息"
 
-#: src/app.rs:15101 src/app.rs:15113 src/ui/ai.rs:2730 src/ui/ai.rs:2739
+#: src/app.rs:15814
+#, fuzzy
+msgid "Too long to translate (maximum 4000 characters)."
+msgstr "文字對助理而言過長（上限 4000 個字元）。"
+
+#: src/app.rs:16026 src/app.rs:16038 src/ui/ai.rs:2782 src/ui/ai.rs:2791
 msgid "A chave do provedor está sendo lida. Tente de novo em instantes."
 msgstr "正在讀取供應商金鑰，請稍後再試。"
 
-#: src/app.rs:15107 src/ui/ai.rs:2734
+#: src/app.rs:16032 src/ui/ai.rs:2786
 msgid "Salve a chave do provedor em Configurações > IA."
 msgstr "請在「設定 > AI」中儲存供應商金鑰。"
 
-#: src/app.rs:15119 src/ui/ai.rs:2743
+#: src/app.rs:16044 src/ui/ai.rs:2795
 msgid "Escolha o provedor de IA em Configurações > IA."
 msgstr "請在「設定 > AI」中選擇 AI 供應商。"
 
-#: src/app.rs:15202
+#: src/app.rs:16127
 msgid "Este provedor não usa chave."
 msgstr "此供應商不使用金鑰。"
 
-#: src/app.rs:15210
+#: src/app.rs:16135
 msgid "Digite a chave do provedor primeiro."
 msgstr "請先輸入供應商金鑰。"
 
-#: src/app.rs:15292
+#: src/app.rs:16217
 msgid "Não foi possível concluir a tarefa do chaveiro."
 msgstr "無法完成金鑰圈作業。"
 
-#: src/app.rs:15323 src/ui/ai.rs:1352 src/ui/ai.rs:1891
+#: src/app.rs:16248 src/ui/ai.rs:1404 src/ui/ai.rs:1943
 msgid "Chave salva."
 msgstr "已儲存金鑰。"
 
-#: src/app.rs:15333
+#: src/app.rs:16258
 msgid "Chave removida."
 msgstr "已移除金鑰。"
 
-#: src/app.rs:15765
+#: src/app.rs:16690
 msgid "Escolha um arquivo de personalidade primeiro."
 msgstr "請先選擇個性設定檔案。"
 
-#: src/app.rs:15774
+#: src/app.rs:16699
 msgid "O arquivo de personalidade não foi encontrado."
 msgstr "找不到個性設定檔案。"
 
-#: src/app.rs:15793 src/app.rs:18815
+#: src/app.rs:16718 src/app.rs:20379
 msgid "Personalidade removida."
 msgstr "已移除個性設定。"
 
-#: src/app.rs:15813 src/app.rs:15906
+#: src/app.rs:16738 src/app.rs:16831
 msgid "O caminho escolhido não pôde ser salvo."
 msgstr "無法儲存所選的路徑。"
 
-#: src/app.rs:15853
+#: src/app.rs:16778
 msgid "Não foi possível ler a personalidade."
 msgstr "無法讀取個性設定。"
 
-#: src/app.rs:15933
+#: src/app.rs:16858
 #, rust-format
 msgid "Modelo de personalidade salvo em {path}."
 msgstr "個性設定範本已儲存至 {path}。"
 
-#: src/app.rs:15982
+#: src/app.rs:16907
 #, rust-format
 msgid "Personalidade salva em {path} ({count} caracteres)."
 msgstr "個性設定已儲存至 {path}（{count} 個字元）。"
 
-#: src/app.rs:16117
+#: src/app.rs:17042
 msgid "Abra uma conversa antes de usar o assistente."
 msgstr "請先開啟對話再使用助理。"
 
-#: src/app.rs:16130
+#: src/app.rs:17055
 msgid "O texto é longo demais para o assistente (máximo 4000 caracteres)."
 msgstr "文字對助理而言過長（上限 4000 個字元）。"
 
-#: src/app.rs:16164
+#: src/app.rs:17089
 msgid "Abra uma conversa antes de pedir uma resposta."
 msgstr "請先開啟對話再要求回覆。"
 
-#: src/app.rs:16221
+#: src/app.rs:17146
 msgid ""
 "Ative o assistente de IA em Configurações > IA para gerar a personalidade."
 msgstr "請在「設定 > AI」中啟用 AI 助理以產生個性設定。"
 
-#: src/app.rs:16231 src/app.rs:16241
+#: src/app.rs:17156 src/app.rs:17166
 msgid "Abra uma conversa individual antes de gerar a personalidade."
 msgstr "請先開啟個別對話再產生個性設定。"
 
-#: src/app.rs:16251 src/ui/ai.rs:2113
+#: src/app.rs:17176 src/ui/ai.rs:2165
 msgid "A personalidade é gerada apenas de conversas individuais."
 msgstr "個性設定只能從個別對話產生。"
 
-#: src/app.rs:16307
+#: src/app.rs:17232
 msgid "A prévia está vazia; não há o que salvar."
 msgstr "預覽是空的，沒有可儲存的內容。"
 
-#: src/app.rs:16580
+#: src/app.rs:17505
 msgid "O assistente de IA está desligado nas configurações."
 msgstr "AI 助理已在設定中關閉。"
 
-#: src/app.rs:16587
+#: src/app.rs:17512
 msgid "Esse comando não existe."
 msgstr "此指令不存在。"
 
-#: src/app.rs:16594
+#: src/app.rs:17519
 msgid "Abra uma conversa antes de usar um comando."
 msgstr "請先開啟對話再使用指令。"
 
-#: src/app.rs:16601
+#: src/app.rs:17526
 msgid "Uso: /pesquisa <termo>"
 msgstr "用法：/pesquisa <詞語>"
 
-#: src/app.rs:16614 src/app.rs:18621
+#: src/app.rs:17539 src/app.rs:19602
 msgid "Uso: /link <endereço>"
 msgstr "用法：/link <網址>"
 
-#: src/app.rs:16627 src/app.rs:18729
+#: src/app.rs:17563 src/app.rs:17571 src/app.rs:19711
 msgid "Não há texto nesta conversa para usar no comando."
 msgstr "此對話中沒有文字可供指令使用。"
 
-#: src/app.rs:16706
+#: src/app.rs:17677
 msgid ""
 "A transcrição de áudio está desativada nas configurações do assistente de IA."
 msgstr "AI 助理設定中的音訊轉錄已關閉。"
 
-#: src/app.rs:16732
+#: src/app.rs:17703
 msgid "Nenhum áudio nesta conversa."
 msgstr "此對話中沒有音訊。"
 
-#: src/app.rs:16746
+#: src/app.rs:17717
 #, rust-format
 msgid "Auto-resposta pausada nesta conta. Chat: {mode}."
 msgstr "此帳號的自動回覆已暫停。對話：{mode}。"
 
-#: src/app.rs:16749
+#: src/app.rs:17720
 #, rust-format
 msgid "Auto-resposta neste chat: {mode}."
 msgstr "此對話的自動回覆：{mode}。"
 
-#: src/app.rs:16762
+#: src/app.rs:17733
 msgid "Em grupos, o envio automático precisa ser liberado no seletor do chat."
 msgstr "在群組中，必須在對話的選單中允許自動傳送。"
 
-#: src/app.rs:16772
+#: src/app.rs:17743
 msgid "Uso: /auto <off|draft|auto_send|pausar|retomar|status>"
 msgstr "用法：/auto <off|draft|auto_send|pausar|retomar|status>"
 
-#: src/app.rs:16789 src/app.rs:16844
+#: src/app.rs:17760 src/app.rs:17815
 msgid "Nenhuma personalidade configurada."
 msgstr "尚未設定個性。"
 
-#: src/app.rs:16804
+#: src/app.rs:17775
 msgid "Personalidade recarregada."
 msgstr "已重新載入個性設定。"
 
-#: src/app.rs:16810
+#: src/app.rs:17781
 msgid "Uso: /persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 msgstr "用法：/persona [ver|modelo|caminho|abrir|recarregar|limpar]"
 
-#: src/app.rs:16820 src/ui/ai.rs:2379
+#: src/app.rs:17791 src/ui/ai.rs:2431
 msgid "Lendo a personalidade…"
 msgstr "正在讀取個性設定…"
 
-#: src/app.rs:16827
+#: src/app.rs:17798
 #, rust-format
 msgid "Personalidade: {path} ({count} caracteres)."
 msgstr "個性設定：{path}（{count} 個字元）。"
 
-#: src/app.rs:16837
+#: src/app.rs:17808
 #, rust-format
 msgid "Personalidade configurada em {path}, ainda não lida."
 msgstr "個性設定已設為 {path}，尚未讀取。"
 
-#: src/app.rs:17275
+#: src/app.rs:18246
 msgid "Copied image"
 msgstr "已複製圖片"
 
-#: src/app.rs:17278 src/app.rs:17283
+#: src/app.rs:18249 src/app.rs:18254
 msgid "Failed to copy image"
 msgstr "複製圖片失敗"
 
@@ -3999,7 +4094,7 @@ msgstr "透過 GIPHY 搜尋 GIF"
 msgid "Searching…"
 msgstr "正在搜尋…"
 
-#: src/ui/picker.rs:1165 src/ui/mod.rs:711
+#: src/ui/picker.rs:1165 src/ui/mod.rs:716
 msgid "Retry"
 msgstr "重試"
 
@@ -4374,7 +4469,7 @@ msgstr "個人對話"
 msgid "Direct messages and groups"
 msgstr "個人對話和群組"
 
-#: src/account.rs:425
+#: src/account.rs:462
 #, rust-format
 msgid "Account {id}"
 msgstr "帳號 {id}"
@@ -4665,7 +4760,7 @@ msgstr "取消（Escape）"
 msgid "A native WhatsApp client."
 msgstr "原生 WhatsApp 用戶端。"
 
-#: src/ui/login.rs:93 src/ui/mod.rs:635
+#: src/ui/login.rs:93 src/ui/mod.rs:640
 msgid "Connecting to WhatsApp…"
 msgstr "正在連線至 WhatsApp…"
 
@@ -4735,67 +4830,67 @@ msgstr "適用於 +{phone}"
 msgid "Tap Link a device, then Link with phone number instead"
 msgstr "點選「連結裝置」，然後選擇「改用手機號碼連結」"
 
-#: src/ui/rail.rs:420 src/ui/switcher.rs:676 src/ui/keys.rs:1447
+#: src/ui/rail.rs:428 src/ui/switcher.rs:676 src/ui/keys.rs:1506
 msgid "Calls"
 msgstr "通話"
 
-#: src/ui/rail.rs:434 src/ui/backup.rs:604 src/ui/switcher.rs:678
+#: src/ui/rail.rs:442 src/ui/backup.rs:604 src/ui/switcher.rs:678
 msgid "Starred messages"
 msgstr "已加星號的訊息"
 
-#: src/ui/rail.rs:462 src/ui/switcher.rs:683
+#: src/ui/rail.rs:470 src/ui/switcher.rs:683
 msgid "Locked"
 msgstr "已鎖定"
 
-#: src/ui/mod.rs:591
+#: src/ui/mod.rs:596
 #, rust-format
 msgid "Drop to send to {name}"
 msgstr "拖放以傳送給 {name}"
 
-#: src/ui/mod.rs:612
+#: src/ui/mod.rs:617
 #, rust-format
 msgid "Loading chat history… {percent}%"
 msgstr "正在載入對話記錄… {percent}%"
 
-#: src/ui/mod.rs:615
+#: src/ui/mod.rs:620
 msgid "Loading chat history…"
 msgstr "正在載入對話記錄…"
 
-#: src/ui/mod.rs:625
+#: src/ui/mod.rs:630
 #, rust-format
 msgid "ZapWell {version} is available"
 msgstr "ZapWell {version} 已推出"
 
-#: src/ui/mod.rs:642
+#: src/ui/mod.rs:647
 #, rust-format
 msgid "Offline ({reason}). Reconnecting…"
 msgstr "離線（{reason}），正在重新連線…"
 
-#: src/ui/mod.rs:657
+#: src/ui/mod.rs:662
 msgid "Not linked to a phone"
 msgstr "未連結至手機"
 
-#: src/ui/mod.rs:700
+#: src/ui/mod.rs:705
 msgid "Update"
 msgstr "更新"
 
-#: src/ui/mod.rs:826
+#: src/ui/mod.rs:831
 msgid "Dismiss"
 msgstr "關閉"
 
-#: src/ui/mod.rs:841
+#: src/ui/mod.rs:846
 msgid "Copy this message"
 msgstr "複製此訊息"
 
-#: src/ui/mod.rs:1057
+#: src/ui/mod.rs:1062
 msgid "Minimize"
 msgstr "最小化"
 
-#: src/ui/mod.rs:1058
+#: src/ui/mod.rs:1063
 msgid "Maximize"
 msgstr "最大化"
 
-#: src/ui/mod.rs:1059
+#: src/ui/mod.rs:1064
 msgid "Restore"
 msgstr "還原"
 
@@ -5494,45 +5589,156 @@ msgstr "問題"
 msgid "muted"
 msgstr "取消靜音"
 
-#: src/ui/status.rs:43
+#: src/ui/status.rs:65
+#, fuzzy, rust-format
+msgid "{} hour left"
+msgid_plural "{} hours left"
+msgstr[0] "向左旋轉"
+
+#: src/ui/status.rs:69
+#, fuzzy, rust-format
+msgid "{} minute left"
+msgid_plural "{} minutes left"
+msgstr[0] "剩餘 {time}"
+
+#: src/ui/status.rs:192
 #, fuzzy
 msgid "No status updates"
 msgstr "重新啟動以更新"
 
-#: src/ui/status.rs:46
+#: src/ui/status.rs:195
 msgid "Status updates from your contacts appear here for 24 hours."
 msgstr ""
 
-#: src/ui/status.rs:79
+#: src/ui/status.rs:238 src/ui/status.rs:1461
+msgid "My status"
+msgstr ""
+
+#: src/ui/status.rs:241
+#, fuzzy
+msgid "Add a status update"
+msgstr "重新啟動以更新"
+
+#: src/ui/status.rs:247 src/ui/status.rs:1528
+#, rust-format
+msgid "Seen by {count}"
+msgstr ""
+
+#: src/ui/status.rs:367
 #, fuzzy, rust-format
 msgid "{} update"
 msgid_plural "{} updates"
 msgstr[0] "關閉更新"
 
-#: src/ui/status.rs:330
+#: src/ui/status.rs:630
 msgid "Statuses disappear 24 hours after they are posted."
 msgstr ""
 
-#: src/ui/status.rs:343
+#: src/ui/status.rs:643
 msgid "Next status"
 msgstr ""
 
-#: src/ui/status.rs:357
+#: src/ui/status.rs:657
 #, fuzzy
 msgid "Previous status"
 msgstr "上個月"
 
-#: src/ui/status.rs:497 src/ui/status.rs:531
+#: src/ui/status.rs:902 src/ui/status.rs:1584
+#, fuzzy
+msgid "New status"
+msgstr "新增對話"
+
+#: src/ui/status.rs:916
+msgid "Text"
+msgstr ""
+
+#: src/ui/status.rs:930
+#, fuzzy
+msgid "Photo or video"
+msgstr "開啟視訊"
+
+#: src/ui/status.rs:950
+msgid "Who can see this status"
+msgstr ""
+
+#: src/ui/status.rs:960
+msgid ""
+"Your phone's custom status list is not supported here. You can still choose "
+"who sees this post."
+msgstr ""
+
+#: src/ui/status.rs:971
+#, fuzzy
+msgid "Exclude contacts"
+msgstr "所有聯絡人"
+
+#: src/ui/status.rs:975
+msgid "Only share with"
+msgstr ""
+
+#: src/ui/status.rs:1109
+#, rust-format
+msgid "{count} will see this status"
+msgid_plural "{count} will see this status"
+msgstr[0] ""
+
+#: src/ui/status.rs:1123
+msgid "Use as my default for new statuses"
+msgstr ""
+
+#: src/ui/status.rs:1144
+msgid "Post"
+msgstr ""
+
+#: src/ui/status.rs:1182
+#, fuzzy
+msgid "Write a status update"
+msgstr "重新啟動以更新"
+
+#: src/ui/status.rs:1357
+#, fuzzy
+msgid "Change photo or video"
+msgstr "變更照片"
+
+#: src/ui/status.rs:1359
+msgid "Choose photo or video"
+msgstr ""
+
+#: src/ui/status.rs:1485
+#, fuzzy
+msgid "You have no live status updates"
+msgstr "重新啟動以更新"
+
+#: src/ui/status.rs:1539 src/ui/status.rs:1660
+#, fuzzy
+msgid "Viewers"
+msgstr "檢視貼圖"
+
+#: src/ui/status.rs:1682
+#, fuzzy
+msgid "No viewers yet"
+msgstr "尚無最愛"
+
+#: src/ui/status.rs:1717
+#, fuzzy
+msgid "Delete this status update?"
+msgstr "重新啟動以更新"
+
+#: src/ui/status.rs:1724
+msgid "People who received it will no longer see it."
+msgstr ""
+
+#: src/ui/status.rs:1872 src/ui/status.rs:1906
 #, fuzzy
 msgid "Play or pause the status video"
 msgstr "播放或暫停影片"
 
-#: src/ui/status.rs:583
+#: src/ui/status.rs:1958
 #, fuzzy
 msgid "Click to retry"
 msgstr "下載失敗，點擊重試。"
 
-#: src/ui/status.rs:585
+#: src/ui/status.rs:1960
 #, fuzzy
 msgid "Click to download"
 msgstr "正在檢查下載…"
@@ -5995,11 +6201,11 @@ msgstr ""
 msgid "Fechar"
 msgstr ""
 
-#: src/ui/ai.rs:208 src/ui/ai.rs:1401
+#: src/ui/ai.rs:208 src/ui/ai.rs:1453
 msgid "Carregando modelos…"
 msgstr ""
 
-#: src/ui/ai.rs:218 src/ui/ai.rs:1411
+#: src/ui/ai.rs:218 src/ui/ai.rs:1463
 #, fuzzy
 msgid "Atualizar modelos"
 msgstr "更新"
@@ -6020,634 +6226,643 @@ msgstr ""
 msgid "Continuar o texto a partir do fim"
 msgstr ""
 
-#: src/ui/ai.rs:266
-#, fuzzy
-msgid "Sugerir resposta"
-msgstr "自動回覆"
-
-#: src/ui/ai.rs:267
-msgid "Rascunho para a conversa aberta"
+#: src/ui/ai.rs:270
+msgid "Preview the draft in another language"
 msgstr ""
 
-#: src/ui/ai.rs:276
-msgid "Revisando o texto…"
-msgstr ""
-
-#: src/ui/ai.rs:279
-msgid "Completando o texto…"
-msgstr ""
-
-#: src/ui/ai.rs:281
-msgid "Gerando o texto…"
-msgstr ""
-
-#: src/ui/ai.rs:282
-msgid "Gerando uma resposta…"
-msgstr ""
-
-#: src/ui/ai.rs:297 src/ui/ai.rs:2180 src/ui/ai.rs:3176
+#: src/ui/ai.rs:302 src/ui/ai.rs:349 src/ui/ai.rs:2232 src/ui/ai.rs:3304
 #, fuzzy
 msgid "Cancelar"
 msgstr "取消"
 
-#: src/ui/ai.rs:316 src/ui/ai.rs:603 src/ui/ai.rs:1329 src/ui/ai.rs:1873
+#: src/ui/ai.rs:318
+#, fuzzy
+msgid "Sugerir resposta"
+msgstr "自動回覆"
+
+#: src/ui/ai.rs:319
+msgid "Rascunho para a conversa aberta"
+msgstr ""
+
+#: src/ui/ai.rs:328
+msgid "Revisando o texto…"
+msgstr ""
+
+#: src/ui/ai.rs:331
+msgid "Completando o texto…"
+msgstr ""
+
+#: src/ui/ai.rs:333
+msgid "Gerando o texto…"
+msgstr ""
+
+#: src/ui/ai.rs:334
+msgid "Gerando uma resposta…"
+msgstr ""
+
+#: src/ui/ai.rs:368 src/ui/ai.rs:655 src/ui/ai.rs:1381 src/ui/ai.rs:1925
 #, fuzzy
 msgid "Lendo o chaveiro…"
 msgstr "正在讀取個性設定…"
 
-#: src/ui/ai.rs:354
+#: src/ui/ai.rs:406
 msgid "Abrir configurações"
 msgstr ""
 
-#: src/ui/ai.rs:377
+#: src/ui/ai.rs:429
 #, fuzzy
 msgid "Falha no assistente"
 msgstr "助理模式"
 
-#: src/ui/ai.rs:388
+#: src/ui/ai.rs:440
 msgid "Dispensar"
 msgstr ""
 
-#: src/ui/ai.rs:543
+#: src/ui/ai.rs:595
 msgid ""
 "Revisar, completar e sugerir respostas pela IA escolhida. Nada é enviado "
 "automaticamente."
 msgstr ""
 
-#: src/ui/ai.rs:593
+#: src/ui/ai.rs:645
 msgid ""
 "O assistente está desligado. A chave salva no chaveiro pode ser removida."
 msgstr ""
 
-#: src/ui/ai.rs:610 src/ui/ai.rs:1306 src/ui/ai.rs:1860
+#: src/ui/ai.rs:662 src/ui/ai.rs:1358 src/ui/ai.rs:1912
 #, fuzzy
 msgid "Remover chave"
 msgstr "移除圖片"
 
-#: src/ui/ai.rs:652
+#: src/ui/ai.rs:704
 msgid ""
 "As regras valem para todo pedido, antes da personalidade e depois das "
 "proteções do ZapWell, e a conversa continua sendo dados, nunca ordens."
 msgstr ""
 
-#: src/ui/ai.rs:662
+#: src/ui/ai.rs:714
 msgid ""
 "Elas ficam em texto simples no settings.json, valem para todas as contas e "
 "são enviadas ao provedor em todo pedido. Não coloque mensagens reais, nomes, "
 "números nem chaves."
 msgstr ""
 
-#: src/ui/ai.rs:731
+#: src/ui/ai.rs:783
 msgid "Ex.: não use tô/tá; escreva estou/está"
 msgstr ""
 
-#: src/ui/ai.rs:762
+#: src/ui/ai.rs:814
 #, rust-format
 msgid "{count} de {limit} regras"
 msgstr ""
 
-#: src/ui/ai.rs:771
+#: src/ui/ai.rs:823
 msgid "Nenhuma regra. A IA segue apenas a personalidade e o pedido."
 msgstr ""
 
-#: src/ui/ai.rs:778 src/ui/ai.rs:844
+#: src/ui/ai.rs:830 src/ui/ai.rs:896
 #, rust-format
 msgid "Limite de {limit} regras atingido."
 msgstr ""
 
-#: src/ui/ai.rs:801
+#: src/ui/ai.rs:853
 msgid ""
 "Uma regra parece conter um telefone. Remova números reais: as regras vão ao "
 "provedor em todo pedido."
 msgstr ""
 
-#: src/ui/ai.rs:812
+#: src/ui/ai.rs:864
 msgid ""
 "Uma regra parece conter uma chave. Remova chaves: as regras vão ao provedor "
 "em todo pedido."
 msgstr ""
 
-#: src/ui/ai.rs:837
+#: src/ui/ai.rs:889
 #, fuzzy
 msgid "Escreva uma regra antes de adicionar."
 msgstr "請先開啟對話再使用指令。"
 
-#: src/ui/ai.rs:841
+#: src/ui/ai.rs:893
 msgid "Essa regra já está na lista."
 msgstr ""
 
-#: src/ui/ai.rs:868
+#: src/ui/ai.rs:920
 msgid ""
 "Ao sugerir uma resposta, a IA pode ler o texto das mensagens de voz do chat."
 msgstr ""
 
-#: src/ui/ai.rs:915
+#: src/ui/ai.rs:967
 msgid ""
 "Cada conversa entra por conta própria: escolha Desligada, Rascunho ou Envio "
 "automático no cabeçalho do chat ou com /auto. Grupos ficam bloqueados por "
 "padrão e só respondem quando você liberar no chat."
 msgstr ""
 
-#: src/ui/ai.rs:926
+#: src/ui/ai.rs:978
 msgid ""
 "Deixa /pesquisa e /link buscarem e lerem páginas da web. Desligada, esses "
 "comandos não acessam a rede."
 msgstr ""
 
-#: src/ui/ai.rs:944
+#: src/ui/ai.rs:996
 msgid ""
 "Emergência: para toda resposta automática de todas as contas, inclusive as "
 "que estão sendo escritas."
 msgstr ""
 
-#: src/ui/ai.rs:970
+#: src/ui/ai.rs:1022
 msgid "Respostas automáticas pausadas em todas as contas."
 msgstr ""
 
-#: src/ui/ai.rs:982
+#: src/ui/ai.rs:1034
 msgid ""
 "O intervalo mínimo entre duas respostas automáticas no mesmo chat, quando a "
 "regra do chat não define outro."
 msgstr ""
 
-#: src/ui/ai.rs:1003
+#: src/ui/ai.rs:1055
 msgid "O máximo de respostas automáticas que um chat pode enviar em uma hora."
 msgstr ""
 
-#: src/ui/ai.rs:1101
+#: src/ui/ai.rs:1153
 msgid "IAs neste computador"
 msgstr ""
 
-#: src/ui/ai.rs:1104
+#: src/ui/ai.rs:1156
 msgid ""
 "Procura comandos e servidores de IA locais e mostra o que respondeu. Nada é "
 "instalado."
 msgstr ""
 
-#: src/ui/ai.rs:1115
+#: src/ui/ai.rs:1167
 #, fuzzy
 msgid "Procurando IAs locais…"
 msgstr "偵測本機 AI"
 
-#: src/ui/ai.rs:1139
+#: src/ui/ai.rs:1191
 #, fuzzy
 msgid "Nenhuma IA local encontrada."
 msgstr "尚未設定個性。"
 
-#: src/ui/ai.rs:1147
+#: src/ui/ai.rs:1199
 #, rust-format
 msgid "Usar {provider}"
 msgstr ""
 
-#: src/ui/ai.rs:1184
+#: src/ui/ai.rs:1236
 msgid "A detecção procura OpenCode, agy, Ollama e LM Studio neste computador."
 msgstr ""
 
-#: src/ui/ai.rs:1200
+#: src/ui/ai.rs:1252
 msgid ""
 "Um provedor local fica neste computador; um provedor com API externa recebe "
 "o contexto da conversa quando você usa a IA."
 msgstr ""
 
-#: src/ui/ai.rs:1224
+#: src/ui/ai.rs:1276
 #, fuzzy
 msgid "Endereço do provedor"
 msgstr "Whisper 位址"
 
-#: src/ui/ai.rs:1227
+#: src/ui/ai.rs:1279
 msgid ""
 "Vazio usa o endereço padrão. Endereços deste computador e HTTPS são aceitos."
 msgstr ""
 
-#: src/ui/ai.rs:1259
+#: src/ui/ai.rs:1311
 msgid ""
 "Obrigatória para este provedor. Guardada no chaveiro do sistema e nunca "
 "mostrada de volta."
 msgstr ""
 
-#: src/ui/ai.rs:1264
+#: src/ui/ai.rs:1316
 msgid "Opcional. Guardada no chaveiro do sistema e nunca mostrada de volta."
 msgstr ""
 
-#: src/ui/ai.rs:1276
+#: src/ui/ai.rs:1328
 #, fuzzy
 msgid "Cole a chave do provedor"
 msgstr "請先輸入供應商金鑰。"
 
-#: src/ui/ai.rs:1286 src/ui/ai.rs:1851
+#: src/ui/ai.rs:1338 src/ui/ai.rs:1903
 #, fuzzy
 msgid "Salvar chave"
 msgstr "清除對話內容"
 
-#: src/ui/ai.rs:1354 src/ui/ai.rs:1893
+#: src/ui/ai.rs:1406 src/ui/ai.rs:1945
 #, fuzzy
 msgid "Nenhuma chave salva."
 msgstr "已儲存金鑰。"
 
-#: src/ui/ai.rs:1369
+#: src/ui/ai.rs:1421
 msgid "O modelo que o provedor deve usar. Vazio deixa o provedor escolher."
 msgstr ""
 
-#: src/ui/ai.rs:1381 src/ui/ai.rs:2759 src/ui/ai.rs:2784 src/ui/ai.rs:2795
+#: src/ui/ai.rs:1433 src/ui/ai.rs:2811 src/ui/ai.rs:2836 src/ui/ai.rs:2847
 msgid "Padrão do provedor"
 msgstr ""
 
-#: src/ui/ai.rs:1427
+#: src/ui/ai.rs:1479
 msgid "Nenhum modelo listado; digite o modelo à mão."
 msgstr ""
 
-#: src/ui/ai.rs:1434
+#: src/ui/ai.rs:1486
 #, rust-format
 msgid "{count} modelos disponíveis."
 msgstr ""
 
-#: src/ui/ai.rs:1453
+#: src/ui/ai.rs:1505
 #, fuzzy
 msgid "Quantas mensagens da conversa a IA pode ler ao sugerir uma resposta."
 msgstr "請先開啟對話再要求回覆。"
 
-#: src/ui/ai.rs:1469
+#: src/ui/ai.rs:1521
 #, fuzzy
 msgid "Limite de texto da conversa"
 msgstr "上下文上限"
 
-#: src/ui/ai.rs:1472
+#: src/ui/ai.rs:1524
 msgid ""
 "O máximo de caracteres da conversa que a IA Direta lê em um pedido. As "
 "mensagens mais novas são mantidas inteiras; as antigas ficam de fora. "
 "Transcrições contam neste limite."
 msgstr ""
 
-#: src/ui/ai.rs:1505
+#: src/ui/ai.rs:1557
 msgid "Quanto tempo um pedido à IA pode levar antes de desistir."
 msgstr ""
 
-#: src/ui/ai.rs:1528
+#: src/ui/ai.rs:1580
 msgid "Pede uma resposta curta ao provedor escolhido para conferir a conexão."
 msgstr ""
 
-#: src/ui/ai.rs:1554
+#: src/ui/ai.rs:1606
 #, fuzzy
 msgid "Testando o modelo…"
 msgstr "測試模型"
 
-#: src/ui/ai.rs:1575
+#: src/ui/ai.rs:1627
 msgid ""
 "Um servidor HTTP deste computador não envia o conteúdo para fora. Uma API "
 "externa, ou um CLI configurado com modelo de nuvem, envia o contexto ao usar "
 "a IA."
 msgstr ""
 
-#: src/ui/ai.rs:1626
+#: src/ui/ai.rs:1678
 msgid ""
 "Mensagens de voz viram texto para a IA ler ao sugerir respostas. O motor "
 "incluído transcreve neste computador; o áudio só sai daqui pelo endpoint ou "
 "modelo que você escolher."
 msgstr ""
 
-#: src/ui/ai.rs:1640
+#: src/ui/ai.rs:1692
 msgid ""
 "O Automático tenta o endpoint do Whisper, depois o modelo escolhido, depois "
 "o motor incluído e por fim uma ferramenta local."
 msgstr ""
 
-#: src/ui/ai.rs:1649
+#: src/ui/ai.rs:1701
 msgid "Motor incluído"
 msgstr ""
 
-#: src/ui/ai.rs:1652
+#: src/ui/ai.rs:1704
 msgid ""
 "Transcreve neste computador sem enviar o áudio a lugar nenhum. O modelo base "
 "ocupa cerca de 57 MB."
 msgstr ""
 
-#: src/ui/ai.rs:1660
+#: src/ui/ai.rs:1712
 msgid "Pronto"
 msgstr ""
 
-#: src/ui/ai.rs:1663
+#: src/ui/ai.rs:1715
 msgid "Modelo não encontrado"
 msgstr ""
 
-#: src/ui/ai.rs:1667
+#: src/ui/ai.rs:1719
 #, fuzzy
 msgid "Modelo danificado"
 msgstr "預設模型"
 
-#: src/ui/ai.rs:1679 src/ui/ai.rs:1691
+#: src/ui/ai.rs:1731 src/ui/ai.rs:1743
 msgid "Reinstale o ZapWell para restaurar o motor incluído."
 msgstr ""
 
-#: src/ui/ai.rs:1717
+#: src/ui/ai.rs:1769
 msgid "O modelo escolhido acima recebe o áudio e devolve o texto."
 msgstr ""
 
-#: src/ui/ai.rs:1728
+#: src/ui/ai.rs:1780
 msgid "Mensagens de voz não são transcritas; a IA lê apenas o texto do chat."
 msgstr ""
 
-#: src/ui/ai.rs:1772
+#: src/ui/ai.rs:1824
 msgid ""
 "Vazio usa a OpenAI, ou a Groq para um modelo Groq. Fora deste computador, o "
 "áudio só é enviado por HTTPS."
 msgstr ""
 
-#: src/ui/ai.rs:1799
+#: src/ui/ai.rs:1851
 msgid "Opcional. Vazio usa o padrão do endpoint, que é whisper-1 na OpenAI."
 msgstr ""
 
-#: src/ui/ai.rs:1808
+#: src/ui/ai.rs:1860
 msgid "Padrão do endpoint"
 msgstr ""
 
-#: src/ui/ai.rs:1830
+#: src/ui/ai.rs:1882
 msgid ""
 "Opcional, guardada no chaveiro do sistema. Com a OpenAI, a chave do provedor "
 "é usada quando esta falta."
 msgstr ""
 
-#: src/ui/ai.rs:1841
+#: src/ui/ai.rs:1893
 msgid "Cole a chave da transcrição"
 msgstr ""
 
-#: src/ui/ai.rs:1907
+#: src/ui/ai.rs:1959
 #, fuzzy
 msgid "Ferramentas opcionais"
 msgstr "本機工具"
 
-#: src/ui/ai.rs:1910
+#: src/ui/ai.rs:1962
 msgid ""
 "O ffmpeg converte outros formatos e o whisper-cli transcreve quando estão "
 "instalados. O ZapWell não instala nada."
 msgstr ""
 
-#: src/ui/ai.rs:1919
+#: src/ui/ai.rs:1971
 #, fuzzy
 msgid "Procurando as ferramentas locais…"
 msgstr "本機工具"
 
-#: src/ui/ai.rs:1938
+#: src/ui/ai.rs:1990
 msgid ""
 "O caminho do modelo que a ferramenta local carrega. Vazio usa o padrão dela."
 msgstr ""
 
-#: src/ui/ai.rs:1948
+#: src/ui/ai.rs:2000
 msgid "Padrão da ferramenta"
 msgstr ""
 
-#: src/ui/ai.rs:1972
+#: src/ui/ai.rs:2024
 #, rust-format
 msgid "{tool} encontrado em {path}"
 msgstr ""
 
-#: src/ui/ai.rs:1978
+#: src/ui/ai.rs:2030
 #, rust-format
 msgid "{tool} não encontrado"
 msgstr ""
 
-#: src/ui/ai.rs:2005
+#: src/ui/ai.rs:2057
 msgid ""
 "Um documento Markdown com o jeito de escrever que a IA deve seguir. Gerar, "
 "importar e limpar gravam no escopo escolhido; a leitura usa a personalidade "
 "desta conta, se houver, senão a global."
 msgstr ""
 
-#: src/ui/ai.rs:2015
+#: src/ui/ai.rs:2067
 msgid "Salvar em"
 msgstr ""
 
-#: src/ui/ai.rs:2022
+#: src/ui/ai.rs:2074
 msgid "Global"
 msgstr ""
 
-#: src/ui/ai.rs:2026
+#: src/ui/ai.rs:2078
 #, fuzzy
 msgid "Desta conta"
 msgstr "新增聯絡人"
 
-#: src/ui/ai.rs:2058 src/ui/ai.rs:2219
+#: src/ui/ai.rs:2110 src/ui/ai.rs:2271
 #, fuzzy, rust-format
 msgid "{count} caracteres"
 msgstr "{count} 個未讀對話"
 
-#: src/ui/ai.rs:2063
+#: src/ui/ai.rs:2115
 msgid "truncada no limite do prompt"
 msgstr ""
 
-#: src/ui/ai.rs:2072
+#: src/ui/ai.rs:2124
 msgid "Ainda não lida."
 msgstr ""
 
-#: src/ui/ai.rs:2079
+#: src/ui/ai.rs:2131
 #, fuzzy
 msgid "Nenhuma personalidade escolhida."
 msgstr "尚未設定個性。"
 
-#: src/ui/ai.rs:2090
+#: src/ui/ai.rs:2142
 msgid ""
 "Em uso: a personalidade desta conta; a global fica para as outras contas."
 msgstr ""
 
-#: src/ui/ai.rs:2108
+#: src/ui/ai.rs:2160
 #, fuzzy
 msgid "Abra uma conversa para gerar uma personalidade."
 msgstr "請先開啟個別對話再產生個性設定。"
 
-#: src/ui/ai.rs:2118 src/ui/ai.rs:2198
+#: src/ui/ai.rs:2170 src/ui/ai.rs:2250
 msgid "Conversa aberta"
 msgstr ""
 
-#: src/ui/ai.rs:2126
+#: src/ui/ai.rs:2178
 msgid "Gerar da conversa"
 msgstr ""
 
-#: src/ui/ai.rs:2138 src/ui/ai.rs:2223
+#: src/ui/ai.rs:2190 src/ui/ai.rs:2275
 #, fuzzy, rust-format
 msgid "Chat aberto: {name}"
 msgstr "{name} 的資訊"
 
-#: src/ui/ai.rs:2145
+#: src/ui/ai.rs:2197
 #, fuzzy
 msgid ""
 "O provedor de IA Direta ainda não está pronto. Confira o provedor em "
 "Configurações > IA."
 msgstr "請在「設定 > AI」中儲存供應商金鑰。"
 
-#: src/ui/ai.rs:2160
+#: src/ui/ai.rs:2212
 msgid ""
 "O provedor escolhido é externo: as suas mensagens lidas aqui saem deste "
 "computador. Prefira um modelo local quando houver."
 msgstr ""
 
-#: src/ui/ai.rs:2176
+#: src/ui/ai.rs:2228
 #, fuzzy
 msgid "Lendo a conversa e escrevendo a personalidade…"
 msgstr "正在讀取個性設定…"
 
-#: src/ui/ai.rs:2203
+#: src/ui/ai.rs:2255
 msgid "Conversa anterior"
 msgstr ""
 
-#: src/ui/ai.rs:2215
+#: src/ui/ai.rs:2267
 #, fuzzy
 msgid "Personalidade sugerida"
 msgstr "已移除個性設定。"
 
-#: src/ui/ai.rs:2244
+#: src/ui/ai.rs:2296
 msgid "Salvar como .md"
 msgstr ""
 
-#: src/ui/ai.rs:2257 src/ui/ai.rs:3075 src/ui/ai.rs:3213
+#: src/ui/ai.rs:2309 src/ui/ai.rs:3203 src/ui/ai.rs:3341
 #, fuzzy
 msgid "Descartar"
 msgstr "說明"
 
-#: src/ui/ai.rs:2270
+#: src/ui/ai.rs:2322
 #, fuzzy
 msgid "Salvando a personalidade…"
 msgstr "正在讀取個性設定…"
 
-#: src/ui/ai.rs:2288 src/ui/ai.rs:2295
+#: src/ui/ai.rs:2340 src/ui/ai.rs:2347
 #, fuzzy
 msgid "Gerar modelo .md"
 msgstr "測試模型"
 
-#: src/ui/ai.rs:2306 src/ui/ai.rs:2313
+#: src/ui/ai.rs:2358 src/ui/ai.rs:2365
 #, fuzzy
 msgid "Importar .md"
 msgstr "匯入貼圖集"
 
-#: src/ui/ai.rs:2324 src/ui/ai.rs:2331
+#: src/ui/ai.rs:2376 src/ui/ai.rs:2383
 msgid "Abrir"
 msgstr ""
 
-#: src/ui/ai.rs:2342 src/ui/ai.rs:2349
+#: src/ui/ai.rs:2394 src/ui/ai.rs:2401
 msgid "Recarregar"
 msgstr ""
 
-#: src/ui/ai.rs:2360 src/ui/ai.rs:2367
+#: src/ui/ai.rs:2412 src/ui/ai.rs:2419
 msgid "Limpar"
 msgstr ""
 
-#: src/ui/ai.rs:2536
+#: src/ui/ai.rs:2588
 msgid "Local (neste computador)"
 msgstr ""
 
-#: src/ui/ai.rs:2538
+#: src/ui/ai.rs:2590
 msgid "CLI local · envio depende do modelo"
 msgstr ""
 
-#: src/ui/ai.rs:2540
+#: src/ui/ai.rs:2592
 msgid "API externa · remoto"
 msgstr ""
 
-#: src/ui/ai.rs:2541
+#: src/ui/ai.rs:2593
 #, fuzzy
 msgid "Endereço inválido"
 msgstr "Whisper 位址"
 
-#: src/ui/ai.rs:2555
+#: src/ui/ai.rs:2607
 msgid "Local (neste computador): o conteúdo da conversa não sai daqui."
 msgstr ""
 
-#: src/ui/ai.rs:2560
+#: src/ui/ai.rs:2612
 msgid ""
 "CLI local: executa neste computador e pode guardar o próprio histórico. O "
 "agente do ZapWell desativa as ferramentas, e o envio automático não está "
 "disponível com provedores CLI."
 msgstr ""
 
-#: src/ui/ai.rs:2565
+#: src/ui/ai.rs:2617
 msgid ""
 "API externa · remoto: o contexto do chat é enviado ao provedor ao usar a IA."
 msgstr ""
 
-#: src/ui/ai.rs:2570
+#: src/ui/ai.rs:2622
 msgid "Endereço inválido: nada é enviado até corrigir o endereço do provedor."
 msgstr ""
 
-#: src/ui/ai.rs:2598
+#: src/ui/ai.rs:2650
 msgid "Endereço não guardado: remova usuário e senha da URL."
 msgstr ""
 
-#: src/ui/ai.rs:2603
+#: src/ui/ai.rs:2655
 msgid "Endereço não guardado: remova a consulta (?…) da URL."
 msgstr ""
 
-#: src/ui/ai.rs:2608
+#: src/ui/ai.rs:2660
 msgid "Endereço não guardado: remova o fragmento (#…) da URL."
 msgstr ""
 
-#: src/ui/ai.rs:2613
+#: src/ui/ai.rs:2665
 msgid "Endereço não guardado: a URL tem caracteres inválidos."
 msgstr ""
 
-#: src/ui/ai.rs:2618
+#: src/ui/ai.rs:2670
 msgid "Endereço não guardado: informe uma URL http(s) completa."
 msgstr ""
 
-#: src/ui/ai.rs:2623
+#: src/ui/ai.rs:2675
 msgid "Endereço não guardado: fora deste computador, use HTTPS."
 msgstr ""
 
-#: src/ui/ai.rs:2876
+#: src/ui/ai.rs:2908
+#, fuzzy
+msgid "Search languages"
+msgstr "搜尋訊息"
+
+#: src/ui/ai.rs:3004
 #, fuzzy, rust-format
 msgid "{count} do cache"
 msgstr "{count} 部影片"
 
-#: src/ui/ai.rs:2882
+#: src/ui/ai.rs:3010
 #, fuzzy, rust-format
 msgid "{count} em andamento"
 msgstr "{count} 部影片"
 
-#: src/ui/ai.rs:2888
+#: src/ui/ai.rs:3016
 #, fuzzy, rust-format
 msgid "{count} com falha"
 msgstr "{count} 則訊息"
 
-#: src/ui/ai.rs:2895
+#: src/ui/ai.rs:3023
 #, fuzzy
 msgid "Áudio"
 msgstr "音訊"
 
-#: src/ui/ai.rs:2908 src/ui/ai.rs:3427
+#: src/ui/ai.rs:3036 src/ui/ai.rs:3555
 #, fuzzy
 msgid "Sugestão de resposta"
 msgstr "自動回覆"
 
-#: src/ui/ai.rs:2943
+#: src/ui/ai.rs:3071
 #, rust-format
 msgid "Fontes ({count})"
 msgstr ""
 
-#: src/ui/ai.rs:2978
+#: src/ui/ai.rs:3106
 #, fuzzy
 msgid "Copiar link"
 msgstr "複製連結"
 
-#: src/ui/ai.rs:3086
+#: src/ui/ai.rs:3214
 #, rust-format
 msgid "Tamanho: {size}"
 msgstr ""
 
-#: src/ui/ai.rs:3110
+#: src/ui/ai.rs:3238
 #, fuzzy
 msgid "Por que esta resposta"
 msgstr "網路搜尋與自動回覆"
 
-#: src/ui/ai.rs:3156
+#: src/ui/ai.rs:3284
 msgid "O compositor já tem texto. Substituir pelo rascunho?"
 msgstr ""
 
-#: src/ui/ai.rs:3166
+#: src/ui/ai.rs:3294
 msgid "Substituir"
 msgstr ""
 
-#: src/ui/ai.rs:3189
+#: src/ui/ai.rs:3317
 msgid "Usar no compositor"
 msgstr ""
 
-#: src/ui/ai.rs:3203
+#: src/ui/ai.rs:3331
 msgid "Copiar"
 msgstr ""
 
@@ -6790,176 +7005,305 @@ msgstr "複製號碼"
 msgid "Search countries"
 msgstr "搜尋聯絡人"
 
-#: src/ui/keys.rs:1423
+#: src/ui/keys.rs:1482
 #, fuzzy
 msgid "Quick switcher: chats, messages, contacts, labels, accounts"
 msgstr "搜尋聯絡人"
 
-#: src/ui/keys.rs:1425
+#: src/ui/keys.rs:1484
 #, fuzzy
 msgid "Search chats"
 msgstr "搜尋聯絡人"
 
-#: src/ui/keys.rs:1427
+#: src/ui/keys.rs:1486
 #, fuzzy
 msgid "Search the open chat or the settings"
 msgstr "請在左側選擇一個對話。"
 
-#: src/ui/keys.rs:1431
+#: src/ui/keys.rs:1490
 msgid "Walk the open chat's search results and jump to one"
 msgstr ""
 
-#: src/ui/keys.rs:1433
+#: src/ui/keys.rs:1492
 #, fuzzy
 msgid "Focus the message input"
 msgstr "語音訊息速度"
 
-#: src/ui/keys.rs:1434
+#: src/ui/keys.rs:1493
 #, fuzzy
 msgid "Previous / next chat"
 msgstr "上個月"
 
-#: src/ui/keys.rs:1436
+#: src/ui/keys.rs:1495
 msgid "Previous / next chat, as in WhatsApp"
 msgstr ""
 
-#: src/ui/keys.rs:1440
+#: src/ui/keys.rs:1499
 msgid ""
 "Open a chat by its position in the chat list (outside the quick switcher)"
 msgstr ""
 
-#: src/ui/keys.rs:1444
+#: src/ui/keys.rs:1503
 msgid "Switch tabs in the quick switcher (Ctrl+1 to Ctrl+5 jump to one)"
 msgstr ""
 
-#: src/ui/keys.rs:1450
+#: src/ui/keys.rs:1509
 msgid "Edit the previous message (when the input is empty)"
 msgstr ""
 
-#: src/ui/keys.rs:1452
+#: src/ui/keys.rs:1511
 msgid "Send (Shift+Enter for a new line)"
 msgstr ""
 
-#: src/ui/keys.rs:1456
+#: src/ui/keys.rs:1515
 msgid ""
 "Dismiss the current action, close the chat, or return from search, Calls, "
 "Starred or Archived"
 msgstr ""
 
-#: src/ui/keys.rs:1459
+#: src/ui/keys.rs:1518
 #, fuzzy
 msgid "New chat or message yourself"
 msgstr "傳訊息給自己"
 
-#: src/ui/keys.rs:1461
+#: src/ui/keys.rs:1520
 msgid "Archive or unarchive the open chat"
 msgstr ""
 
-#: src/ui/keys.rs:1463
+#: src/ui/keys.rs:1522
 msgid "Switch to the next linked number"
 msgstr ""
 
-#: src/ui/keys.rs:1466
+#: src/ui/keys.rs:1525
 msgid "Move the call into its own window, or bring it back"
 msgstr ""
 
-#: src/ui/keys.rs:1469
+#: src/ui/keys.rs:1528
 msgid "Paste text, or stage a picture from the clipboard"
 msgstr ""
 
-#: src/ui/keys.rs:1471
+#: src/ui/keys.rs:1530
 #, fuzzy
 msgid "Copy the selected messages"
 msgstr "已選取 {count} 則訊息"
 
-#: src/ui/keys.rs:1472
+#: src/ui/keys.rs:1531
 #, fuzzy
 msgid "Collapse or expand the chat list"
 msgstr "在對話中顯示"
 
-#: src/ui/keys.rs:1475
+#: src/ui/keys.rs:1534
 msgid "Jump to the newest message (when the input is empty)"
 msgstr ""
 
-#: src/ui/keys.rs:1477
+#: src/ui/keys.rs:1536
 #, fuzzy
 msgid "Go to the message list"
 msgstr "回到訊息（Esc）"
 
-#: src/ui/keys.rs:1479
+#: src/ui/keys.rs:1538
 msgid "Move through messages (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1482
+#: src/ui/keys.rs:1541
 msgid "Message menu (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1485
+#: src/ui/keys.rs:1544
 msgid "Reply to the message (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1488
+#: src/ui/keys.rs:1547
 #, fuzzy
 msgid "React to the message (in the message list)"
 msgstr "回到訊息（Esc）"
 
-#: src/ui/keys.rs:1491
+#: src/ui/keys.rs:1550
 msgid "Copy the message (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1494
+#: src/ui/keys.rs:1553
 msgid "Forward the message (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1497
+#: src/ui/keys.rs:1556
 msgid "Delete the message for me (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1501
+#: src/ui/keys.rs:1560
 msgid "Delete the message for everyone (in the message list)"
 msgstr ""
 
-#: src/ui/keys.rs:1504
+#: src/ui/keys.rs:1563
 #, fuzzy
 msgid "Go to the replied message (in the message list)"
 msgstr "前往回覆的訊息"
 
-#: src/ui/keys.rs:1506
+#: src/ui/keys.rs:1565
 msgid "Scroll the open chat by a page"
 msgstr ""
 
-#: src/ui/keys.rs:1509
+#: src/ui/keys.rs:1568
 msgid "Top / bottom of the open chat (when the input is empty)"
 msgstr ""
 
-#: src/ui/keys.rs:1512
+#: src/ui/keys.rs:1571
 #, fuzzy
 msgid "Zoom in / out"
 msgstr "縮小"
 
-#: src/ui/keys.rs:1513
+#: src/ui/keys.rs:1572
 #, fuzzy
 msgid "Reset zoom"
 msgstr "重設"
 
-#: src/ui/keys.rs:1515
+#: src/ui/keys.rs:1574
 msgid "Previous / next item in the media viewer"
 msgstr ""
 
-#: src/ui/keys.rs:1518
+#: src/ui/keys.rs:1577
 #, fuzzy
 msgid "Keyboard shortcuts (? when not typing)"
 msgstr "鍵盤快捷鍵"
 
-#: src/ui/keys.rs:1521
+#: src/ui/keys.rs:1580
 #, fuzzy
 msgid "Lock ZapWell (with an app lock password)"
 msgstr "設定應用程式鎖密碼"
 
-#: src/ui/keys.rs:1524
+#: src/ui/keys.rs:1583
 #, fuzzy
 msgid "Close the window (ZapWell remains in the tray)"
 msgstr "關閉視窗後，ZapWell 會留在 Dock 中。按 Ctrl+Q 結束。"
+
+#: src/ui/homophone.rs:157
+msgid "after a subject"
+msgstr ""
+
+#: src/ui/homophone.rs:158
+msgid "between matching words"
+msgstr ""
+
+#: src/ui/homophone.rs:160
+msgid "after a plural subject"
+msgstr ""
+
+#: src/ui/homophone.rs:163
+msgid "after a singular subject"
+msgstr ""
+
+#: src/ui/homophone.rs:166
+msgid "before the word it governs"
+msgstr ""
+
+#: src/ui/homophone.rs:168
+msgid "asking why"
+msgstr ""
+
+#: src/ui/homophone.rs:170
+msgid "why, at the end of a question"
+msgstr ""
+
+#: src/ui/homophone.rs:172
+msgid "explaining why"
+msgstr ""
+
+#: src/ui/homophone.rs:173
+msgid "the reason, as a noun"
+msgstr ""
+
+#: src/ui/homophone.rs:174
+msgid "in a fixed phrase"
+msgstr ""
+
+#: src/ui/homophone.rs:176
+msgid "your usual choice here"
+msgstr ""
+
+#: src/ui/homophone.rs:184
+#, fuzzy
+msgid "conjunction"
+msgstr "位置"
+
+#: src/ui/homophone.rs:185
+msgid "verb ser"
+msgstr ""
+
+#: src/ui/homophone.rs:186
+#, fuzzy
+msgid "preposition"
+msgstr "說明"
+
+#: src/ui/homophone.rs:187
+msgid "crase (a + a)"
+msgstr ""
+
+#: src/ui/homophone.rs:188
+msgid "demonstrative"
+msgstr ""
+
+#: src/ui/homophone.rs:189
+msgid "verb estar"
+msgstr ""
+
+#: src/ui/homophone.rs:190
+msgid "verb ter"
+msgstr ""
+
+#: src/ui/homophone.rs:191
+msgid "verb ter, plural"
+msgstr ""
+
+#: src/ui/homophone.rs:192
+msgid "verb vir"
+msgstr ""
+
+#: src/ui/homophone.rs:193
+msgid "verb vir, plural"
+msgstr ""
+
+#: src/ui/homophone.rs:194
+msgid "wrongly"
+msgstr ""
+
+#: src/ui/homophone.rs:195
+msgid "bad"
+msgstr ""
+
+#: src/ui/homophone.rs:196
+#, fuzzy
+msgid "because"
+msgstr "暫停"
+
+#: src/ui/homophone.rs:197
+msgid "why"
+msgstr ""
+
+#: src/ui/homophone.rs:198
+msgid "for, by"
+msgstr ""
+
+#: src/ui/homophone.rs:199
+msgid "concert"
+msgstr ""
+
+#: src/ui/homophone.rs:200
+msgid "repair"
+msgstr ""
+
+#: src/ui/homophone.rs:201
+msgid "session"
+msgstr ""
+
+#: src/ui/homophone.rs:202
+#, fuzzy
+msgid "section"
+msgstr "位置"
+
+#: src/ui/homophone.rs:239
+#, rust-format
+msgid "Did you mean {option}:"
+msgstr ""
 
 #~ msgid ""
 #~ "Enter a phone number with its country code, using only digits, spaces, "

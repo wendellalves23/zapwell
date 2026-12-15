@@ -627,12 +627,14 @@ mod tests {
     /// The surfaces added since the last catalog regeneration are
     /// translated in both Portuguese catalogs (#21, with the phone-input
     /// and typed-number labels after `Members` added in the next catalog
-    /// delta), so none of them falls back to the English source. Brand
-    /// and proper-noun msgids (the app name, WhatsApp, provider names)
-    /// are deliberately excluded: their translation is the name itself.
+    /// delta, and the homophone balloon, message translation and status
+    /// publishing labels in the delta after that), so none of them falls
+    /// back to the English source. Brand and proper-noun msgids (the app
+    /// name, WhatsApp, provider names) are deliberately excluded: their
+    /// translation is the name itself.
     #[test]
     fn portuguese_catalogs_translate_the_new_surface_labels() {
-        const LABELS: [(&str, &str, &str); 32] = [
+        const LABELS: [(&str, &str, &str); 56] = [
             ("Note", "Nota", "Nota"),
             ("Add note", "Adicionar nota", "Adicionar nota"),
             ("Edit note", "Editar nota", "Editar nota"),
@@ -713,6 +715,58 @@ mod tests {
                 "Inclua o código do país, por exemplo +{dial}",
                 "Inclua o indicativo do país, por exemplo +{dial}",
             ),
+            ("Translate", "Traduzir", "Traduzir"),
+            ("Show original", "Mostrar original", "Mostrar original"),
+            ("Show translation", "Mostrar tradução", "Mostrar tradução"),
+            (
+                "Translation unavailable",
+                "Tradução indisponível",
+                "Tradução indisponível",
+            ),
+            ("Translating…", "Traduzindo…", "A traduzir…"),
+            ("Use translation", "Usar tradução", "Usar tradução"),
+            ("Send translation", "Enviar tradução", "Enviar tradução"),
+            ("Keep original", "Manter original", "Manter original"),
+            (
+                "Translation to {language}",
+                "Tradução para {language}",
+                "Tradução para {language}",
+            ),
+            (
+                "Translated from {language}",
+                "Traduzido de {language}",
+                "Traduzido de {language}",
+            ),
+            ("from {language}", "de {language}", "de {language}"),
+            (
+                "Did you mean {option}:",
+                "Quis dizer {option}:",
+                "Quis dizer {option}:",
+            ),
+            (
+                "after a subject",
+                "depois de um sujeito",
+                "depois de um sujeito",
+            ),
+            (
+                "your usual choice here",
+                "sua escolha habitual aqui",
+                "a sua escolha habitual aqui",
+            ),
+            ("conjunction", "conjunção", "conjunção"),
+            ("because", "porque", "porque"),
+            ("My status", "Meu status", "O meu estado"),
+            ("New status", "Novo status", "Novo estado"),
+            ("Seen by {count}", "Visto por {count}", "Visto por {count}"),
+            (
+                "No viewers yet",
+                "Nenhum visualizador ainda",
+                "Ainda nenhum visualizador",
+            ),
+            ("Status deleted", "Status apagado", "Estado eliminado"),
+            ("Post", "Publicar", "Publicar"),
+            ("Text", "Texto", "Texto"),
+            ("Search languages", "Pesquisar idiomas", "Pesquisar idiomas"),
         ];
         for (message, brazil, portugal) in LABELS {
             let translated_br = gettext(Locale::PortugueseBrazil, message);

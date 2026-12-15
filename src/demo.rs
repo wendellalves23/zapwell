@@ -12165,10 +12165,9 @@ mod tests {
 
     /// The translation pages lay out wide and narrow: the translated body
     /// and its toggle line, the outgoing preview with its three buttons,
-    /// and the locked chat's menu. The new labels are not in the
-    /// catalogs yet, so the Portuguese check stays at "does not translate"
-    /// until the maintainer regenerates them (then it strengthens by
-    /// asserting the Portuguese words, as elsewhere in this file).
+    /// and the locked chat's menu. The phase-1 labels are translated in
+    /// both Portuguese catalogs (pinned exactly in `i18n::tests` for the
+    /// short ones), so none of them falls back to English there.
     #[test]
     fn translation_pages_lay_out_wide_and_narrow() {
         for (page, expected, expected_narrow) in [
@@ -12259,10 +12258,20 @@ mod tests {
             "Search languages",
             "Too long to translate (maximum 4000 characters).",
         ] {
-            assert!(
-                !crate::i18n::Locale::PortugueseBrazil.translates(label),
-                "{label:?} is in the pt-BR catalog already; strengthen this check"
-            );
+            for locale in [
+                crate::i18n::Locale::PortugueseBrazil,
+                crate::i18n::Locale::PortuguesePortugal,
+            ] {
+                assert!(
+                    locale.translates(label),
+                    "{locale:?}: {label:?} has no Portuguese translation"
+                );
+                assert_ne!(
+                    crate::i18n::gettext(locale, label),
+                    label,
+                    "{locale:?}: {label:?} stays English"
+                );
+            }
         }
     }
 
@@ -14621,10 +14630,12 @@ mod tests {
         );
     }
 
-    /// The status surfaces' new words are not in the pt-BR catalog yet, so
-    /// they read in English there until the maintainer regenerates it.
+    /// The status surfaces' new words are translated in both Portuguese
+    /// catalogs, so none of them falls back to English there. Brazil keeps
+    /// `status` (`Meu status`, `Apagar`), Portugal uses `estado` and
+    /// `Eliminar` (pinned exactly in `i18n::tests` for the short labels).
     #[test]
-    fn new_status_words_are_not_in_the_portuguese_catalog_yet() {
+    fn new_status_words_are_translated_in_portuguese() {
         for label in [
             "New status",
             "Photo or video",
@@ -14632,7 +14643,6 @@ mod tests {
             "Only share with",
             "Who can see this status",
             "Use as my default for new statuses",
-            "{count} will see this status",
             "My status",
             "Add a status update",
             "Write a status update",
@@ -14644,17 +14654,92 @@ mod tests {
             "You have no live status updates",
             "Original status unavailable",
             "Status update",
-            "{} hour left",
-            "{} hours left",
-            "{} minute left",
-            "{} minutes left",
+            "Status deleted",
+            "Text",
+            "Post",
+            "Viewers",
+            "Choose a photo or video to post this status",
             "Choose who can see this status",
             "Seen by {count}",
             "Your phone's custom status list is not supported here. You can still choose who sees this post.",
         ] {
-            assert!(
-                !crate::i18n::Locale::PortugueseBrazil.translates(label),
-                "{label:?} is in the pt-BR catalog already; strengthen this check"
+            for locale in [
+                crate::i18n::Locale::PortugueseBrazil,
+                crate::i18n::Locale::PortuguesePortugal,
+            ] {
+                assert!(
+                    locale.translates(label),
+                    "{locale:?}: {label:?} has no Portuguese translation"
+                );
+                assert_ne!(
+                    crate::i18n::gettext(locale, label),
+                    label,
+                    "{locale:?}: {label:?} stays English"
+                );
+            }
+        }
+        // The plural forms are catalogued only under `ngettext`, which the
+        // singular `translates` lookup cannot see, so they are pinned
+        // here by their exact Portuguese forms in each locale.
+        for (locale, hour, hours, minute, minutes, will_see, will_see_many) in [
+            (
+                crate::i18n::Locale::PortugueseBrazil,
+                "{} hora restante",
+                "{} horas restantes",
+                "{} minuto restante",
+                "{} minutos restantes",
+                "{count} verá este status",
+                "{count} verão este status",
+            ),
+            (
+                crate::i18n::Locale::PortuguesePortugal,
+                "Falta {} hora",
+                "Faltam {} horas",
+                "Falta {} minuto",
+                "Faltam {} minutos",
+                "{count} verá este estado",
+                "{count} verão este estado",
+            ),
+        ] {
+            assert_eq!(
+                crate::i18n::ngettext(locale, "{} hour left", "{} hours left", 1),
+                hour,
+                "{locale:?} singular hour left"
+            );
+            assert_eq!(
+                crate::i18n::ngettext(locale, "{} hour left", "{} hours left", 2),
+                hours,
+                "{locale:?} plural hours left"
+            );
+            assert_eq!(
+                crate::i18n::ngettext(locale, "{} minute left", "{} minutes left", 1),
+                minute,
+                "{locale:?} singular minute left"
+            );
+            assert_eq!(
+                crate::i18n::ngettext(locale, "{} minute left", "{} minutes left", 2),
+                minutes,
+                "{locale:?} plural minutes left"
+            );
+            assert_eq!(
+                crate::i18n::ngettext(
+                    locale,
+                    "{count} will see this status",
+                    "{count} will see this status",
+                    1
+                ),
+                will_see,
+                "{locale:?} singular audience count"
+            );
+            assert_eq!(
+                crate::i18n::ngettext(
+                    locale,
+                    "{count} will see this status",
+                    "{count} will see this status",
+                    2
+                ),
+                will_see_many,
+                "{locale:?} plural audience count"
             );
         }
     }
@@ -20077,20 +20162,24 @@ mod tests {
         assert_eq!(target.options[0].1, "é", "é ranks first after ele");
         assert_eq!(target.reason, Some(crate::homophones::Reason::AfterSubject));
         let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        // The balloon page is Brazilian Portuguese, so the option labels
+        // and the reason read in Portuguese.
         let accented = nodes
             .iter()
-            .position(|(label, _, _)| label == "é, verb ser")
+            .position(|(label, _, _)| label == "é, verbo ser")
             .expect("the accented option is reachable");
         let conjunction = nodes
             .iter()
-            .position(|(label, _, _)| label == "e, conjunction")
+            .position(|(label, _, _)| label == "e, conjunção")
             .expect("the typed option is reachable");
         assert!(
             nodes[accented].2.y < nodes[conjunction].2.y,
             "é sits above e in the balloon"
         );
         assert!(
-            nodes.iter().any(|(label, _, _)| label == "after a subject"),
+            nodes
+                .iter()
+                .any(|(label, _, _)| label == "depois de um sujeito"),
             "the reason is in the accessibility tree"
         );
     }
@@ -20129,7 +20218,7 @@ mod tests {
         let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
         let at = nodes
             .iter()
-            .find(|(label, _, _)| label == "é, verb ser")
+            .find(|(label, _, _)| label == "é, verbo ser")
             .expect("the accented option is in the balloon")
             .2;
         frame_sized(&mut app, &ctx, 780.0, vec![egui::Event::PointerMoved(at)]);
@@ -20187,10 +20276,10 @@ mod tests {
         }
     }
 
-    /// In Portuguese the new balloon strings have no catalog entry yet, so
-    /// the English source shows and nothing panics.
+    /// In Portuguese the balloon header and reason are translated (the
+    /// fixture's `é` case ranks by `after a subject`), and nothing panics.
     #[test]
-    fn homophone_balloon_falls_back_to_english_in_portuguese() {
+    fn homophone_balloon_is_translated_in_portuguese() {
         let mut app = app();
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -20202,10 +20291,21 @@ mod tests {
         assert!(
             nodes
                 .iter()
-                .any(|(label, _, _)| label.contains("Did you mean")),
-            "the header is the English source until catalogs regenerate"
+                .any(|(label, _, _)| label.contains("Quis dizer")),
+            "the header is the Portuguese translation: {nodes:?}"
         );
-        assert!(nodes.iter().any(|(label, _, _)| label == "after a subject"));
+        assert!(
+            nodes
+                .iter()
+                .any(|(label, _, _)| label == "depois de um sujeito"),
+            "the reason is the Portuguese translation: {nodes:?}"
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|(label, _, _)| label.contains("Did you mean") || label == "after a subject"),
+            "no English balloon wording remains: {nodes:?}"
+        );
     }
 
     /// The GIF tab is the only caller of its animation cache, so closing the
