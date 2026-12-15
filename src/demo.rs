@@ -28704,6 +28704,13 @@ mod tests {
                 "{size:?}: {dialog:?}"
             );
         }
+        // In Brazilian Portuguese the descriptions come from the catalog.
+        app.locale = crate::i18n::Locale::PortugueseBrazil;
+        let texts = texts_at_size(&mut app, &ctx, egui::vec2(1180.0, 780.0));
+        assert!(
+            texts.iter().any(|text| text == "Buscar conversas"),
+            "no Portuguese shortcut description drawn: {texts:?}"
+        );
     }
 
     /// The profile picture in the chat-list header is the first control Tab

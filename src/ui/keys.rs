@@ -1408,6 +1408,126 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Q", "Quit"),
 ];
 
+/// A shortcut's description in `locale`. Literal calls, so xgettext extracts
+/// each. A row added to `SHORTCUTS` without an arm here falls back to its
+/// English source; the Portuguese coverage test that lands with the
+/// regenerated catalogs guards that every row has an arm and a translation.
+pub(crate) fn shortcut_description(
+    locale: crate::i18n::Locale,
+    what: &'static str,
+) -> std::borrow::Cow<'static, str> {
+    use crate::i18n::gettext;
+    match what {
+        "Quick switcher: chats, messages, contacts, labels, accounts" => gettext(
+            locale,
+            "Quick switcher: chats, messages, contacts, labels, accounts",
+        ),
+        "Search chats" => gettext(locale, "Search chats"),
+        "Search the open chat or the settings" => {
+            gettext(locale, "Search the open chat or the settings")
+        }
+        "Walk the open chat's search results and jump to one" => gettext(
+            locale,
+            "Walk the open chat's search results and jump to one",
+        ),
+        "Focus the message input" => gettext(locale, "Focus the message input"),
+        "Previous / next chat" => gettext(locale, "Previous / next chat"),
+        "Previous / next chat, as in WhatsApp" => {
+            gettext(locale, "Previous / next chat, as in WhatsApp")
+        }
+        "Open a chat by its position in the chat list (outside the quick switcher)" => gettext(
+            locale,
+            "Open a chat by its position in the chat list (outside the quick switcher)",
+        ),
+        "Switch tabs in the quick switcher (Ctrl+1 to Ctrl+5 jump to one)" => gettext(
+            locale,
+            "Switch tabs in the quick switcher (Ctrl+1 to Ctrl+5 jump to one)",
+        ),
+        "Chats" => gettext(locale, "Chats"),
+        "Calls" => gettext(locale, "Calls"),
+        "Edit the previous message (when the input is empty)" => gettext(
+            locale,
+            "Edit the previous message (when the input is empty)",
+        ),
+        "Send (Shift+Enter for a new line)" => gettext(locale, "Send (Shift+Enter for a new line)"),
+        "Dismiss the current action, close the chat, or return from search, Calls, Starred or Archived" => {
+            gettext(
+                locale,
+                "Dismiss the current action, close the chat, or return from search, Calls, Starred or Archived",
+            )
+        }
+        "New chat or message yourself" => gettext(locale, "New chat or message yourself"),
+        "Archive or unarchive the open chat" => {
+            gettext(locale, "Archive or unarchive the open chat")
+        }
+        "Switch to the next linked number" => gettext(locale, "Switch to the next linked number"),
+        "Move the call into its own window, or bring it back" => gettext(
+            locale,
+            "Move the call into its own window, or bring it back",
+        ),
+        "Paste text, or stage a picture from the clipboard" => {
+            gettext(locale, "Paste text, or stage a picture from the clipboard")
+        }
+        "Copy the selected messages" => gettext(locale, "Copy the selected messages"),
+        "Collapse or expand the chat list" => gettext(locale, "Collapse or expand the chat list"),
+        "Jump to the newest message (when the input is empty)" => gettext(
+            locale,
+            "Jump to the newest message (when the input is empty)",
+        ),
+        "Go to the message list" => gettext(locale, "Go to the message list"),
+        "Move through messages (in the message list)" => {
+            gettext(locale, "Move through messages (in the message list)")
+        }
+        "Message menu (in the message list)" => {
+            gettext(locale, "Message menu (in the message list)")
+        }
+        "Reply to the message (in the message list)" => {
+            gettext(locale, "Reply to the message (in the message list)")
+        }
+        "React to the message (in the message list)" => {
+            gettext(locale, "React to the message (in the message list)")
+        }
+        "Copy the message (in the message list)" => {
+            gettext(locale, "Copy the message (in the message list)")
+        }
+        "Forward the message (in the message list)" => {
+            gettext(locale, "Forward the message (in the message list)")
+        }
+        "Delete the message for me (in the message list)" => {
+            gettext(locale, "Delete the message for me (in the message list)")
+        }
+        "Delete the message for everyone (in the message list)" => gettext(
+            locale,
+            "Delete the message for everyone (in the message list)",
+        ),
+        "Go to the replied message (in the message list)" => {
+            gettext(locale, "Go to the replied message (in the message list)")
+        }
+        "Scroll the open chat by a page" => gettext(locale, "Scroll the open chat by a page"),
+        "Top / bottom of the open chat (when the input is empty)" => gettext(
+            locale,
+            "Top / bottom of the open chat (when the input is empty)",
+        ),
+        "Settings" => gettext(locale, "Settings"),
+        "Zoom in / out" => gettext(locale, "Zoom in / out"),
+        "Reset zoom" => gettext(locale, "Reset zoom"),
+        "Previous / next item in the media viewer" => {
+            gettext(locale, "Previous / next item in the media viewer")
+        }
+        "Keyboard shortcuts (? when not typing)" => {
+            gettext(locale, "Keyboard shortcuts (? when not typing)")
+        }
+        "Lock ZapWell (with an app lock password)" => {
+            gettext(locale, "Lock ZapWell (with an app lock password)")
+        }
+        "Close the window (ZapWell remains in the tray)" => {
+            gettext(locale, "Close the window (ZapWell remains in the tray)")
+        }
+        "Quit" => gettext(locale, "Quit"),
+        other => std::borrow::Cow::Borrowed(other),
+    }
+}
+
 /// Uses Command and Option labels on macOS.
 pub fn label(keys: &str) -> String {
     if cfg!(target_os = "macos") {
@@ -3592,5 +3712,44 @@ mod tests {
         );
         output.textures_delta.clear();
         assert!(!typed, "no text reaches anything behind the viewer");
+    }
+
+    /// Every shortcut description reads as itself in English, so the
+    /// dialog keeps its wording until the catalogs carry translations.
+    #[test]
+    fn every_shortcut_description_is_itself_in_english() {
+        for (_, what) in SHORTCUTS {
+            assert_eq!(
+                shortcut_description(crate::i18n::Locale::English, what),
+                std::borrow::Cow::Borrowed(*what),
+                "{what:?}"
+            );
+        }
+    }
+
+    /// Every shortcut description is translated in both Portuguese
+    /// catalogs, so a row added to `SHORTCUTS` without an arm in
+    /// `shortcut_description` or without a translation fails here
+    /// instead of silently staying English. No row is exempt: even
+    /// the bare page names (`Chats`, `Calls`, `Settings`, `Quit`)
+    /// have Portuguese wording of their own.
+    #[test]
+    fn every_shortcut_description_is_translated_in_portuguese() {
+        for locale in [
+            crate::i18n::Locale::PortugueseBrazil,
+            crate::i18n::Locale::PortuguesePortugal,
+        ] {
+            for (_, what) in SHORTCUTS {
+                assert!(
+                    locale.translates(what),
+                    "{locale:?}: {what:?} has no Portuguese translation"
+                );
+                assert_ne!(
+                    shortcut_description(locale, what).as_ref(),
+                    *what,
+                    "{locale:?}: {what:?} stays English"
+                );
+            }
+        }
     }
 }

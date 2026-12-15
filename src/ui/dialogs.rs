@@ -1217,9 +1217,10 @@ fn shortcuts_width(window: f32) -> f32 {
 fn shortcut_row(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
+    locale: crate::i18n::Locale,
     keys_width: f32,
     keys: &str,
-    what: &str,
+    what: &'static str,
 ) {
     ui.horizontal_top(|ui| {
         let rest = (ui.available_width() - keys_width - ui.spacing().item_spacing.x).max(60.0);
@@ -1234,6 +1235,7 @@ fn shortcut_row(
         });
         ui.allocate_ui_with_layout(vec2(rest, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(rest);
+            let what = super::keys::shortcut_description(locale, what);
             theme::paragraph(ui, what, theme::regular(13.0), palette.secondary);
         });
     });
@@ -1241,6 +1243,7 @@ fn shortcut_row(
 
 fn shortcuts(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let locale = app.locale;
     title(
         ui,
         app,
@@ -1283,7 +1286,7 @@ fn shortcuts(app: &mut App, ui: &mut egui::Ui) {
                             ui.set_width(column);
                             ui.spacing_mut().item_spacing = vec2(18.0, 8.0);
                             for (keys, what) in rows {
-                                shortcut_row(ui, &palette, keys_width, keys, what);
+                                shortcut_row(ui, &palette, locale, keys_width, keys, what);
                             }
                         },
                     );

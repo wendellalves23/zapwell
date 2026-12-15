@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: ZapWell\n"
 "Report-Msgid-Bugs-To: https://github.com/wendellalves23/zapwell/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-15 00:38-0300\n"
+"POT-Creation-Date: 2026-12-15 01:13-0300\n"
 "PO-Revision-Date: 2026-09-25 23:00-0300\n"
 "Last-Translator: ZapWell contributors\n"
 "Language-Team: Chinese (Simplified)\n"
@@ -141,7 +141,7 @@ msgstr "文档"
 msgid "Sticker"
 msgstr "贴纸"
 
-#: src/model.rs:2393 src/ui/dialogs.rs:1559 src/a11y.rs:234
+#: src/model.rs:2393 src/ui/dialogs.rs:1562 src/a11y.rs:234
 msgid "Sticker pack"
 msgstr "贴图包"
 
@@ -679,6 +679,7 @@ msgstr "换个词试试，或选择其他日期。"
 
 #: src/ui/chats.rs:1461 src/ui/settings.rs:521 src/ui/rail.rs:412
 #: src/ui/backup.rs:598 src/ui/switcher.rs:233 src/ui/switcher.rs:675
+#: src/ui/keys.rs:1446
 msgid "Chats"
 msgstr "聊天"
 
@@ -728,7 +729,7 @@ msgid "Remove from favorites"
 msgstr "取消收藏"
 
 #: src/ui/chats.rs:2111 src/ui/chats.rs:2523 src/ui/conversation.rs:8608
-#: src/ui/conversation.rs:9201 src/ui/dialogs.rs:1733 src/ui/picker.rs:1724
+#: src/ui/conversation.rs:9201 src/ui/dialogs.rs:1736 src/ui/picker.rs:1724
 msgid "Add to favorites"
 msgstr "添加到收藏"
 
@@ -769,12 +770,12 @@ msgid "Unsnooze"
 msgstr ""
 
 #: src/ui/chats.rs:2125 src/ui/chats.rs:2565 src/ui/conversation.rs:810
-#: src/ui/dialogs.rs:2150 src/ui/info.rs:847
+#: src/ui/dialogs.rs:2153 src/ui/info.rs:847
 msgid "Leave group"
 msgstr "退出群组"
 
 #: src/ui/chats.rs:2126 src/ui/chats.rs:2563 src/ui/conversation.rs:808
-#: src/ui/dialogs.rs:2148 src/ui/info.rs:845
+#: src/ui/dialogs.rs:2151 src/ui/info.rs:845
 msgid "Leave channel"
 msgstr "退出频道"
 
@@ -801,7 +802,7 @@ msgid "Info"
 msgstr "信息"
 
 #: src/ui/chats.rs:2132 src/ui/chats.rs:2640 src/ui/chats.rs:2939
-#: src/ui/conversation.rs:890 src/ui/dialogs.rs:1418
+#: src/ui/conversation.rs:890 src/ui/dialogs.rs:1421
 msgid "Clear chat"
 msgstr "清空聊天"
 
@@ -1037,7 +1038,7 @@ msgid "Add a caption"
 msgstr "添加说明文字"
 
 #: src/ui/conversation.rs:2760 src/ui/conversation.rs:11494
-#: src/ui/dialogs.rs:2450 src/ui/info.rs:872
+#: src/ui/dialogs.rs:2453 src/ui/info.rs:872
 msgid "Message"
 msgstr "发送消息"
 
@@ -1517,8 +1518,8 @@ msgstr "删除…"
 msgid "Choose an option"
 msgstr "选择一个选项"
 
-#: src/ui/dialogs.rs:332 src/ui/dialogs.rs:1182 src/ui/dialogs.rs:1543
-#: src/ui/dialogs.rs:1595 src/ui/locations.rs:27 src/ui/message_info.rs:28
+#: src/ui/dialogs.rs:332 src/ui/dialogs.rs:1182 src/ui/dialogs.rs:1546
+#: src/ui/dialogs.rs:1598 src/ui/locations.rs:27 src/ui/message_info.rs:28
 #: src/ui/labels.rs:361 src/ui/info.rs:362 src/ui/mod.rs:1060
 #: src/ui/new_group.rs:74 src/ui/polls.rs:27 src/ui/polls.rs:506
 #: src/ui/schedule.rs:39 src/ui/schedule.rs:726 src/ui/schedule.rs:838
@@ -1573,10 +1574,10 @@ msgstr "设置密码并打开"
 msgid "Open locked chats"
 msgstr "打开已锁定聊天"
 
-#: src/ui/dialogs.rs:554 src/ui/dialogs.rs:606 src/ui/dialogs.rs:1524
-#: src/ui/dialogs.rs:1740 src/ui/dialogs.rs:1951 src/ui/dialogs.rs:2022
-#: src/ui/dialogs.rs:2112 src/ui/dialogs.rs:2178 src/ui/dialogs.rs:2269
-#: src/ui/dialogs.rs:2461 src/ui/locations.rs:82 src/ui/settings.rs:1282
+#: src/ui/dialogs.rs:554 src/ui/dialogs.rs:606 src/ui/dialogs.rs:1527
+#: src/ui/dialogs.rs:1743 src/ui/dialogs.rs:1954 src/ui/dialogs.rs:2025
+#: src/ui/dialogs.rs:2115 src/ui/dialogs.rs:2181 src/ui/dialogs.rs:2272
+#: src/ui/dialogs.rs:2464 src/ui/locations.rs:82 src/ui/settings.rs:1282
 #: src/ui/settings.rs:1998 src/ui/lock.rs:142 src/ui/accounts.rs:380
 #: src/ui/info.rs:2632 src/ui/info.rs:2708 src/ui/polls.rs:153
 #: src/ui/schedule.rs:479 src/ui/schedule.rs:673 src/ui/schedule.rs:812
@@ -1664,25 +1665,25 @@ msgid "You can forward to up to {count} chat"
 msgid_plural "You can forward to up to {count} chats"
 msgstr[0] "最多可转发到 {count} 个聊天"
 
-#: src/ui/dialogs.rs:1247 src/ui/settings.rs:1103 src/ui/settings.rs:2076
+#: src/ui/dialogs.rs:1250 src/ui/settings.rs:1103 src/ui/settings.rs:2076
 #: src/ui/switcher.rs:708
 msgid "Keyboard shortcuts"
 msgstr "键盘快捷键"
 
-#: src/ui/dialogs.rs:1299
+#: src/ui/dialogs.rs:1302
 msgid "Show shortcut hints under the message box"
 msgstr "在消息输入框下显示快捷键提示"
 
-#: src/ui/dialogs.rs:1309 src/ui/settings.rs:1099 src/ui/settings.rs:2087
+#: src/ui/dialogs.rs:1312 src/ui/settings.rs:1099 src/ui/settings.rs:2087
 msgid "About"
 msgstr "关于"
 
-#: src/ui/dialogs.rs:1315
+#: src/ui/dialogs.rs:1318
 #, rust-format
 msgid "Version {version}"
 msgstr "版本 {version}"
 
-#: src/ui/dialogs.rs:1325
+#: src/ui/dialogs.rs:1328
 msgid ""
 "A native WhatsApp client written in Rust with egui. It connects through "
 "whatsapp-rust. Messages are end-to-end encrypted on this device."
@@ -1690,28 +1691,28 @@ msgstr ""
 "使用 Rust 和 egui 编写的原生 WhatsApp 客户端，通过 whatsapp-rust 连接。消息在"
 "此设备上端到端加密。"
 
-#: src/ui/dialogs.rs:1334
+#: src/ui/dialogs.rs:1337
 msgid ""
 "This is an unofficial client. Using it may be against WhatsApp's terms of "
 "service and could get an account suspended."
 msgstr ""
 "这是非官方客户端。使用它可能违反 WhatsApp 的服务条款，并可能导致账号被封禁。"
 
-#: src/ui/dialogs.rs:1343 src/ui/settings.rs:1104 src/ui/settings.rs:2098
+#: src/ui/dialogs.rs:1346 src/ui/settings.rs:1104 src/ui/settings.rs:2098
 msgid "Source code"
 msgstr "源代码"
 
-#: src/ui/dialogs.rs:1364
+#: src/ui/dialogs.rs:1367
 #, rust-format
 msgid "{count} selected message"
 msgid_plural "{count} selected messages"
 msgstr[0] "{count} 条消息已选择"
 
-#: src/ui/dialogs.rs:1374 src/ui/dialogs.rs:1400
+#: src/ui/dialogs.rs:1377 src/ui/dialogs.rs:1403
 msgid "this chat"
 msgstr "对方"
 
-#: src/ui/dialogs.rs:1379
+#: src/ui/dialogs.rs:1382
 #, rust-format
 msgid ""
 "This deletes your chat with {name}, including all messages, on this computer "
@@ -1719,16 +1720,16 @@ msgid ""
 msgstr ""
 "这会在此电脑和你的手机上删除你与 {name} 的聊天及其所有消息。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1390
+#: src/ui/dialogs.rs:1393
 msgid "Delete chat?"
 msgstr "要删除聊天吗？"
 
-#: src/ui/dialogs.rs:1392 src/ui/dialogs.rs:1834 src/ui/schedule.rs:810
+#: src/ui/dialogs.rs:1395 src/ui/dialogs.rs:1837 src/ui/schedule.rs:810
 #: src/ui/schedule.rs:1045
 msgid "Delete"
 msgstr "删除"
 
-#: src/ui/dialogs.rs:1405
+#: src/ui/dialogs.rs:1408
 #, rust-format
 msgid ""
 "This clears every message in your chat with {name}, including downloaded "
@@ -1738,83 +1739,83 @@ msgstr ""
 "这会在此电脑和你的手机上清空你与 {name} 的聊天中的所有消息，包括已下载的媒"
 "体。聊天本身会保留。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1416
+#: src/ui/dialogs.rs:1419
 msgid "Clear chat?"
 msgstr "要清空聊天吗？"
 
-#: src/ui/dialogs.rs:1440
+#: src/ui/dialogs.rs:1443
 #, rust-format
 msgid "This also cancels {count} scheduled message."
 msgid_plural "This also cancels {count} scheduled messages."
 msgstr[0] "这也会取消 {count} 条定时消息。"
 
-#: src/ui/dialogs.rs:1457 src/ui/dialogs.rs:1469
+#: src/ui/dialogs.rs:1460 src/ui/dialogs.rs:1472
 msgid "Group invite"
 msgstr "群组邀请"
 
-#: src/ui/dialogs.rs:1461
+#: src/ui/dialogs.rs:1464
 msgid "Looking up the group…"
 msgstr "正在查找群组…"
 
-#: src/ui/dialogs.rs:1478 src/ui/info.rs:582
+#: src/ui/dialogs.rs:1481 src/ui/info.rs:582
 #, rust-format
 msgid "{} member"
 msgid_plural "{} members"
 msgstr[0] "{} 位成员"
 
-#: src/ui/dialogs.rs:1496
+#: src/ui/dialogs.rs:1499
 msgid "An admin must approve your request before you join."
 msgstr "管理员批准你的请求后你才能加入。"
 
-#: src/ui/dialogs.rs:1506
+#: src/ui/dialogs.rs:1509
 msgid "Open chat"
 msgstr "打开聊天"
 
-#: src/ui/dialogs.rs:1507
+#: src/ui/dialogs.rs:1510
 msgid "Request to join"
 msgstr "申请加入"
 
-#: src/ui/dialogs.rs:1508
+#: src/ui/dialogs.rs:1511
 msgid "Join group"
 msgstr "加入群组"
 
-#: src/ui/dialogs.rs:1511
+#: src/ui/dialogs.rs:1514
 msgid "Joining…"
 msgstr "正在加入…"
 
-#: src/ui/dialogs.rs:1564
+#: src/ui/dialogs.rs:1567
 msgid "Downloading the pack…"
 msgstr "正在下载贴图包…"
 
-#: src/ui/dialogs.rs:1588
+#: src/ui/dialogs.rs:1591
 msgid "Add to my stickers"
 msgstr "添加到我的贴图"
 
-#: src/ui/dialogs.rs:1612
+#: src/ui/dialogs.rs:1615
 msgid "Make a sticker"
 msgstr "制作贴图"
 
-#: src/ui/dialogs.rs:1676
+#: src/ui/dialogs.rs:1679
 msgid "Size"
 msgstr "大小"
 
-#: src/ui/dialogs.rs:1691
+#: src/ui/dialogs.rs:1694
 msgid "Keep the transparent background"
 msgstr "保留透明背景"
 
-#: src/ui/dialogs.rs:1708
+#: src/ui/dialogs.rs:1711
 msgid "Emojis that describe it, like 😂 or ❤️"
 msgstr "描述它的表情，例如 😂 或 ❤️"
 
-#: src/ui/dialogs.rs:1725 src/ui/locations.rs:87
+#: src/ui/dialogs.rs:1728 src/ui/locations.rs:87
 msgid "Send"
 msgstr "发送"
 
-#: src/ui/dialogs.rs:1754
+#: src/ui/dialogs.rs:1757
 msgid "Start over?"
 msgstr "要重新开始吗？"
 
-#: src/ui/dialogs.rs:1758
+#: src/ui/dialogs.rs:1761
 msgid ""
 "ZapWell keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
@@ -1825,7 +1826,7 @@ msgstr ""
 "新关联后，最近的历史记录会从手机恢复。之后，请在手机的“已关联的设备”中移除旧"
 "的 ZapWell 条目。"
 
-#: src/ui/dialogs.rs:1762
+#: src/ui/dialogs.rs:1765
 msgid ""
 "If you can restore the original keyring instead, choose Cancel and Try "
 "again: nothing is lost that way."
@@ -1833,11 +1834,11 @@ msgstr ""
 "如果你能恢复原来的密钥环，请选择“取消”，然后选择“Try again”：这样不会丢失任何"
 "内容。"
 
-#: src/ui/dialogs.rs:1765
+#: src/ui/dialogs.rs:1768
 msgid "Start over"
 msgstr "重新开始"
 
-#: src/ui/dialogs.rs:1773
+#: src/ui/dialogs.rs:1776
 msgid ""
 "This removes the message from your phone and linked devices. Other people "
 "keep their copy. Connect to WhatsApp to delete it. This cannot be undone."
@@ -1845,13 +1846,13 @@ msgstr ""
 "这会从你的手机和关联设备中删除此消息。其他人仍保留自己的副本。连接 WhatsApp "
 "后才能删除。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1774
+#: src/ui/dialogs.rs:1777
 msgid ""
 "Everyone in this chat will see \"This message was deleted\" instead. It "
 "cannot be undone."
 msgstr "此聊天中的所有人将看到\"此消息已删除\"。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1775
+#: src/ui/dialogs.rs:1778
 msgid ""
 "This removes these messages from your phone and linked devices. Other people "
 "keep their copy. Connect to WhatsApp to delete them. This cannot be undone."
@@ -1859,7 +1860,7 @@ msgstr ""
 "这会从你的手机和关联设备中删除所选消息。其他人仍保留自己的副本。连接 "
 "WhatsApp 后才能删除。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1776
+#: src/ui/dialogs.rs:1779
 #, rust-format
 msgid ""
 "Everyone in this chat will see \"This message was deleted\" in place of the "
@@ -1870,34 +1871,34 @@ msgid_plural ""
 msgstr[0] ""
 "此聊天中的所有人将看到“此消息已删除”，替代所选消息。此操作无法撤销。"
 
-#: src/ui/dialogs.rs:1804
+#: src/ui/dialogs.rs:1807
 msgid "Delete for everyone?"
 msgstr "为所有人删除？"
 
-#: src/ui/dialogs.rs:1806
+#: src/ui/dialogs.rs:1809
 msgid "Delete for me?"
 msgstr "为我删除？"
 
-#: src/ui/dialogs.rs:1848
+#: src/ui/dialogs.rs:1851
 #, rust-format
 msgid ""
 "This deletes \"{name}\" and its stickers from this computer. To use it "
 "again, import it again."
 msgstr "这会从此电脑删除“{name}”及其贴图。如需再次使用，请重新导入。"
 
-#: src/ui/dialogs.rs:1854
+#: src/ui/dialogs.rs:1857
 msgid "Remove sticker pack?"
 msgstr "要移除贴图包吗？"
 
-#: src/ui/dialogs.rs:1856 src/ui/dialogs.rs:1922 src/ui/dialogs.rs:2100
+#: src/ui/dialogs.rs:1859 src/ui/dialogs.rs:1925 src/ui/dialogs.rs:2103
 msgid "Remove"
 msgstr "移除"
 
-#: src/ui/dialogs.rs:1866 src/ui/lock.rs:123
+#: src/ui/dialogs.rs:1869 src/ui/lock.rs:123
 msgid "Unlink this computer?"
 msgstr "要取消关联此电脑吗？"
 
-#: src/ui/dialogs.rs:1869 src/ui/dialogs.rs:1909
+#: src/ui/dialogs.rs:1872 src/ui/dialogs.rs:1912
 msgid ""
 "This removes the device from WhatsApp and deletes the chats stored here. You "
 "can link again with a new code."
@@ -1905,15 +1906,15 @@ msgstr ""
 "这会从 WhatsApp 移除此设备，并删除保存在这里的聊天。你可以用新的代码重新关"
 "联。"
 
-#: src/ui/dialogs.rs:1871 src/ui/lock.rs:139
+#: src/ui/dialogs.rs:1874 src/ui/lock.rs:139
 msgid "Unlink"
 msgstr "取消关联"
 
-#: src/ui/dialogs.rs:1887
+#: src/ui/dialogs.rs:1890
 msgid "Clear the media cache?"
 msgstr "清除媒体缓存？"
 
-#: src/ui/dialogs.rs:1891
+#: src/ui/dialogs.rs:1894
 #, rust-format
 msgid ""
 "This deletes the photos, videos, stickers and files {account} downloaded to "
@@ -1923,43 +1924,43 @@ msgstr ""
 "这将删除 {account} 下载到这台电脑上的照片、视频、贴纸和文件。消息会保留；只"
 "要 WhatsApp 仍保存着附件，打开时会重新下载。"
 
-#: src/ui/dialogs.rs:1896
+#: src/ui/dialogs.rs:1899
 msgid "Files in a download folder you chose are kept."
 msgstr "你选择的下载文件夹中的文件会保留。"
 
-#: src/ui/dialogs.rs:1899 src/ui/settings.rs:608
+#: src/ui/dialogs.rs:1902 src/ui/settings.rs:608
 msgid "Clear"
 msgstr "清除"
 
-#: src/ui/dialogs.rs:1914
+#: src/ui/dialogs.rs:1917
 msgid ""
 "This unlinks the number on this computer and deletes its local chats. Other "
 "accounts stay."
 msgstr "这会解除此电脑上的号码关联并删除本地聊天。其他账号不受影响。"
 
-#: src/ui/dialogs.rs:1920
+#: src/ui/dialogs.rs:1923
 msgid "Remove this account?"
 msgstr "移除此账号？"
 
-#: src/ui/dialogs.rs:1979
+#: src/ui/dialogs.rs:1982
 msgid "Reset the invite link?"
 msgstr "重置邀请链接？"
 
-#: src/ui/dialogs.rs:1985
+#: src/ui/dialogs.rs:1988
 msgid ""
 "The current link will stop working, and nobody can join with it any more. A "
 "new link replaces it."
 msgstr "当前链接将失效，任何人都无法再用它加入。新链接会取而代之。"
 
-#: src/ui/dialogs.rs:1994 src/ui/info.rs:2124
+#: src/ui/dialogs.rs:1997 src/ui/info.rs:2124
 msgid "Reset link"
 msgstr "重置链接"
 
-#: src/ui/dialogs.rs:2008
+#: src/ui/dialogs.rs:2011
 msgid "Share your screen?"
 msgstr "分享你的屏幕？"
 
-#: src/ui/dialogs.rs:2014
+#: src/ui/dialogs.rs:2017
 msgid ""
 "Everyone in the call will see this computer's screen. On Linux the system's "
 "screen picker asks what to share; on Windows and macOS the main display is "
@@ -1968,64 +1969,64 @@ msgstr ""
 "通话中的所有人都会看到这台电脑的屏幕。在 Linux 上，系统屏幕选择器会询问要分享"
 "什么；在 Windows 和 macOS 上，将分享主显示屏。分享屏幕时，你的摄像头会停止。"
 
-#: src/ui/dialogs.rs:2028
+#: src/ui/dialogs.rs:2031
 msgid "Share"
 msgstr "分享"
 
-#: src/ui/dialogs.rs:2048
+#: src/ui/dialogs.rs:2051
 msgid "Join the call?"
 msgstr "加入通话？"
 
-#: src/ui/dialogs.rs:2053
+#: src/ui/dialogs.rs:2056
 msgid ""
 "This link joins a video call. Your microphone and camera turn on as you join."
 msgstr "此链接用于加入视频通话。加入时麦克风和摄像头会开启。"
 
-#: src/ui/dialogs.rs:2058
+#: src/ui/dialogs.rs:2061
 msgid "This link joins a voice call. Your microphone turns on as you join."
 msgstr "此链接用于加入语音通话。加入时麦克风会开启。"
 
-#: src/ui/dialogs.rs:2066
+#: src/ui/dialogs.rs:2069
 msgid "Join"
 msgstr "加入"
 
-#: src/ui/dialogs.rs:2083
+#: src/ui/dialogs.rs:2086
 msgid "Remove from the group?"
 msgstr "移出群组？"
 
-#: src/ui/dialogs.rs:2089
+#: src/ui/dialogs.rs:2092
 #, rust-format
 msgid ""
 "{name} will no longer receive messages from {group}. You can add them again "
 "later."
 msgstr "{name} 将不再收到 {group} 的消息。你稍后可以重新添加对方。"
 
-#: src/ui/dialogs.rs:2132
+#: src/ui/dialogs.rs:2135
 msgid "Leave this channel?"
 msgstr "退出此频道？"
 
-#: src/ui/dialogs.rs:2134
+#: src/ui/dialogs.rs:2137
 msgid "Leave this group?"
 msgstr "退出此群组？"
 
-#: src/ui/dialogs.rs:2141
+#: src/ui/dialogs.rs:2144
 msgid ""
 "You will not receive new messages. The local history stays on this computer."
 msgstr "你将不再收到新消息。本机上的历史记录会保留。"
 
-#: src/ui/dialogs.rs:2161
+#: src/ui/dialogs.rs:2164
 msgid "Leave channel and archive"
 msgstr "退出频道并归档"
 
-#: src/ui/dialogs.rs:2163
+#: src/ui/dialogs.rs:2166
 msgid "Leave group and archive"
 msgstr "退出群组并归档"
 
-#: src/ui/dialogs.rs:2194
+#: src/ui/dialogs.rs:2197
 msgid "Link with a phone number"
 msgstr "使用手机号码关联"
 
-#: src/ui/dialogs.rs:2200
+#: src/ui/dialogs.rs:2203
 msgid ""
 "Enter the WhatsApp phone number with its country code. Do not include a plus "
 "sign or leading zero. You will get a code to enter on the phone."
@@ -2033,19 +2034,19 @@ msgstr ""
 "输入带国家代码的 WhatsApp 手机号码。不要包含加号或开头的零。你将收到一个验证"
 "码，在手机上输入。"
 
-#: src/ui/dialogs.rs:2249
+#: src/ui/dialogs.rs:2252
 msgid "Enter the whole number, starting with the country code"
 msgstr "输入完整号码，以国家代码开头"
 
-#: src/ui/dialogs.rs:2256
+#: src/ui/dialogs.rs:2259
 msgid "Get a code"
 msgstr "获取验证码"
 
-#: src/ui/dialogs.rs:2282
+#: src/ui/dialogs.rs:2285
 msgid "New contact"
 msgstr "新建联系人"
 
-#: src/ui/dialogs.rs:2287
+#: src/ui/dialogs.rs:2290
 #, fuzzy
 msgid ""
 "Choose the country, then enter the phone number. Add a name to save the "
@@ -2055,23 +2056,23 @@ msgstr ""
 "输入带国家代码的手机号码。填写姓名可保存联系人，留空则仅向该号码发消息而不保"
 "存。WhatsApp 会将名字用作显示名称。"
 
-#: src/ui/dialogs.rs:2351 src/ui/info.rs:534
+#: src/ui/dialogs.rs:2354 src/ui/info.rs:534
 msgid "First name"
 msgstr "名字"
 
-#: src/ui/dialogs.rs:2352 src/ui/info.rs:535
+#: src/ui/dialogs.rs:2355 src/ui/info.rs:535
 msgid "Surname"
 msgstr "姓氏"
 
-#: src/ui/dialogs.rs:2412
+#: src/ui/dialogs.rs:2415
 msgid "Also save to your phone's contacts"
 msgstr "同时保存到手机联系人"
 
-#: src/ui/dialogs.rs:2422 src/ui/dialogs.rs:2431
+#: src/ui/dialogs.rs:2425 src/ui/dialogs.rs:2434
 msgid "Checking the number…"
 msgstr "正在检查号码…"
 
-#: src/ui/dialogs.rs:2442
+#: src/ui/dialogs.rs:2445
 msgid "Save contact"
 msgstr "保存联系人"
 
@@ -2088,7 +2089,7 @@ msgstr "短链接只能在线打开。请粘贴完整的地图链接或坐标。
 msgid "That is not a location."
 msgstr "这不是位置。"
 
-#: src/ui/settings.rs:347 src/ui/switcher.rs:684
+#: src/ui/settings.rs:347 src/ui/switcher.rs:684 src/ui/keys.rs:1511
 msgid "Settings"
 msgstr "设置"
 
@@ -3251,7 +3252,7 @@ msgstr "显示或隐藏 ZapWell"
 msgid "Lock ZapWell"
 msgstr "锁定 ZapWell"
 
-#: src/app.rs:2007
+#: src/app.rs:2007 src/ui/keys.rs:1526
 msgid "Quit"
 msgstr "退出"
 
@@ -4727,7 +4728,7 @@ msgstr "用于 +{phone}"
 msgid "Tap Link a device, then Link with phone number instead"
 msgstr "点击“关联设备”，然后选择“改用手机号码关联”"
 
-#: src/ui/rail.rs:420 src/ui/switcher.rs:676
+#: src/ui/rail.rs:420 src/ui/switcher.rs:676 src/ui/keys.rs:1447
 msgid "Calls"
 msgstr "通话"
 
@@ -6780,6 +6781,177 @@ msgstr "复制号码"
 #, fuzzy
 msgid "Search countries"
 msgstr "搜索联系人"
+
+#: src/ui/keys.rs:1423
+#, fuzzy
+msgid "Quick switcher: chats, messages, contacts, labels, accounts"
+msgstr "搜索联系人"
+
+#: src/ui/keys.rs:1425
+#, fuzzy
+msgid "Search chats"
+msgstr "搜索联系人"
+
+#: src/ui/keys.rs:1427
+#, fuzzy
+msgid "Search the open chat or the settings"
+msgstr "请在左侧选择一个聊天。"
+
+#: src/ui/keys.rs:1431
+msgid "Walk the open chat's search results and jump to one"
+msgstr ""
+
+#: src/ui/keys.rs:1433
+#, fuzzy
+msgid "Focus the message input"
+msgstr "语音消息速度"
+
+#: src/ui/keys.rs:1434
+#, fuzzy
+msgid "Previous / next chat"
+msgstr "上个月"
+
+#: src/ui/keys.rs:1436
+msgid "Previous / next chat, as in WhatsApp"
+msgstr ""
+
+#: src/ui/keys.rs:1440
+msgid ""
+"Open a chat by its position in the chat list (outside the quick switcher)"
+msgstr ""
+
+#: src/ui/keys.rs:1444
+msgid "Switch tabs in the quick switcher (Ctrl+1 to Ctrl+5 jump to one)"
+msgstr ""
+
+#: src/ui/keys.rs:1450
+msgid "Edit the previous message (when the input is empty)"
+msgstr ""
+
+#: src/ui/keys.rs:1452
+msgid "Send (Shift+Enter for a new line)"
+msgstr ""
+
+#: src/ui/keys.rs:1456
+msgid ""
+"Dismiss the current action, close the chat, or return from search, Calls, "
+"Starred or Archived"
+msgstr ""
+
+#: src/ui/keys.rs:1459
+#, fuzzy
+msgid "New chat or message yourself"
+msgstr "给自己发消息"
+
+#: src/ui/keys.rs:1461
+msgid "Archive or unarchive the open chat"
+msgstr ""
+
+#: src/ui/keys.rs:1463
+msgid "Switch to the next linked number"
+msgstr ""
+
+#: src/ui/keys.rs:1466
+msgid "Move the call into its own window, or bring it back"
+msgstr ""
+
+#: src/ui/keys.rs:1469
+msgid "Paste text, or stage a picture from the clipboard"
+msgstr ""
+
+#: src/ui/keys.rs:1471
+#, fuzzy
+msgid "Copy the selected messages"
+msgstr "{count} 条消息已选择"
+
+#: src/ui/keys.rs:1472
+#, fuzzy
+msgid "Collapse or expand the chat list"
+msgstr "在聊天中显示"
+
+#: src/ui/keys.rs:1475
+msgid "Jump to the newest message (when the input is empty)"
+msgstr ""
+
+#: src/ui/keys.rs:1477
+#, fuzzy
+msgid "Go to the message list"
+msgstr "返回消息 (Esc)"
+
+#: src/ui/keys.rs:1479
+msgid "Move through messages (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1482
+msgid "Message menu (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1485
+msgid "Reply to the message (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1488
+#, fuzzy
+msgid "React to the message (in the message list)"
+msgstr "返回消息 (Esc)"
+
+#: src/ui/keys.rs:1491
+msgid "Copy the message (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1494
+msgid "Forward the message (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1497
+msgid "Delete the message for me (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1501
+msgid "Delete the message for everyone (in the message list)"
+msgstr ""
+
+#: src/ui/keys.rs:1504
+#, fuzzy
+msgid "Go to the replied message (in the message list)"
+msgstr "转到被回复的消息"
+
+#: src/ui/keys.rs:1506
+msgid "Scroll the open chat by a page"
+msgstr ""
+
+#: src/ui/keys.rs:1509
+msgid "Top / bottom of the open chat (when the input is empty)"
+msgstr ""
+
+#: src/ui/keys.rs:1512
+#, fuzzy
+msgid "Zoom in / out"
+msgstr "缩小"
+
+#: src/ui/keys.rs:1513
+#, fuzzy
+msgid "Reset zoom"
+msgstr "重置"
+
+#: src/ui/keys.rs:1515
+msgid "Previous / next item in the media viewer"
+msgstr ""
+
+#: src/ui/keys.rs:1518
+#, fuzzy
+msgid "Keyboard shortcuts (? when not typing)"
+msgstr "键盘快捷键"
+
+#: src/ui/keys.rs:1521
+#, fuzzy
+msgid "Lock ZapWell (with an app lock password)"
+msgstr "设置应用锁密码"
+
+#: src/ui/keys.rs:1524
+#, fuzzy
+msgid "Close the window (ZapWell remains in the tray)"
+msgstr "关闭窗口后 ZapWell 仍会保留在程序坞。按 Ctrl+Q 退出。"
 
 #~ msgid ""
 #~ "Enter a phone number with its country code, using only digits, spaces, "
