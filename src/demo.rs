@@ -4497,7 +4497,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // A formatted number with no name: the dialog offers Message.
             "new-contact-number" => {
                 app.dialog = Some(Dialog::NewContact);
-                app.new_contact_phone = "+1 (555) 010-4477".to_owned();
+                app.new_contact_phone.replace_display("+1 (555) 010-4477");
+            }
+            // The country picker open over a partly typed Brazilian
+            // number: the field shows it formatted, the list its rows.
+            "new-contact-country" => {
+                app.dialog = Some(Dialog::NewContact);
+                app.new_contact_phone.reset(
+                    crate::phone_input::country_by_id(phonenumber::country::Id::BR)
+                        .expect("Brazil is listed"),
+                );
+                app.new_contact_phone.replace_display("119");
+                app.new_contact_phone.picker_open = true;
             }
             // The switcher under our avatar open with the one account.
             "account-menu" => app.account_menu = true,
@@ -11260,6 +11271,7 @@ mod tests {
             "new-group-name",
             "new-group-creating",
             "new-contact-number",
+            "new-contact-country",
             "carousel-viewer",
             "media-album",
             "media-album-before",
@@ -16768,7 +16780,7 @@ mod tests {
         render(&mut app, &ctx);
         app.backend.take_demo_commands();
         let submit = |app: &mut App, phone: &str| {
-            app.new_contact_phone = phone.into();
+            app.new_contact_phone.replace_display(phone);
             ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-contact-phone")));
             render(app, &ctx);
             frame_with(
@@ -16794,6 +16806,169 @@ mod tests {
                 if phone == "15551234567" && full_name.is_none() && first_name.is_none()))
         );
         assert!(app.new_contact_pending);
+    }
+
+    /// The country picker open over a partly typed number fits a wide
+    /// window and a narrow one: its rows draw inside the window and the
+    /// phone field stays on screen.
+    #[test]
+    fn new_contact_country_picker_lays_out_wide_and_narrow() {
+        fn texts_with_positions(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+                egui::Shape::Vec(shapes) => shapes
+                    .iter()
+                    .for_each(|shape| texts_with_positions(shape, out)),
+                _ => {}
+            }
+        }
+        for size in [egui::vec2(1180.0, 780.0), egui::vec2(480.0, 720.0)] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some("new-contact-country"));
+            render_sized(&mut app, &ctx, size);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let mut drawn = Vec::new();
+            for clipped in &output.shapes {
+                texts_with_positions(&clipped.shape, &mut drawn);
+            }
+            let joined: Vec<&str> = drawn.iter().map(|(text, _)| text.as_str()).collect();
+            assert!(
+                joined.iter().any(|text| text.contains("Brazil")),
+                "{size:?} draws the picked country: {joined:?}"
+            );
+            assert!(
+                joined.iter().any(|text| text.contains("+55")),
+                "{size:?} draws its dial code: {joined:?}"
+            );
+            assert!(
+                joined
+                    .iter()
+                    .any(|text| text.contains("(11) 9") && text.contains("55")),
+                "{size:?} draws the formatted partial number: {joined:?}"
+            );
+            // Only the dialog's own texts must stay inside: the window
+            // legitimately draws clipped shapes far off screen elsewhere.
+            let countries: Vec<&str> = crate::phone_input::countries()
+                .iter()
+                .map(|country| country.name)
+                .collect();
+            for (text, pos) in &drawn {
+                // A popup row cut at narrow width keeps a prefix of its
+                // country name plus the ellipsis: match by prefix too.
+                let shown = text.trim_end_matches('…');
+                let relevant = text == "New contact"
+                    || text.contains("Search countries")
+                    || text.contains('+')
+                    || (shown.len() >= 3 && countries.iter().any(|name| name.starts_with(shown)));
+                if !relevant {
+                    continue;
+                }
+                assert!(
+                    screen.min.x - 1.0 <= pos.x
+                        && screen.min.y - 1.0 <= pos.y
+                        && pos.x < screen.max.x
+                        && pos.y < screen.max.y,
+                    "{size:?}: {text:?} at {pos:?} escapes the window"
+                );
+            }
+        }
+    }
+
+    /// The labels this dialog gained fall back to English in pt-BR until
+    /// the maintainer regenerates the catalogs, where the older wording
+    /// already translates: these assertions strengthen to full
+    /// translation the moment the catalogs are rebuilt.
+    #[test]
+    fn new_contact_country_labels_fall_back_until_the_catalogs_regen() {
+        let pt = crate::i18n::Locale::PortugueseBrazil;
+        assert!(
+            pt.translates("Enter a phone number with its country code. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name."),
+            "the previous wording is in the pt-BR catalog"
+        );
+        for msgid in [
+            "Choose the country, then enter the phone number. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name.",
+            "Search countries",
+            "Incomplete number",
+            "This number does not look valid for {country}",
+        ] {
+            assert!(!pt.translates(msgid), "{msgid:?} still falls back");
+        }
+    }
+
+    /// Real key events drive the field: typed digits reformat as they
+    /// land, and the picker's arrow keys with Enter choose a country.
+    #[test]
+    fn typing_into_the_new_contact_field_reformats_and_the_picker_picks() {
+        let mut app = app();
+        apply_flags(&mut app, Some("new-contact"));
+        app.new_contact_phone.reset(
+            crate::phone_input::country_by_id(phonenumber::country::Id::BR)
+                .expect("Brazil is listed"),
+        );
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-contact-phone")));
+        render(&mut app, &ctx);
+        for digit in ["1", "1", "9", "8", "7", "6"] {
+            frame_with(&mut app, &ctx, vec![egui::Event::Text(digit.to_owned())]);
+        }
+        render(&mut app, &ctx);
+        assert_eq!(app.new_contact_phone.national(), "119876");
+        assert_eq!(app.new_contact_phone.text(), "+55 (11) 9876");
+
+        // The picker opens on the current country in the full list; one
+        // step down and Enter chooses the next country by name.
+        let before = app.new_contact_phone.country().id;
+        app.new_contact_phone.picker_open = true;
+        render(&mut app, &ctx);
+        render(&mut app, &ctx);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+        );
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert_ne!(app.new_contact_phone.country().id, before);
+        assert_eq!(app.new_contact_phone.national(), "119876");
+        assert!(app.last_phone_country == Some(app.new_contact_phone.country().id));
+
+        // Escape closes only the popup behind it: the dialog stays.
+        app.new_contact_phone.picker_open = true;
+        render(&mut app, &ctx);
+        render(&mut app, &ctx);
+        let popup_id = crate::phone_input::current_popup_id(&ctx).expect("the popup was drawn");
+        assert!(egui::Popup::is_id_open(&ctx, popup_id), "the popup is open");
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert!(
+            !egui::Popup::is_id_open(&ctx, popup_id),
+            "Escape closed the country popup"
+        );
+        assert_eq!(app.dialog, Some(Dialog::NewContact));
     }
 
     /// Checks that navigation to an individual album member scrolls its grouped row into view.
@@ -24955,7 +25130,7 @@ mod tests {
         assert!(button_disabled(&mut app, &ctx, "Message"));
         assert!(button_disabled(&mut app, &ctx, "Save contact"));
         assert!(!button_disabled(&mut app, &ctx, "Cancel"));
-        app.new_contact_phone = "15551234567".into();
+        app.new_contact_phone.replace_display("15551234567");
         render(&mut app, &ctx);
         assert!(!button_disabled(&mut app, &ctx, "Message"));
         assert!(!button_disabled(&mut app, &ctx, "Save contact"));

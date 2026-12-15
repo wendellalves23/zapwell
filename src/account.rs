@@ -130,7 +130,10 @@ pub struct Account {
     pub contact_notes: HashMap<String, String>,
     /// The contact whose note is being edited, and the editor's text.
     pub contact_note_edit: Option<(String, String)>,
-    pub new_contact_phone: String,
+    pub new_contact_phone: crate::phone_input::PhoneInput,
+    /// The country last picked in a phone field this session, so the
+    /// next one starts there. Session state only, never persisted.
+    pub last_phone_country: Option<phonenumber::country::Id>,
     pub new_contact_name: String,
     pub new_contact_last: String,
     pub new_contact_pending: bool,
@@ -298,7 +301,11 @@ impl Account {
             contact_edit: None,
             contact_notes: HashMap::new(),
             contact_note_edit: None,
-            new_contact_phone: String::new(),
+            new_contact_phone: crate::phone_input::PhoneInput::new(
+                crate::phone_input::country_by_id(phonenumber::country::Id::US)
+                    .expect("the US is listed"),
+            ),
+            last_phone_country: None,
             new_contact_name: String::new(),
             new_contact_last: String::new(),
             new_contact_pending: false,

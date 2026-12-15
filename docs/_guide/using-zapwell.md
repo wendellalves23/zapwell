@@ -998,11 +998,13 @@ the notice appears below the list header. Retry and update actions stay
 available in the notice.
 
 To message someone without saving their number, open **New chat**, choose
-**Add contact**, enter the number with its country code, leave the name blank,
-and choose **Message**. A leading `+`, spaces, hyphens and brackets are fine;
-anything else, such as an extension, is refused rather than dropped. ZapWell
-asks WhatsApp whether the number is registered before it opens the chat, and
-a failed check can be retried. Add a name instead to save the contact.
+**Add contact**, pick the country (it starts on your account's country), and
+enter the national number: ZapWell formats it as you type, and pasting a full
+international number switches the country for you. Leave the name blank and
+choose **Message**. Anything that would change the number, such as an
+extension, is refused rather than dropped. ZapWell asks WhatsApp whether the
+number is registered before it opens the chat, and a failed check can be
+retried. Add a name instead to save the contact.
 
 To make a group, open **New chat** and choose **New group**. Each contact gets a
 check box: search for a name, check the person, and search for the next; the

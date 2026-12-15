@@ -11592,7 +11592,13 @@ impl App {
                 }
                 if dialog == Dialog::NewContact {
                     self.new_contact_to_phone = self.account().settings.save_contacts_to_phone;
-                    self.new_contact_phone.clear();
+                    let country = crate::phone_input::default_country_cached(
+                        ctx,
+                        self.account().last_phone_country,
+                        self.account().me.as_deref(),
+                        self.locale,
+                    );
+                    self.new_contact_phone.reset(country);
                     self.new_contact_name.clear();
                     self.new_contact_last.clear();
                     self.new_contact_pending = false;

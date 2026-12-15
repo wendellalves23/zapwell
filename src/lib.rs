@@ -49,6 +49,7 @@ pub mod new_group;
 pub mod notify;
 pub mod opener;
 pub mod paths;
+pub mod phone_input;
 pub mod pip;
 pub mod privacy;
 pub mod proxy;

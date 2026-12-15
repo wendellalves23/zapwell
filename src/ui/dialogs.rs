@@ -2181,7 +2181,7 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
         ui,
         crate::i18n::gettext(
             app.locale,
-            "Enter a phone number with its country code. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name.",
+            "Choose the country, then enter the phone number. Add a name to save the contact, or leave it blank to message the number without saving it. WhatsApp uses the first name as the display name.",
         ),
         theme::regular(13.0),
         palette.secondary,
@@ -2226,19 +2226,24 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
                 .desired_width($width)
         };
     }
-    let phone_empty = app.new_contact_phone.is_empty();
+    let locale = app.locale;
     let phone_field = boxed(ui, &mut |ui| {
-        let response = ui.add(edit!(
+        crate::phone_input::show(
+            ui,
+            &palette,
+            locale,
             &mut app.new_contact_phone,
             "new-contact-phone",
-            "+1 555 123 4567",
-            f32::INFINITY
-        ));
-        if !response.has_focus() && phone_empty {
-            response.request_focus();
-        }
-        response
+        )
     });
+    if app.new_contact_phone.take_country_pick() {
+        app.last_phone_country = Some(app.new_contact_phone.country().id);
+    }
+    let feedback = app.new_contact_phone.feedback(locale);
+    if let Some(feedback) = &feedback {
+        ui.add_space(2.0);
+        theme::text(ui, feedback, theme::regular(12.5), palette.secondary);
+    }
     ui.add_space(4.0);
     let first_name_hint = crate::i18n::gettext(app.locale, "First name");
     let surname_hint = crate::i18n::gettext(app.locale, "Surname");
@@ -2286,10 +2291,11 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
             (first, last)
         })
         .inner;
-    // A leading plus, spaces, hyphens and brackets are formatting; anything
-    // else (an extension, a letter) would change the number, so it is refused.
-    let digits = crate::util::international_phone(&app.new_contact_phone).unwrap_or_default();
-    let ready = !digits.is_empty() && !app.new_contact_pending;
+    // The shared phone field refuses anything (an extension, a letter)
+    // that would change the number, and formats what it accepts; whether
+    // it may be submitted is still the old international_phone gate.
+    let digits = app.new_contact_phone.e164().unwrap_or_default();
+    let ready = app.new_contact_phone.digits_ready() && !app.new_contact_pending;
     let named = !app.new_contact_name.trim().is_empty() || !app.new_contact_last.trim().is_empty();
     let submitted =
         (phone_field.lost_focus() || first_field.lost_focus() || last_field.lost_focus())
@@ -2318,13 +2324,14 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (save, message) = ui
                 .add_enabled_ui(ready, |ui| {
-                    let hint = if app.new_contact_pending {
+                    let hint: std::borrow::Cow<'static, str> = if app.new_contact_pending {
                         crate::i18n::gettext(app.locale, "Checking the number…")
+                    } else if let Some(feedback) = &feedback {
+                        std::borrow::Cow::Owned(feedback.clone())
                     } else {
-                        crate::i18n::gettext(
-                            app.locale,
-                            "Enter a phone number with its country code, using only digits, spaces, hyphens and brackets",
-                        )
+                        // No feedback to repeat: the country's own
+                        // example number says what shape is wanted.
+                        std::borrow::Cow::Owned(app.new_contact_phone.hint())
                     };
                     let save = theme::pill_button(
                         ui,
