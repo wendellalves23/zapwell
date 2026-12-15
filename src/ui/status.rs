@@ -240,8 +240,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             );
             let (_, backdrop) = ui.allocate_exact_size(window.size(), Sense::CLICK);
             let width = (screen.width() - 80.0).clamp(300.0, 460.0);
-            let height = (screen.height() - 80.0).clamp(360.0, 700.0);
-            let card = Rect::from_center_size(screen.center(), vec2(width, height));
+            // The card fits the window: at the minimum height its 360-point
+            // floor would centre it past the top and bottom edges, and where
+            // ZapWell draws caption buttons its header would sit under them.
+            // Keep the card below their row there, shrunk to the room below.
+            let caption = if theme::drawn_titlebar(ctx) && !theme::macos_chrome(ctx) {
+                theme::caption_bottom(ctx)
+            } else {
+                0.0
+            };
+            let desired = (screen.height() - 80.0).clamp(360.0, 700.0);
+            let top = (screen.center().y - desired / 2.0)
+                .max(screen.top() + 6.0)
+                .max(screen.top() + caption + 6.0);
+            let height = desired.min((screen.bottom() - 6.0 - top).max(160.0));
+            let card = Rect::from_min_size(
+                pos2(screen.center().x - width / 2.0, top),
+                vec2(width, height),
+            );
             ui.painter()
                 .rect_filled(card, CornerRadius::same(14), palette.panel);
             let inner = card.shrink(16.0);

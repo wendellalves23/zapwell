@@ -1026,7 +1026,9 @@ pub(crate) fn caption_anchor_offset(ctx: &egui::Context) -> f32 {
         return 0.0;
     }
     let window_h = ctx.content_rect().height();
-    let caption = theme::caption_footprint(ctx).height;
+    // The buttons' true foot (42 down on Linux, not the footprint's 41),
+    // as every other header measures it.
+    let caption = theme::caption_bottom(ctx);
     let dialog_h = results_height(window_h) + RESULTS_ROOM;
     if (window_h - dialog_h) / 2.0 >= caption {
         0.0

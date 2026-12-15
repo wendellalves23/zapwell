@@ -865,7 +865,8 @@ fn titlebar_strip(app: &App, ui: &mut egui::Ui) {
     let inset = if theme::macos_chrome(ui.ctx()) {
         theme::titlebar_inset(ui.ctx())
     } else {
-        theme::caption_footprint(ui.ctx()).height
+        // The buttons' true foot, so the strip covers their whole row.
+        theme::caption_bottom(ui.ctx())
     };
     if inset == 0.0 {
         return;
@@ -1001,9 +1002,12 @@ pub(crate) struct CaptionRoom {
 /// bar.
 pub(crate) fn caption_room(ctx: &egui::Context, rect: egui::Rect, min_content: f32) -> CaptionRoom {
     let footprint = theme::caption_footprint(ctx);
+    // The buttons' true foot (see `caption_bottom`), not the footprint's
+    // reported height, which a pushed-down header must clear in full.
+    let bottom = theme::caption_bottom(ctx);
     let window = ctx.content_rect();
     let below = rect.top() - window.top();
-    if footprint.height <= below {
+    if bottom <= below {
         return CaptionRoom::default();
     }
     let left = (footprint.left - (rect.left() - window.left())).max(0.0);
@@ -1013,7 +1017,7 @@ pub(crate) fn caption_room(ctx: &egui::Context, rect: egui::Rect, min_content: f
     let reserve = fastframe_titlebar::Footprint {
         left: 0.0,
         right: left + right,
-        height: footprint.height - below,
+        height: bottom - below,
     }
     .reserve(rect.width(), min_content);
     if reserve.push_down > 0.0 {

@@ -33,6 +33,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         egui::LayerId::new(egui::Order::Foreground, modal_id()),
         palette.shadow,
     );
+    // How far down the drawn caption buttons reach, and whether this
+    // window is short enough that a centred dialog's top-right corner
+    // would sit under them. Below that height every dialog anchors under
+    // their row instead (see the body below).
+    let caption_top = if theme::drawn_titlebar(ctx) && !theme::macos_chrome(ctx) {
+        theme::caption_bottom(ctx)
+    } else {
+        0.0
+    };
+    let short_below_captions = caption_top > 0.0
+        && ctx.content_rect().height() < 520.0
+        && !matches!(dialog, Dialog::Switcher);
     let mut modal = egui::Modal::new(modal_id())
         .frame(frame)
         .backdrop_color(egui::Color32::TRANSPARENT);
@@ -48,6 +60,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, offset)),
             );
         }
+    } else if short_below_captions {
+        modal = modal.area(
+            egui::Modal::default_area(modal_id())
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, caption_top + 6.0)),
+        );
     }
     let response = modal.show(ctx, |ui| {
         ui.set_width(match dialog {
@@ -100,81 +117,34 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             | Dialog::ConfirmScreenShare { .. } => 380.0,
         });
         ui.spacing_mut().item_spacing.y = 8.0;
-        match dialog {
-            Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
-            Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
-            Dialog::ScheduleMessage(chat) => super::schedule::compose(app, ui, &chat),
-            Dialog::SnoozeChat(chat) => super::schedule::snooze(app, ui, &chat),
-            Dialog::ScheduledQueue(chat) => super::schedule::queue(app, ui, &chat),
-            Dialog::PollResults { chat, message } => {
-                super::polls::results(app, ui, &chat, &message)
-            }
-            Dialog::InteractiveList {
-                chat,
-                message,
-                button,
-            } => interactive_list(app, ui, &chat, &message, button),
-            Dialog::Labels => super::labels::manager(app, ui, &palette),
-            Dialog::Switcher => super::switcher::show(app, ui),
-            Dialog::Shortcuts => shortcuts(app, ui),
-            Dialog::About => about(app, ui),
-            Dialog::ConfirmUnlink => confirm_unlink(app, ui),
-            Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
-            Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
-            Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
-            Dialog::PairWithPhone => pair_with_phone(app, ui),
-            Dialog::NewContact => new_contact(app, ui),
-            Dialog::NewChat => new_chat(app, ui),
-            Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
-            Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
-            Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
-            Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
-            Dialog::ExportChat {
-                chat,
-                include_media,
-            } => super::chat_export::show(app, ui, &chat, include_media),
-            Dialog::BlockedContacts => super::blocking::list(app, ui),
-            Dialog::ConfirmBlock { chat, blocked, .. } => {
-                super::blocking::confirmation(app, ui, &chat, blocked)
-            }
-            Dialog::ConfirmDeleteMessage {
-                chat,
-                message,
-                for_everyone,
-            } => confirm_delete_message(app, ui, &chat, &message, for_everyone),
-            Dialog::ConfirmRemoveStickerPack { name, dir } => {
-                confirm_remove_sticker_pack(app, ui, &name, dir)
-            }
-            Dialog::ConfirmDeleteSelection {
-                chat,
-                messages,
-                for_everyone,
-            } => {
-                confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
-            }
-            Dialog::Forward { messages, .. } => forward(app, ui, &messages),
-            Dialog::JoinGroup => join_group(app, ui),
-            Dialog::ConfirmStartOver => confirm_start_over(app, ui),
-            Dialog::StickerPack => sticker_pack(app, ui),
-            Dialog::StickerMaker => sticker_maker(app, ui),
-            Dialog::MessageInfo { chat, message } => {
-                super::message_info::show(app, ui, &chat, &message)
-            }
-            Dialog::AddGroupMembers(_) => {
-                if app.new_group.is_some() {
-                    super::new_group::show(app, ui);
-                } else {
-                    app.actions.push(Action::CloseDialog);
-                }
-            }
-            Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, &chat),
-            Dialog::ConfirmRemoveMember { chat, member } => {
-                confirm_remove_member(app, ui, &chat, &member)
-            }
-            Dialog::ConfirmJoinCallLink { token, video } => {
-                confirm_join_call_link(app, ui, token, video)
-            }
-            Dialog::ConfirmScreenShare { generation } => confirm_screen_share(app, ui, generation),
+        // In a short window with drawn caption buttons, a centred dialog's
+        // top-right corner (its close button) would sit under the caption
+        // buttons: anchor it below their row, as the switcher is anchored,
+        // and let its contents scroll between the anchor and the window's
+        // foot instead of spilling past both. Tall windows keep the
+        // centred layout they always had.
+        if short_below_captions {
+            let frame_margin = if matches!(dialog, Dialog::Forward { .. }) {
+                12.0
+            } else {
+                22.0
+            };
+            let room = (ui.ctx().content_rect().height() - caption_top - 12.0 - 2.0 * frame_margin)
+                .max(80.0);
+            egui::ScrollArea::vertical()
+                // Salted per dialog, as the dialogs' own scroll areas are:
+                // unsalted, this area would key on the modal's stable scope
+                // id shared by every dialog, and the next dialog would open
+                // already scrolled to wherever the last one was left.
+                .id_salt(("dialog-short-window", dialog_salt(&dialog)))
+                .max_height(room)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    dialog_body(app, ui, &dialog, &palette);
+                });
+        } else {
+            dialog_body(app, ui, &dialog, &palette);
         }
     });
     #[cfg(any(test, feature = "demo"))]
@@ -197,6 +167,129 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     if response.should_close() {
         app.actions.push(Action::CloseDialog);
+    }
+}
+
+/// A stable name for one dialog variant, salting the short-window scroll
+/// area above: every variant has its own scroll state, kept across
+/// openings as the dialogs' own scroll areas keep theirs.
+fn dialog_salt(dialog: &Dialog) -> &'static str {
+    match dialog {
+        Dialog::Switcher => "switcher",
+        Dialog::Shortcuts => "shortcuts",
+        Dialog::About => "about",
+        Dialog::ConfirmUnlink => "confirm-unlink",
+        Dialog::ConfirmRemoveAccount(_) => "confirm-remove-account",
+        Dialog::ConfirmClearMediaCache(_) => "confirm-clear-media-cache",
+        Dialog::PairWithPhone => "pair-with-phone",
+        Dialog::NewChat => "new-chat",
+        Dialog::NewContact => "new-contact",
+        Dialog::UnlockLockedChats => "unlock-locked-chats",
+        Dialog::ConfirmLockChat(_) => "confirm-lock-chat",
+        Dialog::BlockedContacts => "blocked-contacts",
+        Dialog::ConfirmBlock { .. } => "confirm-block",
+        Dialog::Labels => "labels",
+        Dialog::ConfirmDeleteChat(_) => "confirm-delete-chat",
+        Dialog::ConfirmClearChat(_) => "confirm-clear-chat",
+        Dialog::ExportChat { .. } => "export-chat",
+        Dialog::ConfirmLeaveGroup(_) => "confirm-leave-group",
+        Dialog::ConfirmDeleteMessage { .. } => "confirm-delete-message",
+        Dialog::ConfirmRemoveStickerPack { .. } => "confirm-remove-sticker-pack",
+        Dialog::ConfirmDeleteSelection { .. } => "confirm-delete-selection",
+        Dialog::Forward { .. } => "forward",
+        Dialog::CreatePoll(_) => "create-poll",
+        Dialog::SendLocation(_) => "send-location",
+        Dialog::ScheduleMessage(_) => "schedule-message",
+        Dialog::SnoozeChat(_) => "snooze-chat",
+        Dialog::ScheduledQueue(_) => "scheduled-queue",
+        Dialog::PollResults { .. } => "poll-results",
+        Dialog::InteractiveList { .. } => "interactive-list",
+        Dialog::JoinGroup => "join-group",
+        Dialog::ConfirmStartOver => "confirm-start-over",
+        Dialog::StickerPack => "sticker-pack",
+        Dialog::StickerMaker => "sticker-maker",
+        Dialog::MessageInfo { .. } => "message-info",
+        Dialog::AddGroupMembers(_) => "add-group-members",
+        Dialog::ConfirmResetInviteLink(_) => "confirm-reset-invite-link",
+        Dialog::ConfirmRemoveMember { .. } => "confirm-remove-member",
+        Dialog::ConfirmJoinCallLink { .. } => "confirm-join-call-link",
+        Dialog::ConfirmScreenShare { .. } => "confirm-screen-share",
+    }
+}
+
+/// The dialog's own contents, in the modal the caller lays out.
+fn dialog_body(app: &mut App, ui: &mut egui::Ui, dialog: &Dialog, palette: &crate::theme::Palette) {
+    match dialog {
+        Dialog::CreatePoll(chat) => super::polls::create(app, ui, chat),
+        Dialog::SendLocation(chat) => super::locations::send(app, ui, chat),
+        Dialog::ScheduleMessage(chat) => super::schedule::compose(app, ui, chat),
+        Dialog::SnoozeChat(chat) => super::schedule::snooze(app, ui, chat),
+        Dialog::ScheduledQueue(chat) => super::schedule::queue(app, ui, chat),
+        Dialog::PollResults { chat, message } => super::polls::results(app, ui, chat, message),
+        Dialog::InteractiveList {
+            chat,
+            message,
+            button,
+        } => interactive_list(app, ui, chat, message, *button),
+        Dialog::Labels => super::labels::manager(app, ui, palette),
+        Dialog::Switcher => super::switcher::show(app, ui),
+        Dialog::Shortcuts => shortcuts(app, ui),
+        Dialog::About => about(app, ui),
+        Dialog::ConfirmUnlink => confirm_unlink(app, ui),
+        Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id.clone()),
+        Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id.clone()),
+        Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, id),
+        Dialog::PairWithPhone => pair_with_phone(app, ui),
+        Dialog::NewContact => new_contact(app, ui),
+        Dialog::NewChat => new_chat(app, ui),
+        Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
+        Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, id),
+        Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, id),
+        Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, id),
+        Dialog::ExportChat {
+            chat,
+            include_media,
+        } => super::chat_export::show(app, ui, chat, *include_media),
+        Dialog::BlockedContacts => super::blocking::list(app, ui),
+        Dialog::ConfirmBlock { chat, blocked, .. } => {
+            super::blocking::confirmation(app, ui, chat, *blocked)
+        }
+        Dialog::ConfirmDeleteMessage {
+            chat,
+            message,
+            for_everyone,
+        } => confirm_delete_message(app, ui, chat, message, *for_everyone),
+        Dialog::ConfirmRemoveStickerPack { name, dir } => {
+            confirm_remove_sticker_pack(app, ui, name, dir.clone())
+        }
+        Dialog::ConfirmDeleteSelection {
+            chat,
+            messages,
+            for_everyone,
+        } => {
+            confirm_delete_messages(app, ui, chat, messages, *for_everyone, true);
+        }
+        Dialog::Forward { messages, .. } => forward(app, ui, messages),
+        Dialog::JoinGroup => join_group(app, ui),
+        Dialog::ConfirmStartOver => confirm_start_over(app, ui),
+        Dialog::StickerPack => sticker_pack(app, ui),
+        Dialog::StickerMaker => sticker_maker(app, ui),
+        Dialog::MessageInfo { chat, message } => super::message_info::show(app, ui, chat, message),
+        Dialog::AddGroupMembers(_) => {
+            if app.new_group.is_some() {
+                super::new_group::show(app, ui);
+            } else {
+                app.actions.push(Action::CloseDialog);
+            }
+        }
+        Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, chat),
+        Dialog::ConfirmRemoveMember { chat, member } => {
+            confirm_remove_member(app, ui, chat, member)
+        }
+        Dialog::ConfirmJoinCallLink { token, video } => {
+            confirm_join_call_link(app, ui, token.clone(), *video)
+        }
+        Dialog::ConfirmScreenShare { generation } => confirm_screen_share(app, ui, *generation),
     }
 }
 

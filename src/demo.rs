@@ -11732,13 +11732,13 @@ mod tests {
 
     /// Where fastframe-titlebar draws the caption buttons for a footprint
     /// in a window `width` wide: GNOME's round ones from 14 to 42 points
-    /// down, or Windows' square ones centred in the header's height.
+    /// down, or Windows' square ones spanning the footprint's height.
     fn caption_rects(footprint: fastframe_titlebar::Footprint, width: f32) -> Vec<egui::Rect> {
         let linux = footprint.height < crate::theme::TOP_BAR_HEIGHT;
         let (top, bottom) = if linux {
             (0.0, 42.0)
         } else {
-            (0.0, (footprint.height - 36.0) / 2.0 + 2.0 + 36.0)
+            (0.0, footprint.height)
         };
         let mut rects = Vec::new();
         if footprint.left > 0.0 {
@@ -11923,6 +11923,19 @@ mod tests {
             ("offline,empty", wide),
             ("offline,settings", wide),
             ("preview", wide),
+            ("preview", narrow),
+            ("preview", egui::vec2(400.0, 300.0)),
+            // The chat header pushed under the caption row at the minimum
+            // width: its info block must clear the buttons' true foot.
+            ("chat", egui::vec2(400.0, 300.0)),
+            ("status-viewer", wide),
+            ("status-viewer", narrow),
+            ("status-viewer", egui::vec2(400.0, 300.0)),
+            ("call-active", egui::vec2(400.0, 300.0)),
+            ("shortcuts", egui::vec2(400.0, 300.0)),
+            ("about", egui::vec2(400.0, 300.0)),
+            ("snooze-dialog", egui::vec2(400.0, 300.0)),
+            ("ai-reply", egui::vec2(400.0, 300.0)),
             // The picture editor covers the window: its top bar keeps
             // its buttons clear of the caption buttons too.
             ("crop", wide),
@@ -12000,6 +12013,113 @@ mod tests {
                     !rect.shrink(0.5).intersects(caption),
                     "{size:?}: {name} button {rect:?} under the caption buttons {caption:?}"
                 );
+            }
+        }
+    }
+
+    /// The enlarged photo viewer's bar sits below the reserved caption
+    /// row, as one distinct group: every toolbar button lies inside the
+    /// window and clear of the caption rect at wide, narrow and minimum
+    /// sizes, the zoom cluster (minus, scale, plus) stays contiguous, and
+    /// the viewer's close X is separated from the caption rect by at
+    /// least the bar's top pad (8 points; the assertion asks 4), because
+    /// the whole bar is below the caption row rather than beside it.
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS has the traffic lights, never the drawn caption buttons"
+    )]
+    fn the_image_viewer_keeps_its_bar_clear_of_the_caption_buttons() {
+        for footprint in [
+            fastframe_titlebar::Footprint {
+                left: 0.0,
+                right: 122.0,
+                height: 41.0,
+            },
+            fastframe_titlebar::Footprint {
+                left: 122.0,
+                right: 0.0,
+                height: 41.0,
+            },
+            fastframe_titlebar::Footprint {
+                left: 0.0,
+                right: 113.0,
+                height: crate::theme::TOP_BAR_HEIGHT,
+            },
+        ] {
+            for size in [
+                egui::vec2(1180.0, 780.0),
+                egui::vec2(480.0, 720.0),
+                egui::vec2(400.0, 300.0),
+            ] {
+                let mut app = self::app();
+                apply_flags(&mut app, Some("preview"));
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                crate::theme::preview_titlebar(&ctx, footprint);
+                render_sized(&mut app, &ctx, size);
+                let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let captions = caption_rects(footprint, size.x);
+                let rect_of = |name: &str| {
+                    ctx.data(|data| {
+                        data.get_temp::<egui::Rect>(crate::ui::image_preview::toolbar_rect_id(name))
+                    })
+                    .unwrap_or_else(|| panic!("{size:?} {footprint:?}: no {name} button laid out"))
+                };
+                for name in [
+                    "close",
+                    "external",
+                    "copy",
+                    "zoom-out",
+                    "zoom-label",
+                    "zoom-in",
+                    "reply",
+                    "react",
+                    "forward",
+                    "download",
+                    "show-in-chat",
+                ] {
+                    let rect = rect_of(name);
+                    assert!(
+                        viewport.contains_rect(rect),
+                        "{size:?} {footprint:?}: {name} button {rect:?} outside {viewport:?}"
+                    );
+                    for caption in &captions {
+                        assert!(
+                            !rect.shrink(0.5).intersects(*caption),
+                            "{size:?} {footprint:?}: {name} button {rect:?} under the caption \
+                             buttons {caption:?}"
+                        );
+                    }
+                }
+                // The zoom cluster reads minus, scale, plus, contiguous:
+                // ordered left to right, on one row, gaps no wider than
+                // the bar's item spacing (4pt) plus a point of slack.
+                let minus = rect_of("zoom-out");
+                let scale = rect_of("zoom-label");
+                let plus = rect_of("zoom-in");
+                let same_row =
+                    |a: egui::Rect, b: egui::Rect| a.min.y < b.max.y && b.min.y < a.max.y;
+                assert!(
+                    minus.max.x <= scale.min.x
+                        && scale.min.x - minus.max.x <= 5.0
+                        && scale.max.x <= plus.min.x
+                        && plus.min.x - scale.max.x <= 5.0
+                        && same_row(minus, scale)
+                        && same_row(scale, plus),
+                    "{size:?} {footprint:?}: zoom cluster {minus:?} {scale:?} {plus:?} \
+                     is not contiguous"
+                );
+                // The viewer's close is below the caption row, separated
+                // from it (never beside the window's close X).
+                let close = rect_of("close");
+                for caption in &captions {
+                    assert!(
+                        close.top() >= caption.bottom() + 4.0,
+                        "{size:?} {footprint:?}: viewer close {close:?} not clear below \
+                         the caption buttons {caption:?}"
+                    );
+                }
             }
         }
     }
@@ -12088,13 +12208,15 @@ mod tests {
                         top: 0.0
                     }
                 );
-                // Too narrow for its content beside both ends: under them.
+                // Too narrow for its content beside both ends: under them,
+                // by the buttons' true foot (42 down from the top, 34 below
+                // this rect's top at 8), not the footprint's reported 41.
                 assert_eq!(
                     caption_room(ctx, rect(14.0, 8.0, 986.0), 900.0),
                     CaptionRoom {
                         left: 0.0,
                         right: 0.0,
-                        top: 33.0
+                        top: 34.0
                     }
                 );
                 // Below the caption row, or between the corners: nothing.

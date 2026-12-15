@@ -1577,6 +1577,21 @@ pub fn caption_footprint(ctx: &egui::Context) -> fastframe_titlebar::Footprint {
     fastframe_titlebar::footprint(ctx, TOP_BAR_HEIGHT)
 }
 
+/// How far down from the window's top the drawn caption buttons actually
+/// reach. GNOME's round buttons are 28 points at a 14-point margin, so they
+/// end 42 points down, while the footprint reports 41 (a 36-point button
+/// plus the 5-point resize border): a header pushed under them by the
+/// footprint's height alone lands 1 point inside their rect. Windows'
+/// square buttons end at the footprint's height itself.
+pub fn caption_bottom(ctx: &egui::Context) -> f32 {
+    let height = caption_footprint(ctx).height;
+    if height > 0.0 && height < TOP_BAR_HEIGHT {
+        height + 1.0
+    } else {
+        height
+    }
+}
+
 #[cfg(any(test, feature = "demo"))]
 fn titlebar_preview_id() -> egui::Id {
     egui::Id::unique("titlebar-preview")

@@ -249,6 +249,10 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(36.0);
+                // The field row keeps the caption room the header row
+                // keeps: its pill ends before the buttons at the corner
+                // it reaches, instead of running under their row's foot.
+                ui.add_space(room.left);
                 let calendar = theme::icon_button(
                     ui,
                     Icon::Calendar,
@@ -270,7 +274,7 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                     }
                 }
                 ui.add_space(6.0);
-                let width = ui.available_width();
+                let width = (ui.available_width() - room.right).max(1.0);
                 let mut text = app.chat_search.clone();
                 let response = widgets::search_field(
                     ui,
