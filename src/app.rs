@@ -5941,7 +5941,13 @@ impl App {
                     self.image_preview = None;
                 }
                 if let Some(open) = self.open_chat.clone() {
-                    if self.chat(&open).is_none_or(|chat| chat.locked) {
+                    // A locked chat inside its authenticated folder stays
+                    // open across a list refresh, as every other guard
+                    // here reads it; outside the folder it is hidden.
+                    if self
+                        .chat(&open)
+                        .is_none_or(|chat| chat.locked && !self.locked_folder_open())
+                    {
                         if live {
                             self.invalidate_composer_undo();
                         }
@@ -39475,6 +39481,109 @@ mod tests {
         assert!(app.composer.is_empty());
         assert!(app.reply_to.is_none());
         assert_eq!(app.drafts["fixture"], "fixture draft");
+    }
+
+    /// The worker re-emits the whole chat list after every history chunk
+    /// (including the on-demand answer to scrolling up for older messages),
+    /// label change and link sync. Inside the authenticated folder that
+    /// refresh must not close the locked conversation being read: the
+    /// folder, its session and the composer all stay, however often the
+    /// list is re-emitted.
+    #[test]
+    fn a_full_chat_list_refresh_keeps_the_open_locked_chat_inside_its_folder() {
+        let ctx = egui::Context::default();
+        let id = "15550007774@s.whatsapp.net";
+        let mut chat = Chat::new(id.into(), "Ada".into());
+        chat.locked = true;
+        let setup = |enter: &str, chat: &Chat| {
+            let mut app = app();
+            app.chats.push(chat.clone());
+            app.settings.set_chat_lock_code(Some("fixture-code"));
+            match enter {
+                "dialog" => {
+                    app.apply(Action::UnlockLockedFolder("fixture-code".into()), &ctx);
+                }
+                _ => {
+                    app.apply(Action::Search("fixture-code".into()), &ctx);
+                    app.apply(Action::OpenLockedFolder, &ctx);
+                }
+            }
+            app
+        };
+        for enter in ["dialog", "secret-code"] {
+            let mut app = setup(enter, &chat);
+            assert!(app.locked_folder_open(), "{enter}");
+            app.open_chat(id.into());
+            app.composer = "fixture draft".into();
+            assert!(app.current_chat().is_some(), "{enter}");
+            for _ in 0..2 {
+                app.apply_backend_event(Event::Chats(vec![chat.clone()]), true);
+                assert!(app.locked_folder_open(), "{enter}: the folder stays open");
+                assert_eq!(
+                    app.open_chat.as_deref(),
+                    Some(id),
+                    "{enter}: the locked chat stays open"
+                );
+                assert!(app.current_chat().is_some(), "{enter}");
+                assert_eq!(app.composer, "fixture draft", "{enter}");
+            }
+        }
+    }
+
+    /// Outside the folder the same refresh still hides a locked chat
+    /// remembered as open (a restored `last_chat`), and a chat that is
+    /// gone from the list closes either way.
+    #[test]
+    fn a_full_chat_list_refresh_still_hides_a_locked_chat_outside_its_folder() {
+        let id = "15550007774@s.whatsapp.net";
+        {
+            let mut app = app();
+            let mut chat = Chat::new(id.into(), "Ada".into());
+            chat.locked = true;
+            app.chats.push(chat.clone());
+            app.open_chat = Some(id.into());
+            app.apply_backend_event(Event::Chats(vec![chat]), true);
+            assert_eq!(app.open_chat, None, "locked and outside its folder: hidden");
+        }
+        let mut app = app();
+        app.chats.push(Chat::new(id.into(), "Ada".into()));
+        app.open_chat = Some(id.into());
+        app.apply_backend_event(Event::Chats(Vec::new()), true);
+        assert_eq!(app.open_chat, None, "gone from the list: closed");
+    }
+
+    /// A hidden account re-emitting its chats (same chat id as the locked
+    /// chat open on screen) updates that account only: the visible locked
+    /// folder and conversation are untouched.
+    #[test]
+    fn a_hidden_accounts_chat_list_refresh_leaves_the_visible_locked_chat_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let ctx = egui::Context::default();
+        let id = "15550007774@s.whatsapp.net";
+        let mut chat = Chat::new(id.into(), "Ada".into());
+        chat.locked = true;
+        app.chats.push(chat.clone());
+        app.settings.set_chat_lock_code(Some("fixture-code"));
+        app.apply(Action::UnlockLockedFolder("fixture-code".into()), &ctx);
+        app.open_chat(id.into());
+        assert!(app.current_chat().is_some());
+        // The other account holds a chat with the same id and re-emits
+        // its list while hidden.
+        app.accounts[1].chats.push(chat.clone());
+        app.accounts[1].open_chat = Some(id.into());
+        app.active = 1;
+        app.events_hidden = true;
+        app.apply_backend_event(Event::Chats(vec![chat]), false);
+        app.events_hidden = false;
+        app.active = 0;
+        assert!(app.locked_folder_open(), "the visible folder stays open");
+        assert_eq!(
+            app.open_chat.as_deref(),
+            Some(id),
+            "the visible locked chat stays open"
+        );
+        assert!(app.current_chat().is_some());
     }
 
     #[test]
